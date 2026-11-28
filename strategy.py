@@ -172,7 +172,6 @@ def _flow_components(df: pd.DataFrame, window: int = 12) -> dict:
     composite = float(np.mean(active_values)) if active_values else 0.0
     strength = min(100, int(abs(composite) * 100))
 return {
-        values,
         "direction": direction,
         "directional_votes": directional_votes,
         "active_vote_count": len(directional_votes),
