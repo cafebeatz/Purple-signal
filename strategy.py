@@ -1186,4 +1186,3 @@ def analyze_candles(candles: list[dict], active_positions: list[dict] | None = N
         "price": price,
         "indicators": indicators,
     }
-
