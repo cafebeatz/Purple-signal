@@ -9,7 +9,6 @@ from future import annotations
 from typing import Any, Dict, List, Literal, Optional, Tuple
 import numpy as np
 import pandas as pd
---- Módulos de Cálculo Técnico (Núcleo Otimizado) ---
 def sma(series: pd.Series, period: int) -> pd.Series:
 """Calcula a Média Móvel Simples."""
 return series.rolling(window=period, min_periods=period).mean()
