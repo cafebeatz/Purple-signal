@@ -26,6 +26,7 @@ import asyncio
 import hmac
 import logging
 import os
+import re
 import uuid
 from contextlib import suppress
 from datetime import datetime, timedelta, timezone, time
@@ -55,7 +56,7 @@ from broker import (
     refresh_balance,
 )
 from strategy import analyze_candles, sma
-from scanner import score_asset
+from market_news import get_market_news
 
 
 # ---------------------------------------------------------------------------
@@ -125,7 +126,6 @@ class BrokerConnectIn(BaseModel):
 class ScanStartIn(BaseModel):
     timeframe: str = Field(default="M1", pattern="^M1$")
     min_confidence: int = Field(default=60, ge=50, le=99)
-    mode: str = Field(default="scanner", pattern="^(scanner|semi_auto)$")
     auto_trade: bool = False
     amount: float = Field(default=2.0, ge=1, le=10000)
     target_gain: float = Field(default=0.0, ge=0, le=100000000)
@@ -241,7 +241,6 @@ def _state(user_id: str) -> dict:
             "timeframe": "M1",
             "min_confidence": 60,
             "auto_trade": False,
-            "mode": "scanner",
             "amount": 2.0,
             "target_gain": 0.0,
             "max_loss": 0.0,
@@ -253,8 +252,7 @@ def _state(user_id: str) -> dict:
             "ranking": [],
             "candles": {},
             "candle_fetch_ts": {},
-            "analysis_cache": {},
-            "scan_progress": {"total": 0, "fetched": 0, "analyzed": 0, "qualified": 0, "remaining": 0, "errors": 0},
+            "scan_progress": {"total": 0, "fetched": 0, "analyzed": 0, "remaining": 0, "errors": 0},
             "last_signal_candle": {},
             "message": "Aguardando início do scanner",
             "session_id": new_session_id(),
@@ -315,7 +313,6 @@ def _start_new_session(state: dict, reason: str) -> None:
     state["session_started_at"] = iso_now()
     state["session_reason"] = reason
     state["last_signal_candle"] = {}
-    state["analysis_cache"] = {}
     state["best"] = None
     state["ranking"] = []
     state["message"] = reason
@@ -342,10 +339,8 @@ def _session_out(session: BrokerSession) -> dict:
 # Sinais, ordens e liquidação
 # ---------------------------------------------------------------------------
 
-def _analyze_last_three_closed(
-    candles: list[dict], analysis_cache: Optional[dict] = None
-) -> dict:
-    """Confirma 2 de 3 análises; reutiliza janelas já calculadas sem mudar a regra."""
+def _analyze_last_three_closed(candles: list[dict]) -> dict:
+    """Confirma 2 de 3 análises e preserva candidatos que estejam em WAIT."""
     if len(candles) < 102:
         return {
             "ready": False, "direction": "NEUTRO", "confidence": 0,
@@ -357,20 +352,10 @@ def _analyze_last_three_closed(
             },
         }
 
-    cache = analysis_cache if analysis_cache is not None else {}
-    analyses = []
-    for end in (len(candles) - 2, len(candles) - 1, len(candles)):
-        window = candles[:end]
-        key = str(int(window[-1].get("ts", 0)))
-        cached = cache.get(key)
-        if cached is None:
-            cached = analyze_candles(window)
-            cache[key] = cached
-        analyses.append(cached)
-    # Limita memória por ativo; as três janelas mais recentes são suficientes.
-    if len(cache) > 6:
-        for old_key in sorted(cache, key=lambda k: int(k))[:-6]:
-            cache.pop(old_key, None)
+    analyses = [
+        analyze_candles(candles[:end])
+        for end in (len(candles) - 2, len(candles) - 1, len(candles))
+    ]
 
     def candidate_of(analysis: dict) -> str:
         direction = str(analysis.get("direction", "NEUTRO")).upper()
@@ -452,7 +437,6 @@ def _signal_doc(
         "broker": session.broker,
         "simulated": session.simulated,
         "account_type": session.account_type,
-        "mode_at_creation": state.get("mode", "scanner"),
         "indicators": best.get("indicators", {}),
         "brain_snapshot": best.get("brain_snapshot"),
         "ts": now.isoformat(),
@@ -462,13 +446,7 @@ def _signal_doc(
             seconds=TIMEFRAME_SECONDS[tf] * (3 if state.get("auto_trade") else 1)
         )).isoformat(),
         "result": "PENDENTE",
-        "approval_status": (
-            "AGUARDANDO_REAVALIACAO" if state.get("mode") == "automatico"
-            else "AGUARDANDO_APROVACAO" if state.get("mode") == "semi_auto"
-            else "SOMENTE_SCANNER"
-        ),
-        "approval_expires_at": (now + timedelta(seconds=TIMEFRAME_SECONDS[tf])).isoformat(),
-        "approval_used": False,
+        "approval_status": "AGUARDANDO_REAVALIACAO" if state.get("auto_trade") else "AGUARDANDO_CONFIRMACAO",
         "entry_review": {
             "status": "AGUARDANDO_CONFIRMACAO_FINAL" if best.get("pending_final_confirmation") else ("AGUARDANDO_CANDLE_1" if state.get("auto_trade") else "NAO_APLICAVEL"),
             "original_direction": best["direction"],
@@ -525,16 +503,7 @@ async def _auto_trade(
     manual_confirmation: bool = False,
 ) -> bool:
     """Executa ordem somente após autorização manual ou modo automático autenticado."""
-    if state.get("mode") == "automatico":
-        if not state.get("auto_trade") or manual_confirmation:
-            state["message"] = "Ordem bloqueada: autorização automática não corresponde ao modo ativo."
-            return False
-    elif state.get("mode") == "semi_auto":
-        if not manual_confirmation:
-            state["message"] = "Ordem bloqueada: o sinal exige aprovação individual."
-            return False
-    else:
-        state["message"] = "Modo Scanner: nenhuma ordem pode ser enviada."
+    if not state.get("auto_trade") and not manual_confirmation:
         return False
     if state.get("paused"):
         state["message"] = "Robô pausado: nenhuma nova ordem será enviada."
@@ -681,8 +650,7 @@ async def _process_delayed_entries(user_id: str, state: dict, session: BrokerSes
         if latest_ts <= last_checked_ts:
             continue
 
-        analysis_cache = state.setdefault("analysis_cache", {}).setdefault(asset, {})
-        analysis = _analyze_last_three_closed(candles, analysis_cache)
+        analysis = _analyze_last_three_closed(candles)
         indicators = analysis.get("indicators") or {}
         final_status = str(indicators.get("final_entry_confirmation", "NO_CANDIDATE")).upper()
         final_passed = bool(indicators.get("final_entry_confirmation_passed"))
@@ -792,7 +760,7 @@ async def _settle_pending(user_id: str, session: BrokerSession) -> None:
     """Liquida sinais vencidos; ordens reais usam o resultado informado pela corretora."""
     now = utc_now()
     await db.signals.update_many(
-        {"user_id": user_id, "result": "PENDENTE", "approval_status": {"$in": ["AGUARDANDO_APROVACAO", "AGUARDANDO_CONFIRMACAO"]}, "approval_expires_at": {"$lte": now.isoformat()}},
+        {"user_id": user_id, "result": "PENDENTE", "approval_status": "AGUARDANDO_CONFIRMACAO", "expires_at": {"$lte": now.isoformat()}},
         {"$set": {"result": "EXPIRADO", "approval_status": "EXPIRADO", "settled_at": now.isoformat()}},
     )
     pending = await db.signals.find(
@@ -948,85 +916,58 @@ async def _scan_loop(user_id: str) -> None:
             tf = "M1"
             state["timeframe"] = "M1"
             tf_seconds = TIMEFRAME_SECONDS["M1"]
+            now_ts = int(utc_now().timestamp())
             assets = list(session.assets)
-            # Ordenação estável, sem list.index() dentro do sort.
-            previous_order = {
-                item.get("asset"): idx
-                for idx, item in enumerate(state.get("ranking") or [])
-                if item.get("asset")
-            }
-            original_order = {asset: idx for idx, asset in enumerate(assets)}
-            assets.sort(key=lambda asset: (
-                previous_order.get(asset, len(previous_order) + original_order[asset]),
-                original_order[asset],
-            ))
             progress = {
-                "total": len(assets), "fetched": 0, "analyzed": 0, "qualified": 0,
+                "total": len(assets), "fetched": 0, "analyzed": 0,
                 "remaining": len(assets), "errors": 0,
             }
             state["scan_progress"] = dict(progress)
 
-            ranking_by_asset: dict[str, dict] = {}
-            signal_by_asset: dict[str, dict] = {}
+            ranking_results = []
+            signal_results = []
             candle_cache = state.setdefault("candles", {})
             fetch_times = state.setdefault("candle_fetch_ts", {})
-            analysis_caches = state.setdefault("analysis_cache", {})
+            brain_profile = await _load_quantum_brain_profile(user_id)
 
-            def publish_partial_state() -> None:
-                ranking_now = sorted(
-                    ranking_by_asset.values(),
-                    key=lambda item: (
-                        bool(item.get("signal_ready")),
-                        float(item.get("scanner_score") or 0),
-                        float(item.get("confidence") or 0),
-                        int(item.get("candle_ts") or 0),
-                    ),
-                    reverse=True,
-                )
-                signals_now = sorted(
-                    signal_by_asset.values(),
-                    key=lambda item: float(item.get("confidence") or 0),
-                    reverse=True,
-                )
-                state["ranking"] = ranking_now
-                state["best"] = signals_now[0] if signals_now else None
-                state["scan_progress"] = dict(progress)
-                # Timestamp indica atualização incremental, não fim do ciclo.
-                state["last_scan_ts"] = iso_now()
-
-            async def consume_asset(asset: str, incoming: list[dict]) -> None:
-                progress["fetched"] += 1
-                if not incoming:
-                    progress["errors"] += 1
-                else:
-                    fetched_at = utc_now().timestamp()
-                    fetch_times[asset] = fetched_at
-                    # Recalcula o relógio por resposta: um candle que fechou
-                    # durante a varredura não fica preso à hora do primeiro lote.
-                    now_for_asset = int(utc_now().timestamp())
-                    incoming_closed = []
-                    for candle in incoming:
-                        try:
-                            candle_ts = int(candle.get("ts", 0))
-                            if candle_ts > 0 and candle_ts + tf_seconds <= now_for_asset:
-                                incoming_closed.append(candle)
-                        except (TypeError, ValueError):
-                            continue
-                    candle_cache[asset] = _merge_candles(
-                        candle_cache.get(asset, []), incoming_closed, 120
+            # Worker isolado: comandos por lote, mantendo as chamadas IQ sequenciais.
+            batch_size = 10
+            for batch_start in range(0, len(assets), batch_size):
+                batch = assets[batch_start:batch_start + batch_size]
+                counts = {
+                    asset: _incremental_candle_count(fetch_times.get(asset), tf_seconds)
+                    for asset in batch
+                }
+                request_count = max(counts.values(), default=5)
+                try:
+                    batch_data = await get_candles_many(
+                        session, batch, tf, count=request_count
                     )
+                except (ConnectionError, TimeoutError):
+                    raise
+                except Exception as batch_exc:  # noqa: BLE001
+                    logger.warning("Falha no lote de candles: %s", batch_exc)
+                    batch_data = {}
+                fetched_at = utc_now().timestamp()
+                progress["fetched"] += len(batch)
 
-                closed = candle_cache.get(asset, [])
-                if closed:
-                    screening = score_asset(closed)
-                    if not screening["qualified"]:
-                        ranking_by_asset.pop(asset, None)
-                        signal_by_asset.pop(asset, None)
+                for asset in batch:
+                    incoming = batch_data.get(asset) or []
+                    if not incoming:
+                        progress["errors"] += 1
                     else:
-                        progress["qualified"] += 1
-                        # O motor operacional completo só recebe ativos pré-aprovados.
-                        cache_for_asset = analysis_caches.setdefault(asset, {})
-                        analysis = _analyze_last_three_closed(closed, cache_for_asset)
+                        fetch_times[asset] = fetched_at
+                        incoming_closed = [
+                            c for c in incoming
+                            if int(c.get("ts", 0)) + tf_seconds <= now_ts
+                        ]
+                        candle_cache[asset] = _merge_candles(
+                            candle_cache.get(asset, []), incoming_closed, 120
+                        )
+
+                    closed = candle_cache.get(asset, [])
+                    if closed:
+                        analysis = _analyze_last_three_closed(closed)
                         direction = str(analysis.get("direction", "NEUTRO")).upper()
                         is_ready = bool(analysis.get("ready"))
                         is_confirmed = is_ready and direction in {"CALL", "PUT"}
@@ -1035,10 +976,6 @@ async def _scan_loop(user_id: str) -> None:
                             "market_type": market_type_for_asset(asset),
                             "market_label": "OTC" if market_type_for_asset(asset) == "otc" else "Mercado Aberto",
                             "candle_ts": int(closed[-1]["ts"]),
-                            "scanner_score": screening["score"],
-                            "scanner_direction_bias": screening["direction_bias"],
-                            "scanner_criteria": screening["criteria"],
-                            "scanner_status": screening["reason"],
                             "confirmation_candle_timestamps": [int(c.get("ts", 0)) for c in closed[-3:]],
                             "signal_ready": is_confirmed,
                             "status": (
@@ -1049,39 +986,37 @@ async def _scan_loop(user_id: str) -> None:
                             ),
                             **analysis,
                         }
-                        ranking_by_asset[asset] = item
+                        ranking_results.append(item)
                         if is_confirmed:
-                            signal_by_asset[asset] = item
-                        else:
-                            signal_by_asset.pop(asset, None)
+                            signal_results.append(item)
 
-                progress["analyzed"] += 1
-                progress["remaining"] = max(0, progress["total"] - progress["analyzed"])
-                publish_partial_state()
-
-            # Uma única solicitação mantém a sessão da corretora serializada,
-            # mas os resultados chegam e são analisados individualmente.
-            await get_candles_many(
-                session, assets, tf, count=120, on_asset=consume_asset
-            )
+                    progress["analyzed"] += 1
+                    progress["remaining"] = max(0, progress["total"] - progress["analyzed"])
+                    state["scan_progress"] = dict(progress)
 
             state["candles"] = candle_cache
-            ranking_results = sorted(
-                ranking_by_asset.values(),
+            ranking_results.sort(
                 key=lambda item: (
                     bool(item.get("signal_ready")),
-                    float(item.get("scanner_score") or 0),
                     float(item.get("confidence") or 0),
                     int(item.get("candle_ts") or 0),
                 ),
                 reverse=True,
             )
-            signal_results = sorted(
-                signal_by_asset.values(),
+            signal_results.sort(
                 key=lambda item: float(item.get("confidence") or 0),
                 reverse=True,
             )
-            state["ranking"] = ranking_results
+            # Todos os ativos analisados ficam disponíveis no ranking.
+            state["ranking"] = sorted(
+                ranking_results,
+                key=lambda item: (
+                    bool(item.get("signal_ready")),
+                    float(item.get("confidence") or 0),
+                    int(item.get("candle_ts") or 0),
+                ),
+                reverse=True,
+            )
             state["last_scan_ts"] = iso_now()
             state["best"] = signal_results[0] if signal_results else None
 
@@ -1115,10 +1050,8 @@ async def _scan_loop(user_id: str) -> None:
                     f"Scanner analisando {len(ranking_results)} ativo(s) "
                     f"(Mercado Aberto: {len(session.market_assets.get('open', []))}; "
                     f"OTC: {len(session.market_assets.get('otc', []))}); "
-                    f"{progress.get('qualified', 0)} ativo(s) analisado(s) pelos seis critérios "
-                    "(fluxo, tendência, volume, volatilidade, força e regularidade), "
-                    "sem nota mínima ou filtro de payout; aguardando confirmação técnica."
-                    if ranking_results else "Aguardando candles válidos para analisar os ativos."
+                    "aguardando confirmação técnica para gerar sinais."
+                    if ranking_results else "Aguardando candles confirmados da corretora..."
                 )
 
             await _process_delayed_entries(user_id, state, session)
@@ -1172,7 +1105,6 @@ async def _start_scan_with_config(
     max_loss: float,
     new_session: bool,
     auto_authorized: bool = False,
-    mode: Optional[str] = None,
 ) -> dict:
     if timeframe != "M1":
         raise HTTPException(status_code=422, detail="O Purple Signal opera exclusivamente no timeframe M1.")
@@ -1216,7 +1148,6 @@ async def _start_scan_with_config(
             "timeframe": timeframe,
             "min_confidence": min_confidence,
             "auto_trade": auto_trade,
-            "mode": "automatico" if auto_trade else (mode or "scanner"),
             "amount": amount,
             "target_gain": target_gain,
             "max_loss": max_loss,
@@ -1238,6 +1169,21 @@ async def _start_scan_with_config(
 # ---------------------------------------------------------------------------
 # Rotas de autenticação
 # ---------------------------------------------------------------------------
+
+
+
+@api.get("/market-news")
+async def market_news(pair: str = Query(default="ALL", max_length=24), user=Depends(get_current_user)):
+    """Consulta status do provider de notícias; endpoint estritamente somente leitura."""
+    normalized = pair.upper().replace("/", "")
+    if normalized != "ALL" and not re.fullmatch(r"[A-Z]{6}(?:-OTC)?", normalized):
+        raise HTTPException(status_code=422, detail="Par inválido. Use, por exemplo, EURUSD ou USDJPY.")
+    broker_name = None
+    session = _BROKER_SESSIONS.get(user["id"])
+    if session and session.connected and not session.simulated:
+        broker_name = session.broker
+    return get_market_news(normalized, broker=broker_name)
+
 
 @api.get("/")
 async def api_root():
@@ -1449,7 +1395,6 @@ async def scan_start(
         target_gain=payload.target_gain,
         max_loss=payload.max_loss,
         new_session=True,
-        mode=payload.mode,
     )
 
 
@@ -1461,7 +1406,6 @@ async def scan_stop(user=Depends(get_current_user)):
     state = _state(user_id)
     state["paused"] = False
     state["auto_trade"] = False
-    state["mode"] = "scanner"
     state["message"] = "Scanner parado"
 
     return {"ok": True, "running": False, "message": state["message"]}
@@ -1499,7 +1443,6 @@ async def scan_state(user=Depends(get_current_user)):
         "timeframe": tf,
         "min_confidence": state["min_confidence"],
         "auto_trade": state["auto_trade"],
-        "mode": state.get("mode", "scanner"),
         "auto_trade_password_configured": bool(os.environ.get("AUTO_TRADE_PASSWORD")),
         "amount": state["amount"],
         "target_gain": state["target_gain"],
@@ -1510,11 +1453,6 @@ async def scan_state(user=Depends(get_current_user)):
         "best": state["best"],
         "ranking": state["ranking"],
         "scan_progress": state.get("scan_progress", {}),
-        "scanner": {
-            "minimum_score": None,
-            "payout_filter": "REMOVIDO",
-            "criteria": ["fluxo", "tendencia", "volume", "volatilidade", "forca", "regularidade"],
-        },
         "asset_counts": asset_counts,
         "message": state["message"],
         "daily_profit": state["daily_profit"],
@@ -1553,7 +1491,7 @@ async def robot_start(
     if state["running"]:
         if state.get("risk_halted"):
             raise HTTPException(status_code=423, detail="Robô bloqueado pela proteção diária: " + state["risk_reason"])
-        state.update({"auto_trade": True, "mode": "automatico", "paused": False, "amount": payload.amount,
+        state.update({"auto_trade": True, "paused": False, "amount": payload.amount,
                       "target_gain": payload.target_gain, "max_loss": payload.max_loss,
                       "timeframe": "M1"})
         return {"ok": True, "message": "Robô automático autorizado e ativado", "running": True}
@@ -1562,7 +1500,6 @@ async def robot_start(
         user_id, timeframe="M1", min_confidence=state["min_confidence"],
         auto_trade=True, amount=payload.amount, target_gain=payload.target_gain,
         max_loss=payload.max_loss, new_session=True, auto_authorized=True,
-        mode="automatico",
     )
 
 
@@ -1658,93 +1595,10 @@ def _history_stats(items: list[dict]) -> dict:
     }
 
 
-
-async def _approve_semi_auto_signal(signal_id: str, user_id: str) -> dict:
-    state = _state(user_id)
-    if state.get("mode") != "semi_auto" or state.get("auto_trade"):
-        raise HTTPException(status_code=409, detail="A aprovação individual só funciona no modo Semiautomático.")
-    if not state.get("running") or state.get("paused"):
-        raise HTTPException(status_code=409, detail="Scanner parado ou pausado; aprovação bloqueada.")
-    session = _BROKER_SESSIONS.get(user_id)
-    if not session or not session.connected:
-        raise HTTPException(status_code=400, detail="Corretora desconectada.")
-    now = iso_now()
-    pending = await db.signals.find_one({
-        "id": signal_id, "user_id": user_id, "result": "PENDENTE",
-        "approval_status": "AGUARDANDO_APROVACAO",
-        "approval_used": {"$ne": True},
-        "approval_expires_at": {"$gt": now},
-        "mode_at_creation": "semi_auto",
-    }, {"_id": 0})
-    if not pending:
-        raise HTTPException(status_code=409, detail="Este sinal expirou, já foi decidido ou não pertence ao modo Semiautomático.")
-    # Uma aprovação só vale para o ID do sinal recebido e é consumida atomicamente.
-    claimed = await db.signals.update_one({
-        "id": signal_id, "user_id": user_id, "result": "PENDENTE",
-        "approval_status": "AGUARDANDO_APROVACAO",
-        "approval_used": {"$ne": True},
-        "approval_expires_at": {"$gt": now},
-    }, {"$set": {
-        "approval_status": "EXECUTANDO",
-        "approval_used": True,
-        "approved_at": now,
-        "approval_token": str(uuid.uuid4()),
-    }})
-    if claimed.modified_count != 1:
-        raise HTTPException(status_code=409, detail="A aprovação já foi consumida por outra ação.")
-    candles = state.get("candles", {}).get(pending.get("asset")) or []
-    signal_ts = int(pending.get("candle_ts") or 0)
-    if len(candles) < 102 or not any(int(c.get("ts", 0)) > signal_ts for c in candles):
-        await db.signals.update_one({"id": signal_id, "user_id": user_id, "approval_status": "EXECUTANDO"},
-            {"$set": {"approval_status": "AGUARDANDO_NOVO_CANDLE", "result": "EXPIRADO", "settled_at": iso_now()}})
-        raise HTTPException(status_code=409, detail="O sinal ficou sem confirmação em um novo candle fechado; ele foi encerrado sem ordem.")
-    fresh = _analyze_last_three_closed(candles)
-    indicators = fresh.get("indicators") or {}
-    status = str(indicators.get("final_entry_confirmation", "NO_CANDIDATE")).upper()
-    direction = str(fresh.get("direction", "NEUTRO")).upper()
-    if not (fresh.get("ready") and direction in {"CALL", "PUT"}
-            and indicators.get("final_entry_confirmation_passed")
-            and status in {"APPROVED", "CONFIRMED_AFTER_OPPOSING_FORCE"}):
-        await db.signals.update_one({"id": signal_id, "user_id": user_id, "approval_status": "EXECUTANDO"},
-            {"$set": {"approval_status": "CONFIRMACAO_REPROVADA", "result": "EXPIRADO", "settled_at": iso_now()}})
-        raise HTTPException(status_code=409, detail="A confirmação técnica final não passou. Nenhuma ordem foi enviada.")
-    doc = dict(pending)
-    doc["direction"] = direction
-    doc["price"] = float(candles[-1].get("close", doc.get("price", 0)) or 0)
-    doc["entry_review"] = {
-        **(doc.get("entry_review") or {}),
-        "status": "APROVADO_INDIVIDUALMENTE",
-        "final_confirmation": status,
-        "final_confirmation_reason": indicators.get("final_entry_confirmation_reason"),
-    }
-    sent = await _auto_trade(user_id, state, session, doc, manual_confirmation=True)
-    trade = doc.get("trade") or {"status": "BLOQUEADA", "order_id": None}
-    accepted = bool(sent and trade.get("order_id") not in (None, ""))
-    await db.signals.update_one({"id": signal_id, "user_id": user_id, "approval_status": "EXECUTANDO"}, {"$set": {
-        "trade": trade, "direction": direction, "price": doc["price"],
-        "entry_review": doc["entry_review"],
-        "approval_status": "ORDEM_ACEITA" if accepted else "FALHA",
-        "result": "PENDENTE" if accepted else "FALHA",
-        "settled_at": None if accepted else iso_now(),
-        "broker_accepted_at": iso_now() if accepted else None,
-    }})
-    if not accepted:
-        raise HTTPException(status_code=502, detail=state.get("message", "A corretora não confirmou a ordem."))
-    return {"ok": True, "approval_status": "ORDEM_ACEITA", "trade": trade,
-            "message": "A corretora confirmou a ordem deste sinal. Nenhum sinal futuro foi autorizado."}
-
-
-@api.post("/signals/{signal_id}/approve")
-async def approve_semi_auto_signal(signal_id: str, user=Depends(get_current_user)):
-    return await _approve_semi_auto_signal(signal_id, user["id"])
-
-
 @api.post("/signals/{signal_id}/confirm")
 async def confirm_signal(signal_id: str, user=Depends(get_current_user)):
     user_id = user["id"]
     state = _state(user_id)
-    if state.get("mode") != "semi_auto":
-        raise HTTPException(status_code=409, detail="Confirmação manual indisponível fora do modo Semiautomático.")
     session = _BROKER_SESSIONS.get(user_id)
     if not session or not session.connected:
         raise HTTPException(status_code=400, detail="Conecte a corretora antes de confirmar o sinal.")
@@ -1808,115 +1662,13 @@ async def confirm_signal(signal_id: str, user=Depends(get_current_user)):
 @api.post("/signals/{signal_id}/reject")
 async def reject_signal(signal_id: str, payload: Optional[SignalDecisionIn] = None, user=Depends(get_current_user)):
     saved = await db.signals.update_one(
-        {"id": signal_id, "user_id": user["id"], "result": "PENDENTE", "approval_status": "AGUARDANDO_APROVACAO", "approval_used": {"$ne": True}},
+        {"id": signal_id, "user_id": user["id"], "result": "PENDENTE", "approval_status": "AGUARDANDO_CONFIRMACAO"},
         {"$set": {"result": "REJEITADO", "approval_status": "REJEITADO",
                   "rejected_at": iso_now(), "rejection_reason": payload.reason if payload else None}},
     )
     if saved.modified_count != 1:
         raise HTTPException(status_code=409, detail="Sinal não está mais aguardando confirmação.")
     return {"ok": True, "approval_status": "REJEITADO", "message": "Sinal rejeitado; nenhuma ordem foi enviada."}
-
-
-
-async def _quantum_brain_snapshot(user_id: str) -> dict:
-    closed = await db.signals.find(
-        {"user_id": user_id, "result": {"$in": ["WIN", "LOSS"]}},
-        {"_id": 0, "id": 1, "result": 1, "asset": 1, "direction": 1, "confidence": 1,
-         "indicators": 1, "brain_snapshot": 1, "settled_at": 1, "entry_review": 1},
-    ).sort("settled_at", DESCENDING).limit(6).to_list(6)
-    total = len(closed)
-    wins = sum(x.get("result") == "WIN" for x in closed)
-    losses = sum(x.get("result") == "LOSS" for x in closed)
-    latest = await db.strategy_brain_reviews.find_one(
-        {"user_id": user_id}, {"_id": 0}, sort=[("created_at", DESCENDING)]
-    )
-    pending = latest if latest and latest.get("status") == "AGUARDANDO_DECISAO" else None
-    proposal = None
-    if total == 6:
-        current = _state(user_id).get("min_confidence", 60)
-        if losses >= 4:
-            proposal = {
-                "action": "MUDAR",
-                "parameter": "min_confidence",
-                "from": current,
-                "to": min(85, current + 5),
-                "reason": f"{losses} perdas em 6 operações encerradas; proposta conservadora de elevar a confiança mínima em 5 pontos.",
-            }
-        elif wins >= 4:
-            proposal = {
-                "action": "MANTER", "parameter": "min_confidence",
-                "from": current, "to": current,
-                "reason": f"{wins} vitórias em 6 operações; amostra curta, sem evidência suficiente para alterar a configuração.",
-            }
-        else:
-            proposal = {
-                "action": "MANTER", "parameter": "min_confidence",
-                "from": current, "to": current,
-                "reason": "Resultados mistos em 6 operações; amostra curta e inconclusiva. Recomenda-se manter a configuração.",
-            }
-        if not latest or latest.get("based_on_signal_ids") != [x["id"] for x in closed]:
-            review = {
-                "id": str(uuid.uuid4()), "user_id": user_id,
-                "status": "AGUARDANDO_DECISAO", "created_at": iso_now(),
-                "based_on_signal_ids": [x["id"] for x in closed],
-                "sample": {"total": total, "wins": wins, "losses": losses},
-                "proposal": proposal,
-                "evidence": [{"signal_id": x["id"], "result": x["result"],
-                              "asset": x.get("asset"), "direction": x.get("direction"),
-                              "confidence": x.get("confidence"),
-                              "indicators": x.get("indicators") or {},
-                              "entry_review": x.get("entry_review") or {}} for x in closed],
-            }
-            await db.strategy_brain_reviews.insert_one(review)
-            pending = {k: v for k, v in review.items() if k != "_id"}
-    return {
-        "completed_operations": total, "wins": wins, "losses": losses,
-        "sample_note": "Seis operações são uma amostra inicial pequena; a proposta não representa garantia estatística.",
-        "pending_review": pending,
-        "latest_review": latest,
-        "history": [{"id": x["id"], "result": x["result"], "asset": x.get("asset"),
-                     "direction": x.get("direction"), "confidence": x.get("confidence"),
-                     "settled_at": x.get("settled_at")} for x in closed],
-    }
-
-
-@api.get("/quantum-brain")
-async def quantum_brain_state(user=Depends(get_current_user)):
-    return await _quantum_brain_snapshot(user["id"])
-
-
-@api.post("/quantum-brain/{review_id}/decision")
-async def quantum_brain_decision(review_id: str, payload: dict, user=Depends(get_current_user)):
-    decision = str(payload.get("decision", "")).upper()
-    if decision not in {"MANTER", "MUDAR"}:
-        raise HTTPException(status_code=422, detail="Decisão deve ser MANTER ou MUDAR.")
-    review = await db.strategy_brain_reviews.find_one({
-        "id": review_id, "user_id": user["id"], "status": "AGUARDANDO_DECISAO"
-    }, {"_id": 0})
-    if not review:
-        raise HTTPException(status_code=409, detail="Esta proposta já foi decidida ou não existe.")
-    proposal = review.get("proposal") or {}
-    state = _state(user["id"])
-    old_value = state.get("min_confidence", 60)
-    if decision == "MUDAR":
-        if proposal.get("action") != "MUDAR" or proposal.get("parameter") != "min_confidence":
-            raise HTTPException(status_code=409, detail="A proposta atual não contém alteração aplicável.")
-        new_value = int(proposal.get("to", old_value))
-        if not 50 <= new_value <= 99:
-            raise HTTPException(status_code=422, detail="Parâmetro proposto fora do intervalo permitido.")
-        state["min_confidence"] = new_value
-    else:
-        new_value = old_value
-    saved = await db.strategy_brain_reviews.update_one(
-        {"id": review_id, "user_id": user["id"], "status": "AGUARDANDO_DECISAO"},
-        {"$set": {"status": "APROVADO_MUDAR" if decision == "MUDAR" else "APROVADO_MANTER",
-                  "decision": decision, "decided_at": iso_now(),
-                  "applied_change": {"parameter": "min_confidence", "old": old_value, "new": new_value}}},
-    )
-    if saved.modified_count != 1:
-        raise HTTPException(status_code=409, detail="A proposta foi decidida em outra ação.")
-    return {"ok": True, "decision": decision, "old_value": old_value, "new_value": new_value,
-            "message": "Alteração aplicada após sua aprovação." if decision == "MUDAR" else "Configuração mantida conforme sua decisão."}
 
 
 @api.post("/signals/reset-study")
@@ -2165,11 +1917,222 @@ async def chart(
     }
 
 
+
+
+# ---------------------------------------------------------------------------
+# Purple Bank: integração IQ Option somente leitura (DEMO e REAL independentes)
+# ---------------------------------------------------------------------------
+class PurpleBankConnectIn(BaseModel):
+    broker: str = Field(default="iqoption", pattern="^iqoption$")
+    email: EmailStr
+    password: str = Field(min_length=1, max_length=256)
+
+
+_PURPLE_BANK_SESSIONS: dict[str, dict[str, BrokerSession]] = {}
+_PURPLE_BANK_TFS = {"M1", "M5", "M15"}
+
+
+def _purple_bank_session_out(session: Optional[BrokerSession]) -> dict:
+    if not session or not session.connected:
+        return {"connected": False}
+    return {
+        "connected": True,
+        "broker": session.broker,
+        "account_type": session.account_type,
+        "balance": float(session.balance),
+        "currency": session.currency,
+        "assets_count": len(session.assets),
+        "assets": session.assets,
+        "read_only": True,
+        "message": session.message,
+    }
+
+
+@api.post("/purple-bank/{account_type}/connect")
+async def purple_bank_connect(
+    account_type: str,
+    payload: PurpleBankConnectIn,
+    user=Depends(get_current_user),
+):
+    if account_type not in {"demo", "real"}:
+        raise HTTPException(status_code=422, detail="Conta deve ser demo ou real")
+    user_id = user["id"]
+    accounts = _PURPLE_BANK_SESSIONS.setdefault(user_id, {})
+    previous = accounts.pop(account_type, None)
+    if previous:
+        disconnect_broker(previous)
+    try:
+        session = await connect_broker(
+            "iqoption", str(payload.email), payload.password,
+            account_type, simulate=False, read_only=True,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=401, detail=str(exc))
+    except ConnectionError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+    accounts[account_type] = session
+    return _purple_bank_session_out(session)
+
+
+@api.post("/purple-bank/{account_type}/disconnect")
+async def purple_bank_disconnect(account_type: str, user=Depends(get_current_user)):
+    if account_type not in {"demo", "real"}:
+        raise HTTPException(status_code=422, detail="Conta deve ser demo ou real")
+    accounts = _PURPLE_BANK_SESSIONS.get(user["id"], {})
+    session = accounts.pop(account_type, None)
+    if session:
+        disconnect_broker(session)
+    return {"ok": True, "connected": False, "account_type": account_type}
+
+
+@api.get("/purple-bank/history")
+async def purple_bank_history(
+    account_type: Optional[str] = Query(default=None, pattern="^(demo|real)$"),
+    limit: int = Query(default=100, ge=1, le=500),
+    user=Depends(get_current_user),
+):
+    """Histórico financeiro apenas de operações do Purple Signal já liquidadas.
+
+    Operações manuais da corretora não são incluídas porque esta integração
+    não possui uma fonte de histórico manual validada.
+    """
+    query = {
+        "user_id": user["id"],
+        "trade.order_id": {"$nin": [None, ""]},
+        "trade.status": "FECHADA",
+        "trade.profit": {"$ne": None},
+        "settled_at": {"$ne": None},
+        "result": {"$in": ["WIN", "LOSS", "EMPATE"]},
+    }
+    if account_type:
+        query["account_type"] = account_type
+
+    cursor = (
+        db.signals.find(query, {"_id": 0})
+        .sort("settled_at", DESCENDING)
+        .limit(limit)
+    )
+    docs = await cursor.to_list(length=limit)
+    items = []
+    totals = {"wins": 0, "losses": 0, "ties": 0, "profit": 0.0}
+    for doc in docs:
+        trade = doc.get("trade") or {}
+        try:
+            profit = float(trade.get("profit", doc.get("profit", 0)) or 0)
+        except (TypeError, ValueError):
+            profit = 0.0
+        result = str(doc.get("result", "")).upper()
+        if result == "WIN":
+            totals["wins"] += 1
+        elif result == "LOSS":
+            totals["losses"] += 1
+        elif result == "EMPATE":
+            totals["ties"] += 1
+        totals["profit"] += profit
+        items.append({
+            "id": doc.get("id"),
+            "asset": doc.get("asset"),
+            "direction": doc.get("direction"),
+            "result": result,
+            "profit": round(profit, 2),
+            "amount": trade.get("amount"),
+            "order_id": trade.get("order_id"),
+            "broker": doc.get("broker"),
+            "account_type": doc.get("account_type"),
+            "simulated": bool(doc.get("simulated", False)),
+            "opened_at": trade.get("opened_at") or doc.get("trade_opened_at") or doc.get("ts"),
+            "settled_at": doc.get("settled_at"),
+            "source": "purple_signal_confirmed",
+        })
+    totals["profit"] = round(totals["profit"], 2)
+    return {
+        "items": items,
+        "totals": totals,
+        "count": len(items),
+        "manual_trades_included": False,
+        "message": "Somente operações do Purple Signal com resultado confirmado pela corretora.",
+    }
+
+
+@api.get("/purple-bank/status")
+async def purple_bank_status(user=Depends(get_current_user)):
+    accounts = _PURPLE_BANK_SESSIONS.get(user["id"], {})
+    return {
+        "demo": _purple_bank_session_out(accounts.get("demo")),
+        "real": _purple_bank_session_out(accounts.get("real")),
+        "orders_enabled": False,
+    }
+
+
+@api.get("/purple-bank/{account_type}/snapshot")
+async def purple_bank_snapshot(
+    account_type: str,
+    refresh: bool = Query(default=True),
+    user=Depends(get_current_user),
+):
+    if account_type not in {"demo", "real"}:
+        raise HTTPException(status_code=422, detail="Conta deve ser demo ou real")
+    session = _PURPLE_BANK_SESSIONS.get(user["id"], {}).get(account_type)
+    if not session or not session.connected:
+        raise HTTPException(status_code=409, detail=f"Conta {account_type.upper()} não conectada")
+    if refresh:
+        try:
+            await refresh_balance(session)
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"Falha ao consultar saldo: {str(exc)[:160]}")
+    # A biblioteca conectada nesta versão não oferece uma consulta de payout
+    # validada. Não inventamos valores: o saldo é consultado e payouts fica indisponível.
+    return {
+        **_purple_bank_session_out(session),
+        "payouts": {},
+        "payout_status": "unavailable",
+        "balance_updated_at": iso_now() if refresh else None,
+    }
+
+
+@api.get("/purple-bank/{account_type}/candles")
+async def purple_bank_candles(
+    account_type: str,
+    asset: str = Query(min_length=1, max_length=80),
+    timeframe: str = Query(default="M1", pattern="^(M1|M5|M15)$"),
+    count: int = Query(default=120, ge=10, le=500),
+    user=Depends(get_current_user),
+):
+    if account_type not in {"demo", "real"}:
+        raise HTTPException(status_code=422, detail="Conta deve ser demo ou real")
+    session = _PURPLE_BANK_SESSIONS.get(user["id"], {}).get(account_type)
+    if not session or not session.connected:
+        raise HTTPException(status_code=409, detail=f"Conta {account_type.upper()} não conectada")
+    if asset not in session.assets:
+        raise HTTPException(status_code=404, detail="Ativo não consta na lista recebida da corretora")
+    try:
+        candles = await get_candles(session, asset, timeframe, count)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Falha ao consultar candles: {str(exc)[:160]}")
+    return {
+        "account_type": account_type,
+        "asset": asset,
+        "timeframe": timeframe,
+        "count": len(candles),
+        "candles": candles,
+        "source": "IQ Option" if not session.simulated else "SIMULATED",
+    }
+
+
 # ---------------------------------------------------------------------------
 # Servir o HTML
 # ---------------------------------------------------------------------------
 
 app.include_router(api)
+
+
+
+@app.get("/purple-bank", include_in_schema=False)
+async def serve_purple_bank():
+    html_file = ROOT_DIR / "PurpleBank_IQOption.html"
+    if not html_file.is_file():
+        raise HTTPException(status_code=404, detail="Interface Purple Bank não encontrada.")
+    return FileResponse(html_file, media_type="text/html")
 
 
 @app.get("/", include_in_schema=False)
@@ -2273,5 +2236,10 @@ async def shutdown() -> None:
     for session in list(_BROKER_SESSIONS.values()):
         with suppress(Exception):
             disconnect_broker(session)
+
+    for account_sessions in list(_PURPLE_BANK_SESSIONS.values()):
+        for session in list(account_sessions.values()):
+            with suppress(Exception):
+                disconnect_broker(session)
 
     client.close()
