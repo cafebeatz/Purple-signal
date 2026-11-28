@@ -1,6 +1,6 @@
-"""Purple Signal — estratégia consolidada v5 (Modificada Avançada).
+"""Purple Signal — estratégia consolidada v6 (Modificada Momentum).
 
-Base: KDJ 21, RSI 14 com extremos ajustados para 85/15, integração de Centro de Gravidade e Estocástico Dual calibrado. O Didi Index atua estritamente como confirmação de gatilho."""
+Base: KDJ 21, RSI 14 com extremos ajustados para 85/15. Foco em momentum e inclinação de médias sem atraso de cruzamento."""
 from __future__ import annotations
 
 from typing import Literal
@@ -60,13 +60,11 @@ def kdj_custom(high: pd.Series, low: pd.Series, close: pd.Series, period: int = 
 
 
 def dual_stochastic_calibrated(df: pd.DataFrame, fast_p: int = 5, slow_p: int = 21):
-    # Estocástico Rápido com suavização leve
     low_fast = df.low.rolling(fast_p, min_periods=fast_p).min()
     high_fast = df.high.rolling(fast_p, min_periods=fast_p).max()
     spread_fast = (high_fast - low_fast).replace(0, np.nan)
     fast_k = (100 * (df.close - low_fast) / spread_fast).fillna(50).rolling(3).mean()
 
-    # Estocástico Lento com janela estendida para filtrar melhor lateralidade
     low_slow = df.low.rolling(slow_p, min_periods=slow_p).min()
     high_slow = df.high.rolling(slow_p, min_periods=slow_p).max()
     spread_slow = (high_slow - low_slow).replace(0, np.nan)
@@ -211,47 +209,6 @@ def _market_structure_analysis(df: pd.DataFrame, atr_value: float) -> dict:
         "last_swing_low": round(last_low, 8),
         "breakout": breakout,
     }
-
-
-def _pullback_analysis(
-    df: pd.DataFrame, trend_direction: str, ema21_value: float,
-    atr_value: float, fib_zone: str,
-    bullish_reversal: bool, bearish_reversal: bool,
-) -> dict:
-    result = {"detected": False, "direction": "NEUTRO", "zone": "NONE", "strength": 0}
-    if len(df) < 5 or atr_value <= 0 or trend_direction not in ("CALL", "PUT"):
-        return result
-
-    recent = df.tail(5)
-    price = float(df.close.iloc[-1])
-    previous_close = float(df.close.iloc[-2])
-    tolerance = atr_value * 0.45
-
-    if trend_direction == "CALL":
-        extreme = float(recent.low.min())
-        ema_retest = abs(extreme - ema21_value) <= tolerance
-        reversal = bullish_reversal and price > previous_close
-    else:
-        extreme = float(recent.high.max())
-        ema_retest = abs(extreme - ema21_value) <= tolerance
-        reversal = bearish_reversal and price < previous_close
-
-    fib_retest = fib_zone in ("38.2", "50.0", "61.8")
-    zone = (
-        "EMA21_FIBONACCI" if ema_retest and fib_retest else
-        "EMA21" if ema_retest else
-        "FIBONACCI" if fib_retest else
-        "NONE"
-    )
-    detected = zone != "NONE" and reversal
-    if detected:
-        strength = 55 + (20 if ema_retest else 0) + (15 if fib_retest else 0)
-        return {
-            "detected": True, "direction": trend_direction,
-            "zone": zone, "strength": min(100, strength),
-        }
-    result["zone"] = zone
-    return result
 
 
 def _adx(high: pd.Series, low: pd.Series, close: pd.Series, period: int = 14):
@@ -467,6 +424,52 @@ def _trend_component(
     }
 
 
+def _momentum_slope_filter(series: pd.Series, period: int = 9) -> pd.Series:
+    """Calcula a variação percentual suavizada para identificar aceleração sem atraso de cruzamento."""
+    return series.pct_change(periods=periods).ewm(span=3).mean().fillna(0)
+
+
+def _pullback_analysis(
+    df: pd.DataFrame, trend_direction: str, ema21_value: float,
+    atr_value: float, fib_zone: str,
+    bullish_reversal: bool, bearish_reversal: bool,
+) -> dict:
+    result = {"detected": False, "direction": "NEUTRO", "zone": "NONE", "strength": 0}
+    if len(df) < 5 or atr_value <= 0 or trend_direction not in ("CALL", "PUT"):
+        return result
+
+    recent = df.tail(5)
+    price = float(df.close.iloc[-1])
+    previous_close = float(df.close.iloc[-2])
+    tolerance = atr_value * 0.45
+
+    if trend_direction == "CALL":
+        extreme = float(recent.low.min())
+        ema_retest = abs(extreme - ema21_value) <= tolerance
+        reversal = bullish_reversal and price > previous_close
+    else:
+        extreme = float(recent.high.max())
+        ema_retest = abs(extreme - ema21_value) <= tolerance
+        reversal = bearish_reversal and price < previous_close
+
+    fib_retest = fib_zone in ("38.2", "50.0", "61.8")
+    zone = (
+        "EMA21_FIBONACCI" if ema_retest and fib_retest else
+        "EMA21" if ema_retest else
+        "FIBONACCI" if fib_retest else
+        "NONE"
+    )
+    detected = zone != "NONE" and reversal
+    if detected:
+        strength = 55 + (20 if ema_retest else 0) + (15 if fib_retest else 0)
+        return {
+            "detected": True, "direction": trend_direction,
+            "zone": zone, "strength": min(100, strength),
+        }
+    result["zone"] = zone
+    return result
+
+
 def _advanced_structure_v5(df: pd.DataFrame, atr_value: float) -> dict:
     empty = {
         "price_action_pattern": "NONE", "price_action_direction": "NEUTRO",
@@ -492,9 +495,9 @@ def _advanced_structure_v5(df: pd.DataFrame, atr_value: float) -> dict:
 
     ph, pl = [], []
     for k in range(max(2, n - 90), n - 2):
-        if h[k] >= max(h[k-2:k]) and h[k] > max(h[k+1:k+3]):
+        if h[k] >= max(h[k-2:k]) and h[k] > max(h[k+1:h[k+3]]):
             ph.append((k, h[k]))
-        if l[k] <= min(l[k-2:k]) and l[k] < min(l[k+1:k+3]):
+        if l[k] <= min(l[k-2:k]) and l[k] < min(l[k+1:l[k+3]]):
             pl.append((k, l[k]))
     last_hi = ph[-1][1] if ph else None
     last_lo = pl[-1][1] if pl else None
@@ -569,7 +572,7 @@ def _advanced_structure_v5(df: pd.DataFrame, atr_value: float) -> dict:
 Direction = Literal["CALL", "PUT", "NEUTRO"]
 
 
-def analyze_candles(candles: list[dict]) -> dict:
+def analyze_candles(candles: list[dict], active_positions: list[dict] | None = None) -> dict:
     if not isinstance(candles, (list, tuple)) or len(candles) < 100:
         return {"ready": False, "reason": "Candles insuficientes para EMA 100"}
 
@@ -605,7 +608,6 @@ def analyze_candles(candles: list[dict]) -> dict:
     fast_stoch, slow_stoch = dual_stochastic_calibrated(df, fast_p=5, slow_p=21)
     
     plus_di_series, minus_di_series = didi_index(high, low, close, period=14)
-    didi_short_series, didi_long_series = didi_index(high, low, close, period=3) 
 
     i, ip = len(df) - 1, len(df) - 2
     price = float(close.iloc[i])
@@ -617,10 +619,15 @@ def analyze_candles(candles: list[dict]) -> dict:
     cog_value = float(cog_series.iloc[i])
     k_now, d_now, j_now = float(k.iloc[i]), float(d.iloc[i]), float(j.iloc[i])
     fast_stoch_val, slow_stoch_val = float(fast_stoch.iloc[i]), float(slow_stoch.iloc[i])
-    
     dp, dm = float(plus_di_series.iloc[i]), float(minus_di_series.iloc[i])
-    didi_s, didi_l = float(didi_short_series.iloc[i]), float(didi_long_series.iloc[i])
-    didi_s_prev, didi_l_prev = float(didi_short_series.iloc[ip]), float(didi_long_series.iloc[ip])
+
+    # Cálculo da inclinação instantânea das médias (Momentum puro sem atraso de cruzamento)
+    ma9_slope = ma9.diff(3).iloc[i] / atr_value if atr_value > 0 else 0.0
+    ma21_slope = ma21.diff(3).iloc[i] / atr_value if atr_value > 0 else 0.0
+    ma9_momentum_bull = ma9_slope > 0.08
+    ma9_momentum_bear = ma9_slope < -0.08
+    ma21_momentum_bull = ma21_slope > 0.04
+    ma21_momentum_bear = ma21_slope < -0.04
 
     flow_data = _flow_components(df)
     trend_data = _trend_component(close, atr_value)
@@ -651,9 +658,6 @@ def analyze_candles(candles: list[dict]) -> dict:
         ),
     )
 
-    ma9_previous = float(ma9.iloc[i - 3])
-    ma21_previous = float(ma21.iloc[i - 3])
-
     ema100_previous = float(ma100.iloc[i - 3])
     ema100_direction = (
         "CALL" if price > ma100_value and ma100_value > ema100_previous else
@@ -663,13 +667,6 @@ def analyze_candles(candles: list[dict]) -> dict:
     ema100_bull = ema100_direction == "CALL"
     ema100_bear = ema100_direction == "PUT"
 
-    ema_spread_atr = (
-        abs(ma9_value - ma21_value) / atr_value if atr_value > 0 else 0.0
-    )
-    ema_slope_atr = (
-        abs(ma9_value - ma9_previous) / atr_value if atr_value > 0 else 0.0
-    )
-    
     adx_series, _, _, _ = _adx(high, low, close, 14)
     adx_value = float(adx_series.iloc[i])
     sideways = bool(adx_value < 16)
@@ -696,22 +693,11 @@ def analyze_candles(candles: list[dict]) -> dict:
         and float(macd_hist.iloc[i]) <= float(macd_hist.iloc[ip])
     )
     
-    # Zonas ajustadas para 85/15
     rsi_bull = rsi_value <= 15 or (rsi_value < 45 and cog_value > 0)
     rsi_bear = rsi_value >= 85 or (rsi_value > 55 and cog_value < 0)
     adx_confirms = adx_value >= 16
 
-    ma_bull = (
-        ma9_value > ma21_value
-        and ma9_value > ma9_previous
-        and ma21_value > ma21_previous
-    )
-    ma_bear = (
-        ma9_value < ma21_value
-        and ma9_value < ma9_previous
-        and ma21_value < ma21_previous
-    )
-    ema_direction = "CALL" if ma_bull else ("PUT" if ma_bear else "NEUTRO")
+    ema_direction = "CALL" if ma9_momentum_bull else ("PUT" if ma9_momentum_bear else "NEUTRO")
 
     kdj_bull = (j_now <= 15 or (d_now > 20 and j_now > d_now)) and slow_stoch_val > 15
     kdj_bear = (j_now >= 85 or (d_now < 80 and j_now < d_now)) and slow_stoch_val < 85
@@ -720,11 +706,11 @@ def analyze_candles(candles: list[dict]) -> dict:
     confirms_for = {
         "CALL": [
             macd_bull, rsi_bull, adx_confirms,
-            kdj_bull, ma_bull, ema100_bull,
+            kdj_bull, ma9_momentum_bull, ema100_bull,
         ],
         "PUT": [
             macd_bear, rsi_bear, adx_confirms,
-            kdj_bear, ma_bear, ema100_bear,
+            kdj_bear, ma9_momentum_bear, ema100_bear,
         ],
     }
     confirm_count = (
@@ -985,12 +971,10 @@ def analyze_candles(candles: list[dict]) -> dict:
             and candle_body_ratio >= 0.20
         )
 
+        # Lógica de confirmação contínua: permite novas entradas se a inclinação (momentum) for mantida
         if direction != "NEUTRO":
-            # Condição suavizada do Didi: aceita se já estiver na direção e DMI confirmar, não apenas no candle do cruzamento
-            extra_dmi_bull = dp > dm
-            extra_dmi_bear = dm > dp
-            didi_bull_confirmed = (didi_s >= didi_l) and extra_dmi_bull
-            didi_bear_confirmed = (didi_s <= didi_l) and extra_dmi_bear
+            didi_bull_confirmed = (dp > dm)
+            didi_bear_confirmed = (dm > dp)
             
             if direction == "CALL" and not didi_bull_confirmed:
                 direction = "NEUTRO"
@@ -1024,7 +1008,18 @@ def analyze_candles(candles: list[dict]) -> dict:
         final_confirmation_status = "NO_CANDIDATE"
         final_confirmation_reason = "SEM_SINAL_PRINCIPAL_PARA_CONFIRMAR"
 
-    final_entry_filter_passed = not bool(entry_filter_reasons) and final_confirmation_passed
+    # Avaliação de posições ativas para permitir novas entradas em tendência sem fechar as já abertas
+    can_pyramid = False
+    if active_positions and candidate_direction in ("CALL", "PUT"):
+        matching_positions = [p for p in active_positions if p.get("direction") == candidate_direction]
+        if matching_positions and direction != "NEUTRO":
+            can_pyramid = True
+            final_entry_filter_passed = True
+        else:
+            final_entry_filter_passed = not bool(entry_filter_reasons) and final_confirmation_passed
+    else:
+        final_entry_filter_passed = not bool(entry_filter_reasons) and final_confirmation_passed
+
     advanced_structure = _advanced_structure_v5(df, atr_value)
     if direction in ("CALL", "PUT"):
         smc_side = advanced_structure["smc_confluence"]
@@ -1044,17 +1039,9 @@ def analyze_candles(candles: list[dict]) -> dict:
         float(macd_line.iloc[ip]) >= float(macd_signal.iloc[ip])
         and macd_bear
     )
-    di_cross_up = (
-        float(plus_di_series.iloc[ip]) <= float(minus_di_series.iloc[ip])
-        and extra_dmi_bull if "extra_dmi_bull" in locals() else dp > dm
-    )
-    di_cross_down = (
-        float(plus_di_series.iloc[ip]) >= float(minus_di_series.iloc[ip])
-        and extra_dmi_bear if "extra_dmi_bear" in locals() else dm > dp
-    )
 
     indicators = {
-        "strategy_version": "V5_MODIFIED_ADVANCED_IMPROVEMENTS",
+        "strategy_version": "V6_MODIFIED_MOMENTUM_PYRAMIDING",
         "price_action_pattern": advanced_structure["price_action_pattern"],
         "price_action_direction": advanced_structure["price_action_direction"],
         "bos_choch": advanced_structure["bos_choch"],
@@ -1117,6 +1104,7 @@ def analyze_candles(candles: list[dict]) -> dict:
         "volatility_too_low": volatility_too_low,
         "volatility_spike": volatility_spike,
         "entry_filter_passed": final_entry_filter_passed,
+        "can_add_to_position": can_pyramid,
         "candidate_direction": candidate_direction,
         "final_entry_confirmation": final_confirmation_status,
         "final_entry_confirmation_passed": bool(final_confirmation_passed),
@@ -1124,8 +1112,8 @@ def analyze_candles(candles: list[dict]) -> dict:
         "opposing_force_detected": bool(opposing_force_detected),
         "entry_filter_reasons": entry_filter_reasons,
         "entry_context_warnings": entry_context_warnings,
-        "ema_spread_atr": round(ema_spread_atr, 3),
-        "ema_slope_atr": round(ema_slope_atr, 3),
+        "ema9_slope": round(ma9_slope, 4),
+        "ema21_slope": round(ma21_slope, 4),
         "ema9": round(ma9_value, 6),
         "ema21": round(ma21_value, 6),
         "ema100": round(ma100_value, 6),
@@ -1164,8 +1152,6 @@ def analyze_candles(candles: list[dict]) -> dict:
         "di_plus": round(dp, 2),
         "di_minus": round(dm, 2),
         "didi_status": (
-            "AGULHADA COMPRA" if di_cross_up else
-            "AGULHADA VENDA" if di_cross_down else
             "DI+ > DI-" if dp > dm else
             "DI- > DI+"
         ),
