@@ -1,5 +1,4 @@
 """Purple Signal — Estratégia Avançada v7 (Dinâmica, Probabilística e Assíncrona).
-
 Melhorias implementadas:
 1. Gestão de Risco Dinâmica: Stop Loss e Take Profit calculados via ATR.
 2. Camada Probabilística: Validação de sinais via classificador simplificado.
