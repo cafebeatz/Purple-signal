@@ -120,6 +120,44 @@
       .command-tags span{font-size:8px}
     }
 
+  
+/* ===== PURPLE SIGNAL | CENTRAL DE INTELIGENCIA v2 ===== */
+:root{--ps-violet:#a855f7;--ps-cyan:#22d3ee;--ps-magenta:#e879f9}
+#dashboard{background:radial-gradient(ellipse at 50% -12%,rgba(91,33,182,.22),transparent 42%),radial-gradient(ellipse at 92% 28%,rgba(8,145,178,.10),transparent 32%),linear-gradient(145deg,#070812,#0b0c1b 52%,#080713)}
+.header-wrap{padding:14px 17px;border:1px solid rgba(168,85,247,.25);border-radius:18px;background:rgba(9,10,24,.82);backdrop-filter:blur(14px)}
+.panel{background:linear-gradient(145deg,rgba(18,15,39,.96),rgba(8,13,29,.96))!important;border:1px solid rgba(139,92,246,.27)!important;box-shadow:0 12px 36px rgba(0,0,0,.24),inset 0 1px rgba(255,255,255,.025)}
+.command-identity{position:relative;overflow:hidden;display:grid;grid-template-columns:minmax(0,1.1fr) minmax(190px,.8fr) minmax(220px,.9fr);align-items:center;gap:18px;padding:24px!important;margin-bottom:18px;border:1px solid rgba(34,211,238,.38)!important;background:radial-gradient(ellipse at 50% 50%,rgba(34,211,238,.10),transparent 34%),linear-gradient(115deg,rgba(21,13,48,.98),rgba(7,19,36,.98) 58%,rgba(25,10,43,.98))!important;box-shadow:0 0 28px rgba(34,211,238,.08),0 0 34px rgba(168,85,247,.12),inset 0 0 35px rgba(34,211,238,.035)!important}
+.command-identity:before,.command-identity:after{content:"";position:absolute;pointer-events:none;border:1px solid rgba(34,211,238,.12);border-radius:50%}
+.command-identity:before{width:360px;height:360px;right:23%;top:-270px}
+.command-identity:after{width:240px;height:240px;left:-180px;bottom:-190px}
+.command-copy,.sentinel-core,.command-readouts{position:relative;z-index:1}
+.command-kicker{color:#67e8f9;letter-spacing:.18em;font-size:10px;font-weight:800}
+.command-copy h2{font-size:clamp(23px,3vw,36px);line-height:1.08;font-weight:900;margin:13px 0}
+.command-copy h2 span{color:#c4b5fd;text-shadow:0 0 18px rgba(168,85,247,.32)}
+.command-copy p{max-width:490px;color:#aab1ca;font-size:12px;line-height:1.7}
+.command-tags span{border:1px solid rgba(34,211,238,.23);background:rgba(8,145,178,.08);color:#a5f3fc;border-radius:999px;padding:6px 9px;font-size:9px;font-weight:800}
+.sentinel-core{min-height:210px;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.sentinel-brain{font-size:72px;filter:drop-shadow(0 0 13px rgba(34,211,238,.7)) drop-shadow(0 0 24px rgba(168,85,247,.55));animation:psPulse 4s ease-in-out infinite}
+.sentinel-orbit{border-color:rgba(34,211,238,.55)!important;box-shadow:0 0 18px rgba(34,211,238,.18)}
+.sentinel-core-label{font-size:12px;letter-spacing:.2em;color:#e9d5ff;font-weight:900;margin-top:4px}
+.sentinel-core-label b{color:#67e8f9}
+.sentinel-core small{font-size:8px;letter-spacing:.16em;color:#94a3b8;margin-top:5px}
+.readout{border:1px solid rgba(139,92,246,.22);background:rgba(5,9,24,.62);border-radius:12px;padding:12px}
+.readout span{color:#67e8f9;font-size:9px;letter-spacing:.15em;font-weight:800}
+.readout strong{display:block;color:#e9d5ff;font-size:10px;margin:5px 0}
+.readout small{color:#8490aa;font-size:9px}
+.dashboard-grid .panel{transition:border-color .2s ease,transform .2s ease}
+.dashboard-grid .panel:hover{border-color:rgba(34,211,238,.36)!important}
+.dashboard-grid h2{letter-spacing:.01em}
+#hero-asset{color:#f5f3ff;text-shadow:0 0 18px rgba(168,85,247,.22)}
+#hero-direction{color:#67e8f9}
+.metric{color:#a5f3fc}
+.pill{border-color:rgba(34,211,238,.2);background:rgba(8,145,178,.07)}
+.btn-primary{box-shadow:0 0 18px rgba(168,85,247,.18)}
+@keyframes psPulse{0%,100%{transform:scale(1);filter:drop-shadow(0 0 10px rgba(34,211,238,.55))}50%{transform:scale(1.045);filter:drop-shadow(0 0 22px rgba(168,85,247,.8))}}
+@media(max-width:900px){.command-identity{grid-template-columns:1fr 1fr}.command-copy{grid-column:1/-1}.command-readouts{grid-column:1/-1}}
+@media(max-width:560px){.command-identity{grid-template-columns:1fr;padding:18px!important}.sentinel-core{min-height:160px}.command-readouts{grid-template-columns:1fr!important}.command-copy h2{font-size:25px}}
+
   </style>
 </head>
 <body>
@@ -153,8 +191,8 @@
     <section class="command-identity panel" aria-label="Centro de comando Purple Signal">
       <div class="command-copy">
         <span class="command-kicker"><span class="command-live-dot"></span> CENTRAL DE INTELIGÊNCIA</span>
-        <h2>O mercado em foco.<br><span>Decisões com disciplina.</span></h2>
-        <p>Scanner, estratégia e proteção trabalhando em conjunto. O Sentinela acompanha os dados confirmados pela aplicação.</p>
+        <h2>Inteligência em tempo real.<br><span>Decisões com disciplina.</span></h2>
+        <p>O Sentinela coordena a leitura do mercado, a estratégia e a proteção da banca. Cada informação exibida depende de confirmação da aplicação.</p>
         <div class="command-tags"><span>SCANNER INTELIGENTE</span><span>ESTRATÉGIA</span><span>GESTÃO DE RISCO</span></div>
       </div>
       <div class="sentinel-core" aria-label="Núcleo visual do Sentinela IA">
