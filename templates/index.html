@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Didi Fluxo Bot — Terminal de Sinais</title>
+  <title>PURPLE SIGNAL — Central de Comando</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://unpkg.com/lucide@latest"></script>
   <style>
@@ -158,6 +158,22 @@
 @media(max-width:900px){.command-identity{grid-template-columns:1fr 1fr}.command-copy{grid-column:1/-1}.command-readouts{grid-column:1/-1}}
 @media(max-width:560px){.command-identity{grid-template-columns:1fr;padding:18px!important}.sentinel-core{min-height:160px}.command-readouts{grid-template-columns:1fr!important}.command-copy h2{font-size:25px}}
 
+  
+/* ===== PURPLE SIGNAL | MOTHERBOARD COMMAND DECK ===== */
+:root{--ps-bg:#060611;--ps-panel:rgba(12,13,31,.91);--ps-line:rgba(130,93,255,.25);--ps-violet:#a855f7;--ps-cyan:#22d3ee;--ps-green:#43e6bd;--ps-red:#fb7185;--ps-muted:#9aa5c2}
+html{scroll-behavior:smooth}body{background:#050611!important;color:#e9e9ff;overflow-x:hidden}
+body:before{content:"";position:fixed;inset:0;z-index:-3;pointer-events:none;background:radial-gradient(ellipse at 50% 10%,rgba(101,43,180,.28),transparent 42%),radial-gradient(ellipse at 85% 55%,rgba(0,176,220,.12),transparent 38%),linear-gradient(135deg,#050511,#0b0a1d 48%,#050713)}
+body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opacity:.23;background-image:linear-gradient(90deg,transparent 0 47px,rgba(34,211,238,.14) 48px,transparent 49px),linear-gradient(0deg,transparent 0 47px,rgba(168,85,247,.12) 48px,transparent 49px),repeating-linear-gradient(135deg,transparent 0 68px,rgba(34,211,238,.07) 69px,transparent 71px);background-size:96px 96px,96px 96px,190px 190px;mask-image:radial-gradient(ellipse at center,black 0%,transparent 88%)}
+.ps-app{position:relative;max-width:1900px;margin:0 auto;padding:16px 18px 26px;isolation:isolate}.ps-app:before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;opacity:.15;background:radial-gradient(circle at 20% 25%,transparent 0 3px,rgba(34,211,238,.65) 3.5px 4px,transparent 4.5px),radial-gradient(circle at 75% 72%,transparent 0 3px,rgba(168,85,247,.7) 3.5px 4px,transparent 4.5px);background-size:180px 160px,230px 190px}
+.ps-topbar{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:13px 18px;margin-bottom:15px;border:1px solid rgba(34,211,238,.25);border-radius:15px;background:linear-gradient(100deg,rgba(18,12,43,.94),rgba(6,16,31,.94));box-shadow:0 0 26px rgba(34,211,238,.06),0 12px 32px #0006}.ps-brand{display:flex;align-items:center;gap:12px}.ps-brand-mark{width:43px;height:43px;display:grid;place-items:center;border-radius:12px;color:#a5f3fc;background:linear-gradient(145deg,#5423a4,#123c63);border:1px solid #8b5cf6;box-shadow:0 0 18px #9333ea66}.ps-brand-name{font-weight:950;letter-spacing:.13em;font-size:19px}.ps-brand-name span{color:#67e8f9;text-shadow:0 0 14px #22d3ee88}.ps-brand small{display:block;color:#8b9bbd;font-size:8px;letter-spacing:.22em;margin-top:2px}.ps-top-status{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.ps-chip{display:inline-flex;align-items:center;gap:7px;padding:7px 10px;border:1px solid rgba(34,211,238,.2);border-radius:999px;background:rgba(6,16,33,.7);font-size:10px;color:#c4d5ee;white-space:nowrap}
+.ps-layout{display:grid;grid-template-columns:58px minmax(245px,285px) minmax(400px,1fr) minmax(265px,315px);gap:13px;align-items:start}.ps-rail{position:sticky;top:14px;min-height:calc(100vh - 105px);padding:10px 6px;border:1px solid var(--ps-line);border-radius:15px;background:linear-gradient(180deg,rgba(20,12,43,.94),rgba(5,14,29,.94));display:flex;flex-direction:column;align-items:center;gap:9px;box-shadow:0 0 25px #0005}.ps-rail-link{width:43px;height:43px;border-radius:11px;display:grid;place-items:center;color:#a9b5d0;border:1px solid transparent;position:relative}.ps-rail-link:hover,.ps-rail-link.active{color:#a5f3fc;background:rgba(34,211,238,.09);border-color:rgba(34,211,238,.3);box-shadow:0 0 16px #22d3ee22}.ps-rail-link span{display:none;position:absolute;left:51px;z-index:10;background:#11142b;border:1px solid var(--ps-line);padding:6px 9px;border-radius:7px;font-size:10px;white-space:nowrap}.ps-rail-link:hover span{display:block}.ps-rail-spacer{flex:1}.ps-rail-core{writing-mode:vertical-rl;transform:rotate(180deg);font-size:8px;letter-spacing:.18em;color:#8b7bc1;display:flex;align-items:center;gap:8px}.ps-rail-core span{width:6px;height:6px;border-radius:50%;background:var(--ps-cyan);box-shadow:0 0 10px var(--ps-cyan)}
+.ps-left-column,.ps-center-column,.ps-right-column{min-width:0;display:flex;flex-direction:column;gap:13px}.ps-card,.panel.ps-card{position:relative;overflow:hidden;padding:15px;border-radius:15px;border:1px solid var(--ps-line);background:linear-gradient(145deg,rgba(17,15,39,.95),rgba(7,14,29,.95));box-shadow:0 12px 30px rgba(0,0,0,.27),inset 0 1px rgba(255,255,255,.025);backdrop-filter:blur(13px)}.ps-card:after{content:"";position:absolute;top:0;left:14px;right:14px;height:1px;background:linear-gradient(90deg,transparent,rgba(34,211,238,.5),rgba(168,85,247,.6),transparent);opacity:.55;pointer-events:none}.ps-card-title,.ps-section-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:13px}.ps-card-title{justify-content:flex-start}.ps-card-title>i{color:#67e8f9;width:17px}.ps-card-title h2,.ps-section-head h2{font-size:13px;font-weight:850;letter-spacing:.04em;color:#f0eaff}.ps-section-head h2{font-size:17px;margin-top:3px}.ps-kicker{font-size:8px;font-weight:900;letter-spacing:.19em;color:#67e8f9}.ps-section-head p{font-size:10px;color:#9aa5c2;margin-top:4px}.ps-help{font-size:10px;line-height:1.55;color:#94a1bf;margin-top:9px}.ps-form-stack{display:grid;gap:9px}.ps-form-stack label,.ps-label,.ps-input-grid label{display:block;font-size:10px;color:#aeb8d1}.field{min-height:37px;border-radius:8px!important;background:rgba(4,8,20,.9)!important;border:1px solid rgba(139,92,246,.27)!important;color:#eef2ff!important;font-size:11px!important;padding:8px 10px!important}.field:focus{border-color:#22d3ee!important;box-shadow:0 0 0 2px #22d3ee20!important}.ps-range-head{display:flex;justify-content:space-between;align-items:center;font-size:10px;color:#b6c1dc;margin:12px 0 5px}.ps-range-head strong{color:#67e8f9}#confidence{accent-color:#a855f7}.ps-countdown{padding:10px;margin:11px 0;border:1px solid rgba(34,211,238,.2);border-radius:10px;background:linear-gradient(100deg,rgba(34,211,238,.07),rgba(168,85,247,.08))}.ps-countdown span,.ps-countdown small{display:block;font-size:8px;letter-spacing:.12em;color:#8fa1c3}.ps-countdown strong{display:block;font-size:25px;line-height:1.3;color:#a5f3fc;font-variant-numeric:tabular-nums;text-shadow:0 0 14px #22d3ee55}.ps-countdown small{letter-spacing:0;margin-top:3px}.ps-input-grid{display:grid;grid-template-columns:1fr 1fr;gap:9px}.ps-span-2{grid-column:1/-1}.ps-action-grid{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:12px}.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:36px;border-radius:8px;padding:8px 10px;font-size:10px;font-weight:800}.btn svg{width:13px;height:13px}.btn-primary{background:linear-gradient(100deg,#6d28d9,#9333ea);color:white;border:1px solid #a855f7}.btn-auto{background:linear-gradient(100deg,#075985,#0891b2);color:#e0fbff;border:1px solid #22d3ee;box-shadow:0 0 16px #22d3ee28}.btn-secondary{background:rgba(35,28,61,.85);border:1px solid rgba(139,92,246,.3);color:#d9d4ef}.btn-danger{background:rgba(127,29,29,.42);border:1px solid rgba(251,113,133,.45);color:#fecdd3}.btn:disabled{opacity:.38;cursor:not-allowed}.ps-risk-grid,.ps-signal-metrics{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}.ps-risk-grid>div,.ps-signal-metrics>div{padding:9px;border-radius:9px;background:rgba(4,8,20,.68);border:1px solid rgba(139,92,246,.18)}.ps-risk-grid span,.ps-signal-metrics span,.ps-market-stats span{display:block;font-size:8px;letter-spacing:.1em;color:#8d9cba}.ps-risk-grid strong,.ps-signal-metrics strong{display:block;font-size:14px;margin-top:5px;color:#e8eaff}.ps-balance-value{font-size:27px;font-weight:950;color:#a5f3fc;font-variant-numeric:tabular-nums}.ps-auth-note{font-size:9px;color:#a5f3fc;padding:8px 9px;margin-top:8px;border-radius:8px;background:rgba(8,145,178,.08);border:1px solid rgba(34,211,238,.18)}
+.ps-hero{display:grid;grid-template-columns:minmax(0,1fr) 150px minmax(150px,.72fr);align-items:center;gap:14px;min-height:185px;padding:18px!important;background:radial-gradient(ellipse at 50% 50%,rgba(34,211,238,.08),transparent 37%),linear-gradient(110deg,rgba(25,13,54,.97),rgba(6,19,37,.97) 60%,rgba(24,10,43,.97))!important;border-color:rgba(34,211,238,.34)}.ps-kicker i{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--ps-green);box-shadow:0 0 10px var(--ps-green);margin-right:6px}.ps-hero h1{font-size:clamp(20px,2.2vw,31px);font-weight:950;line-height:1.08;margin:11px 0 8px;letter-spacing:-.04em}.ps-hero h1 em{font-style:normal;color:#a5f3fc;text-shadow:0 0 16px #22d3ee44}.ps-hero-copy p{max-width:440px;font-size:10px;line-height:1.55;color:#aab4cd}.ps-sentinel{min-height:130px;position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center}.ps-orbit{position:absolute;border:1px solid rgba(34,211,238,.4);border-radius:50%;width:112px;height:112px;box-shadow:0 0 22px #22d3ee16,inset 0 0 20px #9333ea18}.ps-orbit-a{transform:rotateX(66deg) rotateZ(-25deg);border-color:#a855f799}.ps-orbit-b{width:91px;height:91px;transform:rotateY(68deg) rotateZ(27deg);border-color:#22d3ee88}.ps-sentinel-symbol{font-size:54px;line-height:1;color:#c4b5fd;text-shadow:0 0 18px #a855f7;animation:psGlow 4s ease-in-out infinite}.ps-sentinel strong{font-size:10px;letter-spacing:.13em;margin-top:9px}.ps-sentinel strong b{color:#67e8f9}.ps-sentinel small{font-size:7px;letter-spacing:.15em;color:#8796b4;margin-top:4px}.ps-hero-readouts{display:grid;gap:8px}.ps-hero-readouts>div{padding:9px 10px;border:1px solid rgba(34,211,238,.18);border-radius:8px;background:rgba(4,9,24,.52);min-width:0}.ps-hero-readouts span{display:block;font-size:8px;letter-spacing:.13em;color:#879ab8}.ps-hero-readouts strong{display:block;font-size:11px;margin-top:4px;overflow-wrap:anywhere;color:#e6e8ff}.ps-chart-card{padding:15px!important}.ps-chart-legend{display:flex;align-items:center;gap:13px;flex-wrap:wrap;font-size:9px;color:#a4b1cb;margin-bottom:8px}.ps-chart-legend span{display:flex;align-items:center;gap:5px}.ps-chart-legend i{display:inline-block;width:13px;height:3px;border-radius:3px}.legend-up{background:#43e6bd}.legend-down{background:#fb7185}.legend-ma9{background:#22d3ee}.legend-ma21{background:#c084fc}.ps-chart-note{margin-left:auto;color:#7184a6}.ps-canvas-wrap{height:285px;position:relative;border:1px solid rgba(34,211,238,.15);border-radius:10px;overflow:hidden;background:linear-gradient(180deg,rgba(4,10,24,.96),rgba(7,9,23,.96))}.ps-canvas-wrap canvas{width:100%;height:100%;display:block}.ps-chart-empty{position:absolute;inset:0;display:grid;place-items:center;color:#8291b1;font-size:11px;pointer-events:none}.ps-market-stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:7px;margin-top:9px}.ps-market-stats>div{padding:8px;border:1px solid rgba(139,92,246,.17);border-radius:8px;background:rgba(4,8,20,.62);min-width:0}.ps-market-stats strong{display:block;font-size:10px;margin-top:5px;color:#dfe7ff;overflow-wrap:anywhere}.ps-market-stats strong i{font-style:normal}.ps-three-candle{margin-top:11px;padding:11px;border:1px solid rgba(139,92,246,.22);border-radius:10px;background:rgba(5,8,23,.6)}.ps-signal-card{border-color:rgba(34,211,238,.32)}.ps-signal-direction{font-size:21px;font-weight:950;letter-spacing:.05em;color:#a5f3fc;padding:13px 8px;text-align:center;border-radius:10px;background:rgba(8,145,178,.08);border:1px solid rgba(34,211,238,.18)}.ps-scanner-list{display:grid;gap:7px;max-height:310px;overflow:auto}.ps-scanner-list button{border:1px solid rgba(139,92,246,.2)!important;background:rgba(5,9,24,.7);padding:10px!important}.ps-scanner-list button:hover{border-color:#22d3ee!important;background:rgba(8,145,178,.08)}.ps-indicator-grid{display:grid;grid-template-columns:1fr 1fr;gap:7px}.ps-indicator-card{min-width:0;padding:9px;border-radius:9px;border:1px solid rgba(139,92,246,.2);background:linear-gradient(140deg,rgba(21,18,48,.85),rgba(5,13,28,.85))}.ps-indicator-card span{display:block;font-size:8px;letter-spacing:.12em;color:#8e9fbe}.ps-indicator-card strong{display:block;font-size:13px;color:#e5f4ff;margin-top:5px;overflow-wrap:anywhere}.ps-indicator-card.indicator-up{border-color:rgba(67,230,189,.34)}.ps-indicator-card.indicator-down{border-color:rgba(251,113,133,.34)}.ps-indicator-card.indicator-neutral{border-color:rgba(139,92,246,.2)}.ps-indicator-card small{display:block;font-size:8px;color:#9aabd0;margin-top:4px;overflow-wrap:anywhere}.ps-indicator-empty{grid-column:1/-1;padding:12px;color:#8796b4;font-size:10px;border:1px dashed rgba(139,92,246,.25);border-radius:8px}.ps-risk-status,.ps-risk-profit{padding:9px;margin-top:8px;border:1px solid rgba(139,92,246,.18);border-radius:8px;background:rgba(4,8,20,.55)}.ps-risk-status span,.ps-risk-profit span{display:block;font-size:8px;letter-spacing:.12em;color:#8e9fbe}.ps-risk-status strong,.ps-risk-profit strong{display:block;font-size:15px;margin-top:4px}.ps-archive-search{border-top:1px solid rgba(139,92,246,.18);margin-top:13px;padding-top:12px}.ps-archive-search h3{font-size:11px;font-weight:800;margin-bottom:9px}.ps-archive-fields{grid-template-columns:repeat(4,minmax(0,1fr))}.table-wrap{max-width:100%;overflow:auto}table{min-width:650px}th,td{font-size:10px!important;padding:9px 10px!important}.ps-modal{position:fixed;inset:0;z-index:1000;display:grid;place-items:center;padding:18px;background:rgba(1,3,12,.78);backdrop-filter:blur(10px)}.ps-modal.hidden{display:none!important}.ps-modal-card{width:min(100%,410px);padding:23px;border:1px solid rgba(34,211,238,.38);border-radius:16px;background:linear-gradient(145deg,#17102f,#071426);box-shadow:0 0 50px #7c3aed44}.ps-modal-icon{width:42px;height:42px;display:grid;place-items:center;border-radius:12px;background:rgba(34,211,238,.1);color:#67e8f9;margin-bottom:14px}.ps-modal-card h2{font-size:21px;font-weight:900;margin:5px 0}.ps-modal-card p{font-size:10px;color:#9eabc5;line-height:1.6;margin-bottom:13px}.ps-modal-card label{font-size:10px;color:#c5cde0}.ps-modal-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:13px}
+@keyframes psGlow{0%,100%{filter:drop-shadow(0 0 9px #22d3ee66);transform:scale(1)}50%{filter:drop-shadow(0 0 20px #a855f7);transform:scale(1.05)}}
+@media(max-width:1250px){.ps-layout{grid-template-columns:52px minmax(225px,260px) minmax(360px,1fr)}.ps-right-column{grid-column:3;display:grid;grid-template-columns:1fr 1fr}.ps-right-column>.ps-card:nth-child(2){grid-column:1}.ps-right-column>.ps-card:nth-child(3){grid-column:2;grid-row:1 / span 2}.ps-right-column>.ps-card:nth-child(4){grid-column:1/-1}.ps-hero{grid-template-columns:1fr 120px}.ps-hero-readouts{grid-column:1/-1;grid-template-columns:repeat(3,1fr)}}
+@media(max-width:850px){.ps-app{padding:9px}.ps-layout{grid-template-columns:1fr}.ps-rail{position:relative;top:auto;min-height:0;flex-direction:row;justify-content:space-around;padding:6px}.ps-rail-link{width:38px;height:38px}.ps-rail-core,.ps-rail-spacer{display:none}.ps-right-column{grid-column:auto;display:flex}.ps-right-column>.ps-card:nth-child(n){grid-column:auto;grid-row:auto}.ps-left-column{display:grid;grid-template-columns:1fr 1fr}.ps-left-column>.ps-card:nth-child(2){grid-row:span 2}.ps-topbar{align-items:flex-start;flex-direction:column}.ps-top-status{width:100%}.ps-hero{grid-template-columns:1fr 115px}.ps-hero-readouts{grid-template-columns:1fr 1fr 1fr}.ps-market-stats{grid-template-columns:repeat(3,1fr)}}
+@media(max-width:560px){.ps-left-column{display:flex}.ps-hero{grid-template-columns:1fr;text-align:center}.ps-hero-copy p{margin:auto}.ps-sentinel{min-height:115px}.ps-hero-readouts{grid-template-columns:1fr 1fr 1fr;text-align:left}.ps-hero-readouts>div:first-child{grid-column:1/-1}.ps-top-status .ps-chip{font-size:8px}.ps-market-stats{grid-template-columns:repeat(2,1fr)}.ps-canvas-wrap{height:230px}.ps-chart-note{width:100%;margin:0}.ps-archive-fields{grid-template-columns:1fr 1fr}.ps-section-head{align-items:flex-start;flex-wrap:wrap}.ps-brand-name{font-size:16px}}
+
   </style>
 </head>
 <body>
@@ -175,131 +191,126 @@
       <p id="auth-message" class="text-xs muted mt-3" aria-live="polite"></p>
     </div>
   </section>
-  <main id="dashboard" class="min-h-screen p-3 md:p-5 hidden">
-    <header class="header-wrap flex justify-between gap-4 mb-5">
-      <div class="flex items-center gap-3">
-        <div class="w-11 h-11 rounded-xl bg-purple-400/10 border border-purple-300/30 flex items-center justify-center text-purple-300"><i data-lucide="activity"></i></div>
-        <div><h1 class="text-xl md:text-2xl font-black">PURPLE <span class="text-purple-300">SIGNAL</span></h1><div class="text-xs muted">Dados fornecidos pela API da aplicação</div></div>
-      </div>
-      <div class="flex flex-wrap items-center gap-2">
-        <span class="pill flex items-center gap-2"><span id="api-dot" class="dot"></span><span id="api-status">API aguardando</span></span>
-        <span class="pill flex items-center gap-2"><span id="broker-dot" class="dot"></span><span id="broker-status">Corretora desconectada</span></span><button id="logout" class="btn btn-secondary text-xs" type="button">Sair</button>
-      </div>
-    </header>
+  <main id="dashboard" class="ps-app hidden">
+  <header class="ps-topbar">
+    <div class="ps-brand"><div class="ps-brand-mark"><i data-lucide="activity"></i></div><div><div class="ps-brand-name">PURPLE <span>SIGNAL</span></div><small>INTELLIGENCE TRADING SYSTEM</small></div></div>
+    <div class="ps-top-status">
+      <span class="ps-chip"><span id="api-dot" class="dot"></span><span id="api-status">API aguardando</span></span>
+      <span class="ps-chip"><span id="broker-dot" class="dot"></span><span id="broker-status">Corretora desconectada</span></span>
+      <button id="logout" class="btn btn-secondary text-xs" type="button"><i data-lucide="log-out"></i> Sair</button>
+    </div>
+  </header>
 
+  <div class="ps-layout">
+    <nav class="ps-rail" aria-label="Navegação principal">
+      <a href="#overview-panel" class="ps-rail-link active" title="Visão geral"><i data-lucide="layout-dashboard"></i><span>Visão geral</span></a>
+      <a href="#chart-panel" class="ps-rail-link" title="Gráfico"><i data-lucide="candlestick-chart"></i><span>Gráfico</span></a>
+      <a href="#robot-panel" class="ps-rail-link" title="Robô"><i data-lucide="bot"></i><span>Robô</span></a>
+      <a href="#history-panel" class="ps-rail-link" title="Histórico"><i data-lucide="history"></i><span>Histórico</span></a>
+      <div class="ps-rail-spacer"></div><div class="ps-rail-core"><span></span> SENTINELA</div>
+    </nav>
 
-    <section class="command-identity panel" aria-label="Centro de comando Purple Signal">
-      <div class="command-copy">
-        <span class="command-kicker"><span class="command-live-dot"></span> CENTRAL DE INTELIGÊNCIA</span>
-        <h2>Inteligência em tempo real.<br><span>Decisões com disciplina.</span></h2>
-        <p>O Sentinela coordena a leitura do mercado, a estratégia e a proteção da banca. Cada informação exibida depende de confirmação da aplicação.</p>
-        <div class="command-tags"><span>SCANNER INTELIGENTE</span><span>ESTRATÉGIA</span><span>GESTÃO DE RISCO</span></div>
-      </div>
-      <div class="sentinel-core" aria-label="Núcleo visual do Sentinela IA">
-        <div class="sentinel-orbit orbit-one"></div><div class="sentinel-orbit orbit-two"></div>
-        <div class="sentinel-brain">🧠</div>
-        <div class="sentinel-core-label">SENTINELA <b>IA</b></div>
-        <small>MONITORAMENTO E PROTEÇÃO</small>
-      </div>
-      <div class="command-readouts">
-        <div class="readout"><span>API</span><strong>STATUS NO CABEÇALHO</strong><small>Confirmação do servidor</small></div>
-        <div class="readout"><span>ANÁLISE</span><strong>OHLCV + INDICADORES</strong><small>Conforme dados retornados</small></div>
-        <div class="readout"><span>EXECUÇÃO</span><strong>SEM DADOS SIMULADOS</strong><small>Ordens dependem da corretora</small></div>
-      </div>
-    </section>
-\n    <section class="grid dashboard-grid grid-cols-1 lg:grid-cols-[300px_minmax(0,1fr)_310px] gap-4">
-      <aside class="space-y-4">
-        <div class="panel p-4">
-          <h2 class="font-bold mb-3 flex items-center gap-2"><i data-lucide="plug" class="w-4 text-purple-300"></i> Conexão da corretora</h2>
-          <form id="broker-form" class="space-y-3">
-            <div><label class="text-xs muted">Corretora</label><select id="broker-name" class="field mt-1"><option value="iqoption">IQ Option</option><option value="polarium">Polarium</option></select></div>
-            <div><label class="text-xs muted">E-mail da corretora</label><input id="broker-email" class="field mt-1" type="email" autocomplete="off" required></div>
-            <div><label class="text-xs muted">Senha da corretora</label><input id="broker-password" class="field mt-1" type="password" autocomplete="new-password" required></div>
-            <div><label class="text-xs muted">Conta</label><select id="account-type" class="field mt-1"><option value="demo">Demo</option><option value="real">Real</option></select></div>
-            <button id="broker-connect" class="btn btn-primary w-full" type="submit">Conectar</button>
-            <button id="broker-disconnect" class="btn btn-secondary w-full hidden" type="button">Desconectar</button>
-          </form>
-          <p id="broker-message" class="text-xs muted mt-3" aria-live="polite">Aguardando conexão confirmada pelo servidor.</p>
-        </div>
-        <div class="panel p-4">
-          <h2 class="font-bold mb-3 flex items-center gap-2"><i data-lucide="sliders-horizontal" class="w-4 text-purple-300"></i> Parâmetros do scanner</h2>
-          <div class="mb-3"><label class="text-xs muted">Tempo gráfico</label><select id="timeframe" class="field mt-1"><option value="M1" selected>M1</option></select></div>
-          <div class="mb-2 flex justify-between text-xs"><label for="confidence">Confiança mínima</label><strong id="confidence-label">70%</strong></div>
-          <div class="rounded-xl bg-slate-950/60 p-3 mt-3"><div class="text-xs muted">Contagem regressiva da vela atual</div><div id="candle-countdown" class="text-2xl font-black mt-1">--:--</div><div id="candle-countdown-note" class="text-xs muted mt-1">Aguardando horário do servidor</div></div>
-          <input id="confidence" type="range" min="50" max="99" value="70" class="w-full">
-          <div class="grid grid-cols-2 gap-2 mt-3"><div><label class="text-xs muted">Valor por ordem</label><input id="robot-amount" class="field mt-1" type="number" min="1" max="10000" step="0.01" value="2"></div><div><label class="text-xs muted">Meta diária</label><input id="target-gain" class="field mt-1" type="number" min="0" step="0.01" value="0"></div><div class="col-span-2"><label class="text-xs muted">Limite de perda diária</label><input id="max-loss" class="field mt-1" type="number" min="0" step="0.01" value="0"></div></div>
-          <div class="grid grid-cols-2 gap-2 mt-3"><button id="scan-start" class="btn btn-primary" type="button" disabled>Iniciar scanner</button><button id="scan-stop" class="btn btn-danger hidden" type="button">Parar scanner</button><button id="robot-start" class="btn btn-primary" type="button" disabled>Ativar robô</button><button id="robot-pause" class="btn btn-secondary" type="button" disabled>Pausar robô</button><button id="robot-stop" class="btn btn-secondary" type="button" disabled>Desativar robô</button><button id="robot-reset" class="btn btn-secondary" type="button" disabled>Nova sessão / zerar placar</button></div>
-          <p id="scan-message" class="text-xs muted mt-3">Conecte a corretora para iniciar o scanner.</p>
-          <div class="grid grid-cols-2 gap-2 mt-3 text-xs"><div class="rounded-lg bg-slate-950/60 p-3">Lucro diário<strong id="daily-profit" class="block text-base mt-1">0.00</strong></div><div class="rounded-lg bg-slate-950/60 p-3">Proteção<strong id="risk-status" class="block text-base mt-1">Normal</strong></div></div>
-          <p id="robot-status-note" class="text-xs muted mt-3">Ordens automáticas desativadas até você ativar o robô.</p>
-        </div>
-        <div class="panel p-4">
-          <h2 class="font-bold mb-2">Saldo informado pela corretora</h2>
-          <div id="balance" class="text-2xl font-black metric">—</div>
-          <div id="balance-note" class="text-xs muted mt-1">Nenhum saldo confirmado</div>
-          <button id="refresh-balance" class="btn btn-secondary w-full mt-3 text-sm" type="button" disabled>Atualizar saldo</button>
-        </div>
-      </aside>
-
-      <section class="space-y-4 min-w-0">
-        <div class="panel p-5">
-          <div class="flex flex-wrap justify-between gap-3 items-start">
-            <div><div class="text-xs muted uppercase tracking-widest">Melhor oportunidade retornada pela API</div><div id="hero-asset" class="text-2xl md:text-3xl font-black mt-2">Aguardando scanner</div><div id="hero-meta" class="text-xs muted mt-1">Nenhum sinal confirmado</div></div>
-            <div class="text-right"><div id="hero-direction" class="text-xl font-black">—</div><div id="hero-confidence" class="text-sm muted">Confiança: —</div></div>
-          </div>
-          <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mt-6">
-            <div class="rounded-xl bg-slate-950/60 p-3"><div class="text-xs muted">Último fechamento</div><div id="hero-price" class="font-bold metric mt-1">—</div></div>
-            <div class="rounded-xl bg-slate-950/60 p-3"><div class="text-xs muted">Timeframe</div><div id="hero-timeframe" class="font-bold mt-1">M1</div></div>
-            <div class="rounded-xl bg-slate-950/60 p-3"><div class="text-xs muted">Última vela</div><div id="hero-candle-time" class="font-bold mt-1">—</div></div>
-            <div class="rounded-xl bg-slate-950/60 p-3"><div class="text-xs muted">Ativos no ranking</div><div id="rank-count" class="font-bold mt-1">0</div></div>
-          </div>
-          <div id="three-candle-analysis" class="mt-4 rounded-xl border border-slate-700/70 bg-slate-950/50 p-3">
-            <div class="flex flex-wrap justify-between gap-2 items-center"><strong class="text-sm">Leitura conjunta dos 3 candles</strong><span class="pill">Morfologia OHLCV estimada</span></div>
-            <p class="text-xs muted mt-2">Aguardando análise dos três últimos candles fechados retornados pela estratégia.</p>
-          </div>
-          <p class="text-xs muted mt-4">O preço exibido é o fechamento da última vela retornada por <code>/api/chart</code>, não uma cotação tick a tick.</p>
-        </div>
-        <div class="panel p-4">
-          <div class="flex justify-between items-center gap-2 mb-3"><h2 class="font-bold">Histórico real de sinais</h2><span id="history-stats" class="text-xs muted">Sem operações registradas</span></div>
-          <div class="table-wrap"><table><thead><tr><th>Horário</th><th>Ativo</th><th>Direção</th><th>Confiança</th><th>Resultado</th><th>Execução / ordem</th><th>Lucro</th></tr></thead><tbody id="history-body"><tr><td colspan="7" class="skeleton">Aguardando histórico do servidor…</td></tr></tbody></table></div>
-        </div>
-        <div class="panel p-4">
-          <div class="flex flex-wrap justify-between items-center gap-2 mb-3"><h2 class="font-bold">Arquivo de sessões anteriores</h2><button id="archive-refresh" class="btn btn-secondary text-xs" type="button">Atualizar arquivo</button></div>
-          <div class="table-wrap"><table><thead><tr><th>Início</th><th>Sinais</th><th>Vitórias</th><th>Derrotas</th><th>Acerto</th><th>Sessão</th></tr></thead><tbody id="archive-body"><tr><td colspan="6" class="skeleton">Aguardando arquivo…</td></tr></tbody></table></div>
-          <div class="border-t border-slate-700 mt-4 pt-4">
-            <h3 class="font-bold text-sm mb-3">Pesquisar operações arquivadas</h3>
-            <div class="grid grid-cols-2 md:grid-cols-4 gap-2">
-              <input id="archive-asset" class="field text-xs" placeholder="Ativo">
-              <select id="archive-result" class="field text-xs"><option value="">Todos os resultados</option><option value="WIN">Vitória</option><option value="LOSS">Derrota</option><option value="PENDENTE">Pendente</option><option value="EMPATE">Empate</option></select>
-              <input id="archive-from" class="field text-xs" type="date" aria-label="Data inicial">
-              <input id="archive-to" class="field text-xs" type="date" aria-label="Data final">
-            </div>
-            <button id="archive-search" class="btn btn-secondary text-xs mt-2" type="button">Pesquisar arquivo</button>
-            <div class="table-wrap mt-3"><table><thead><tr><th>Horário</th><th>Ativo</th><th>Direção</th><th>Confiança</th><th>Resultado</th><th>Execução / ordem</th><th>Lucro</th></tr></thead><tbody id="archive-trades-body"><tr><td colspan="7" class="skeleton">Use os filtros para pesquisar operações anteriores.</td></tr></tbody></table></div>
-          </div>
-        </div>
-        <div class="panel p-4">
-          <div class="flex justify-between items-center mb-3"><h2 class="font-bold">Velas e médias móveis</h2><span id="chart-source" class="text-xs muted">Sem ativo selecionado</span></div>
-          <div id="chart-summary" class="text-sm muted">Selecione um ativo no ranking para consultar os candles reais.</div>
-          <div class="grid grid-cols-3 gap-2 mt-3 text-xs">
-            <div class="bg-slate-950/60 p-3 rounded-lg"><div class="muted">Abertura</div><strong id="c-open">—</strong></div>
-            <div class="bg-slate-950/60 p-3 rounded-lg"><div class="muted">Máxima</div><strong id="c-high">—</strong></div>
-            <div class="bg-slate-950/60 p-3 rounded-lg"><div class="muted">Mínima</div><strong id="c-low">—</strong></div>
-          </div>
-        </div>
+    <aside class="ps-left-column">
+      <section class="ps-card" id="broker-panel">
+        <div class="ps-card-title"><i data-lucide="plug-zap"></i><h2>Conexão da corretora</h2></div>
+        <form id="broker-form" class="ps-form-stack">
+          <label>Corretora<select id="broker-name" class="field mt-1"><option value="iqoption">IQ Option</option><option value="polarium">Polarium</option></select></label>
+          <label>E-mail da corretora<input id="broker-email" class="field mt-1" type="email" autocomplete="off" required></label>
+          <label>Senha da corretora<input id="broker-password" class="field mt-1" type="password" autocomplete="new-password" required></label>
+          <label>Tipo de conta<select id="account-type" class="field mt-1"><option value="demo">Demo</option><option value="real">Real</option></select></label>
+          <button id="broker-connect" class="btn btn-primary w-full" type="submit">Conectar corretora</button>
+          <button id="broker-disconnect" class="btn btn-secondary w-full hidden" type="button">Desconectar</button>
+        </form>
+        <p id="broker-message" class="ps-help" aria-live="polite">Aguardando conexão confirmada pelo servidor.</p>
       </section>
 
-      <aside class="panel p-4 min-w-0">
-        <div class="flex justify-between items-center mb-3"><h2 class="font-bold">Ranking do scanner</h2><span id="scanner-count" class="pill">0 ativos</span></div>
-        <div id="scanner-list" class="space-y-2"><div class="skeleton text-sm">Aguardando dados reais do scanner…</div></div>
-        <div class="border-t border-slate-700 mt-4 pt-4">
-          <h3 class="text-sm font-bold mb-2">Indicadores</h3>
-          <div id="indicator-details" class="text-xs muted">Os indicadores serão exibidos somente se a API os retornar.</div>
+      <section class="ps-card" id="robot-panel">
+        <div class="ps-card-title"><i data-lucide="sliders-horizontal"></i><h2>Configuração e execução</h2></div>
+        <label class="ps-label">Timeframe<select id="timeframe" class="field mt-1"><option value="M1" selected>M1 · 1 minuto</option></select></label>
+        <div class="ps-range-head"><label for="confidence">Confiança mínima</label><strong id="confidence-label">70%</strong></div>
+        <input id="confidence" type="range" min="50" max="99" value="70" class="w-full">
+        <div class="ps-countdown"><span>PRÓXIMO FECHAMENTO M1</span><strong id="candle-countdown">--:--</strong><small id="candle-countdown-note">Aguardando horário do servidor</small></div>
+        <div class="ps-input-grid">
+          <label>Valor por ordem<input id="robot-amount" class="field mt-1" type="number" min="1" max="10000" step="0.01" value="2"></label>
+          <label>Meta diária<input id="target-gain" class="field mt-1" type="number" min="0" step="0.01" value="0"></label>
+          <label class="ps-span-2">Limite de perda diária<input id="max-loss" class="field mt-1" type="number" min="0" step="0.01" value="0"></label>
         </div>
-      </aside>
+        <div class="ps-action-grid">
+          <button id="scan-start" class="btn btn-primary" type="button" disabled><i data-lucide="scan-search"></i> Scanner</button>
+          <button id="scan-stop" class="btn btn-danger hidden" type="button"><i data-lucide="square"></i> Parar scanner</button>
+          <button id="robot-start" class="btn btn-auto" type="button" disabled><i data-lucide="play"></i> Ativar Auto-trade</button>
+          <button id="robot-pause" class="btn btn-secondary" type="button" disabled><i data-lucide="pause"></i> Pausar</button>
+          <button id="robot-stop" class="btn btn-secondary" type="button" disabled><i data-lucide="power"></i> Desativar</button>
+          <button id="robot-reset" class="btn btn-secondary" type="button" disabled><i data-lucide="refresh-ccw"></i> Nova sessão</button>
+        </div>
+        <p id="scan-message" class="ps-help" aria-live="polite">Conecte a corretora para iniciar o scanner.</p>
+        <div class="ps-risk-grid"><div><span>Lucro diário</span><strong id="daily-profit">0.00</strong></div><div><span>Proteção</span><strong id="risk-status">Normal</strong></div></div>
+        <p id="robot-status-note" class="ps-help">Ordens automáticas desativadas até você ativar o robô.</p>
+        <div id="robot-auth-note" class="ps-auth-note">A senha geral será solicitada ao ativar o Auto-trade.</div>
+      </section>
+
+      <section class="ps-card ps-balance-card">
+        <div class="ps-card-title"><i data-lucide="wallet"></i><h2>Saldo da corretora</h2></div>
+        <div id="balance" class="ps-balance-value">—</div><div id="balance-note" class="ps-help">Nenhum saldo confirmado</div>
+        <button id="refresh-balance" class="btn btn-secondary w-full mt-3" type="button" disabled>Atualizar saldo</button>
+      </section>
+    </aside>
+
+    <section class="ps-center-column" id="overview-panel">
+      <section class="ps-hero ps-card">
+        <div class="ps-hero-copy"><span class="ps-kicker"><i></i> CENTRAL DE INTELIGÊNCIA</span><h1>Leitura de mercado.<br><em>Execução com disciplina.</em></h1><p>O Sentinela acompanha os sinais emitidos pela estratégia e a proteção da banca. Os dados exibidos vêm da API do Purple Signal.</p><small id="hero-meta" class="ps-help">Nenhum sinal confirmado</small></div>
+        <div class="ps-sentinel"><div class="ps-orbit ps-orbit-a"></div><div class="ps-orbit ps-orbit-b"></div><div class="ps-sentinel-symbol">◈</div><strong>SENTINELA <b>IA</b></strong><small>MONITORAMENTO ATIVO</small></div>
+        <div class="ps-hero-readouts"><div><span>ATIVO EM FOCO</span><strong id="hero-asset">Aguardando scanner</strong></div><div><span>DIREÇÃO</span><strong id="hero-direction">—</strong></div><div><span>CONFIANÇA</span><strong id="hero-confidence">Confiança: —</strong></div></div>
+      </section>
+
+      <section class="ps-card ps-chart-card" id="chart-panel">
+        <div class="ps-section-head"><div><span class="ps-kicker">MERCADO · M1</span><h2>Gráfico de estratégia</h2><p id="chart-summary">Selecione um ativo no ranking para consultar os candles reais.</p></div><span id="chart-source" class="ps-chip">Sem ativo selecionado</span></div>
+        <div class="ps-chart-legend"><span><i class="legend-up"></i> Alta</span><span><i class="legend-down"></i> Baixa</span><span><i class="legend-ma9"></i> MA9</span><span><i class="legend-ma21"></i> MA21</span><span class="ps-chart-note">Marcadores = sinais registrados pelo robô</span></div>
+        <div class="ps-canvas-wrap"><canvas id="market-chart" aria-label="Gráfico de candles com médias móveis e sinais registrados"></canvas><div id="chart-empty" class="ps-chart-empty">Aguardando candles fechados da corretora…</div></div>
+        <div class="ps-market-stats"><div><span>ÚLTIMO PREÇO</span><strong id="hero-price">—</strong></div><div><span>TIMEFRAME</span><strong id="hero-timeframe">M1</strong></div><div><span>ÚLTIMO CANDLE</span><strong id="hero-candle-time">—</strong></div><div><span>ABERTURA / MÁXIMA / MÍNIMA</span><strong><i id="c-open">—</i> / <i id="c-high">—</i> / <i id="c-low">—</i></strong></div><div><span>ATIVOS NO RANKING</span><strong id="rank-count">0</strong></div></div>
+        <div id="three-candle-analysis" class="ps-three-candle"><div class="ps-section-head"><strong>Leitura dos três candles fechados</strong><span class="ps-chip">Morfologia OHLCV estimada</span></div><p class="ps-help">Aguardando análise dos candles retornada pela estratégia.</p></div>
+      </section>
+
+      <section class="ps-card" id="history-panel">
+        <div class="ps-section-head"><div><span class="ps-kicker">RESULTADOS CONFIRMADOS</span><h2>Histórico da sessão</h2></div><span id="history-stats" class="ps-chip">Sem operações registradas</span></div>
+        <div class="table-wrap"><table><thead><tr><th>Horário</th><th>Ativo</th><th>Direção</th><th>Confiança</th><th>Resultado</th><th>Execução / ordem</th><th>Lucro</th></tr></thead><tbody id="history-body"><tr><td colspan="7" class="skeleton">Aguardando histórico do servidor…</td></tr></tbody></table></div>
+      </section>
+      <section class="ps-card">
+        <div class="ps-section-head"><div><span class="ps-kicker">MEMÓRIA DE SESSÕES</span><h2>Arquivo de sessões anteriores</h2></div><button id="archive-refresh" class="btn btn-secondary text-xs" type="button">Atualizar arquivo</button></div>
+        <div class="table-wrap"><table><thead><tr><th>Início</th><th>Sinais</th><th>Vitórias</th><th>Derrotas</th><th>Acerto</th><th>Sessão</th></tr></thead><tbody id="archive-body"><tr><td colspan="6" class="skeleton">Aguardando arquivo…</td></tr></tbody></table></div>
+        <div class="ps-archive-search"><h3>Pesquisar operações arquivadas</h3><div class="ps-input-grid ps-archive-fields"><input id="archive-asset" class="field text-xs" placeholder="Ativo"><select id="archive-result" class="field text-xs"><option value="">Todos os resultados</option><option value="WIN">Vitória</option><option value="LOSS">Derrota</option><option value="PENDENTE">Pendente</option><option value="EMPATE">Empate</option></select><input id="archive-from" class="field text-xs" type="date" aria-label="Data inicial"><input id="archive-to" class="field text-xs" type="date" aria-label="Data final"></div><button id="archive-search" class="btn btn-secondary text-xs mt-2" type="button">Pesquisar arquivo</button><div class="table-wrap mt-3"><table><thead><tr><th>Horário</th><th>Ativo</th><th>Direção</th><th>Confiança</th><th>Resultado</th><th>Execução / ordem</th><th>Lucro</th></tr></thead><tbody id="archive-trades-body"><tr><td colspan="7" class="skeleton">Use os filtros para pesquisar operações anteriores.</td></tr></tbody></table></div></div>
+      </section>
     </section>
-    <div id="toast" class="fixed bottom-4 right-4 max-w-sm panel px-4 py-3 text-sm hidden" role="status"></div>
-  </main>
+
+    <aside class="ps-right-column">
+      <section class="ps-card ps-signal-card">
+        <div class="ps-card-title"><i data-lucide="radio-tower"></i><h2>Sinal em foco</h2></div>
+        <div class="ps-signal-direction" id="signal-direction-card">AGUARDANDO</div>
+        <div class="ps-signal-metrics"><div><span>CONFIANÇA</span><strong id="signal-confidence-card">—</strong></div><div><span>PREÇO</span><strong id="signal-price-card">—</strong></div></div>
+        <p class="ps-help">O painel mostra apenas o sinal retornado pelo scanner e registrado pelo servidor.</p>
+      </section>
+      <section class="ps-card">
+        <div class="ps-section-head"><div><span class="ps-kicker">ATIVOS MONITORADOS</span><h2>Ranking do scanner</h2></div><span id="scanner-count" class="ps-chip">0 ativos</span></div>
+        <div id="scanner-list" class="ps-scanner-list"><div class="skeleton text-sm">Aguardando dados reais do scanner…</div></div>
+      </section>
+      <section class="ps-card">
+        <div class="ps-section-head"><div><span class="ps-kicker">LEITURA TÉCNICA</span><h2>Indicadores</h2></div><span class="ps-chip">API / estratégia</span></div>
+        <div id="indicator-details" class="ps-indicator-grid"><div class="ps-indicator-empty">Os indicadores serão exibidos quando retornados pela API.</div></div>
+      </section>
+      <section class="ps-card ps-risk-side"><div class="ps-card-title"><i data-lucide="shield-check"></i><h2>Guardião de Banca</h2></div><div class="ps-risk-status"><span>PROTEÇÃO DA SESSÃO</span><strong id="risk-status-side">Normal</strong></div><div class="ps-risk-profit"><span>RESULTADO DIÁRIO</span><strong id="daily-profit-side">0.00</strong></div><p class="ps-help">Limites baseados somente em lucro e prejuízo realizados registrados no servidor.</p></section>
+    </aside>
+  </div>
+
+  <div id="robot-auth-modal" class="ps-modal hidden" role="dialog" aria-modal="true" aria-labelledby="robot-auth-title">
+    <form id="robot-auth-form" class="ps-modal-card">
+      <div class="ps-modal-icon"><i data-lucide="lock-keyhole"></i></div><span class="ps-kicker">AUTORIZAÇÃO DE EXECUÇÃO</span><h2 id="robot-auth-title">Ativar Auto-trade</h2><p>Digite a senha geral configurada no servidor para autorizar o modo automático.</p>
+      <label>Senha de autorização<input id="robot-password" class="field mt-2" type="password" required autocomplete="current-password" maxlength="256" placeholder="Senha geral do Auto-trade"></label>
+      <p id="robot-auth-message" class="ps-help" aria-live="polite"></p>
+      <div class="ps-modal-actions"><button id="robot-auth-cancel" class="btn btn-secondary" type="button">Cancelar</button><button id="robot-auth-submit" class="btn btn-auto" type="submit">Autorizar e ativar</button></div>
+    </form>
+  </div>
+  <div id="toast" class="fixed bottom-4 right-4 max-w-sm panel px-4 py-3 text-sm hidden" role="status"></div>
+</main>
 
 <script>
 (() => {
@@ -307,6 +318,7 @@
   const API='/api';
   const $=id=>document.getElementById(id);
   let brokerConnected=false, scanning=false, robotPaused=false, robotActive=false, authMode='login', authenticated=false, selectedAsset='', selectedSignal=null;
+  let robotPasswordConfigured=false, chartPayload=null, historyItems=[];
   let pollTimers=[], candleCloseAt=0, currentServerTimeframe='M1';
   let configSaveTimer=null, configSaving=false, configDirty=false;
   const configFields=['timeframe','confidence','robot-amount','target-gain','max-loss'];
@@ -493,6 +505,29 @@
     }).join('');
     root.innerHTML=`<div class="flex flex-wrap justify-between gap-2 items-center"><strong class="text-sm">Leitura conjunta dos 3 candles</strong><span class="pill ${directionClass(dir)}">${escapeHtml(directionLabel(dir))}</span></div><p class="text-xs muted mt-1">${escapeHtml(sequence)} · pressão agregada ${Number(ind.three_candle_score||0).toFixed(2)} · ${escapeHtml(reason)}</p><div class="grid grid-cols-1 sm:grid-cols-3 gap-2 mt-3">${cards}</div><p class="text-[11px] muted mt-2">Leitura estimada por corpo, pavios, posição do fechamento e sequência. Não representa agressão real bid/ask.</p>`;
   }
+  function indicatorCard(label,value,status='Sem confirmação',tone='neutral'){
+    const toneClass=tone==='up'?'indicator-up':tone==='down'?'indicator-down':'indicator-neutral';
+    return `<div class="ps-indicator-card ${toneClass}"><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong><small>${escapeHtml(status)}</small></div>`;
+  }
+  function renderIndicators(ind){
+    const root=$('indicator-details');if(!root)return;
+    if(!ind||typeof ind!=='object'||!Object.keys(ind).length){root.innerHTML='<div class="ps-indicator-empty">A API ainda não retornou indicadores para este sinal. Nenhum valor será estimado no painel.</div>';return}
+    const n=(v,d=2)=>v===undefined||v===null||v===''?'—':fmt(Number(v),d);
+    const trend=String(ind.ma_status||'SEM DADO').toUpperCase();
+    const macdStatus=String(ind.macd_status||'SEM DADO').replaceAll('_',' ');
+    const rsiStatus=String(ind.rsi_status||'SEM DADO').replaceAll('_',' ');
+    const didiStatus=String(ind.didi_status||'SEM DADO').replaceAll('_',' ');
+    const flowDir=String(ind.flow_direction||ind.flow_status||'NÃO RETORNADO').replaceAll('_',' ');
+    const cards=[];
+    cards.push(indicatorCard('MA 9',n(ind.ma9,5),`MA21 ${n(ind.ma21,5)} · ${trend}`,Number(ind.ma9)>Number(ind.ma21)?'up':Number(ind.ma9)<Number(ind.ma21)?'down':'neutral'));
+    cards.push(indicatorCard('MACD',n(ind.macd,6),`${macdStatus} · Sinal ${n(ind.macd_signal,6)}`,Number(ind.macd)>Number(ind.macd_signal)?'up':Number(ind.macd)<Number(ind.macd_signal)?'down':'neutral'));
+    cards.push(indicatorCard('RSI 14',n(ind.rsi,2),rsiStatus,Number(ind.rsi)>50?'up':Number(ind.rsi)<50?'down':'neutral'));
+    cards.push(indicatorCard('DIDI · DI+',n(ind.di_plus,2),`DI− ${n(ind.di_minus,2)} · ${didiStatus}`,Number(ind.di_plus)>Number(ind.di_minus)?'up':Number(ind.di_plus)<Number(ind.di_minus)?'down':'neutral'));
+    const flowValue=ind.flow_strength!==undefined?n(ind.flow_strength,2):ind.flow_pressure!==undefined?n(ind.flow_pressure,2):'—';
+    cards.push(indicatorCard('FLUXO ESTIMADO',flowValue,flowDir,normalizeDirection(ind.flow_direction)==='CALL'?'up':normalizeDirection(ind.flow_direction)==='PUT'?'down':'neutral'));
+    cards.push(indicatorCard('MACD HIST.',n(ind.macd_hist,6),`Cruzamento: ${String(ind.macd_cross||'—').replaceAll('_',' ')}`,Number(ind.macd_hist)>0?'up':Number(ind.macd_hist)<0?'down':'neutral'));
+    root.innerHTML=cards.join('');
+  }
   function renderHero(x){
     const asset=getAsset(x),dir=String(x.direction||x.action||x.signal||'').toUpperCase();
     $('hero-asset').textContent=asset;$('hero-direction').textContent=directionLabel(dir);
@@ -504,14 +539,17 @@
     $('hero-timeframe').textContent=$('timeframe').value;
     const ind=x.indicators||x.analysis||null;
     renderThreeCandleAnalysis(ind);
-    $('indicator-details').textContent=ind?JSON.stringify(ind):'A API não retornou valores detalhados dos indicadores para este sinal.';
+    renderIndicators(ind);
+    $('signal-direction-card').textContent=directionLabel(dir);$('signal-direction-card').className='ps-signal-direction '+directionClass(dir);
+    $('signal-confidence-card').textContent=conf==null?'—':String(conf)+'%';$('signal-price-card').textContent=x.price!=null?fmt(x.price,5):x.close!=null?fmt(x.close,5):'—';
   }
   function escapeHtml(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
   function updateCandleCountdown(){if(!candleCloseAt){$('candle-countdown').textContent='--:--';return}const remain=Math.max(0,candleCloseAt-Math.floor(Date.now()/1000));$('candle-countdown').textContent=String(Math.floor(remain/60)).padStart(2,'0')+':'+String(remain%60).padStart(2,'0')}
   async function refreshScan(){
     try{
       const s=await api('/scan/state');
-      scanning=s.running===true;robotPaused=s.paused===true;robotActive=s.auto_trade===true;updateScanUI();updateRobotUI();
+      scanning=s.running===true;robotPaused=s.paused===true;robotActive=s.auto_trade===true;robotPasswordConfigured=s.auto_trade_password_configured===true;updateScanUI();updateRobotUI();
+      $('robot-auth-note').textContent=robotPasswordConfigured?'Senha geral configurada no servidor. Será solicitada ao ativar.':'AUTO_TRADE_PASSWORD não foi detectada no servidor; configure a variável antes de ativar.';
       currentServerTimeframe=String(s.timeframe||'M1').toUpperCase();
       candleCloseAt=Number(s.candle_close_ts||0);
       $('candle-countdown-note').textContent=currentServerTimeframe==='M1'
@@ -528,27 +566,49 @@
         $('target-gain').value=s.target_gain??0;
         $('max-loss').value=s.max_loss??0;
       }
-      $('daily-profit').textContent=fmt(s.daily_profit??0,2);$('risk-status').textContent=s.risk_halted?'BLOQUEADO':'Normal';$('risk-status').className='block text-base mt-1 '+(s.risk_halted?'text-rose-300':'text-emerald-300');$('robot-status-note').textContent=s.risk_reason||s.message||'Proteção diária ativa conforme configuração.';
+      $('daily-profit').textContent=fmt(s.daily_profit??0,2);$('risk-status').textContent=s.risk_halted?'BLOQUEADO':'Normal';$('risk-status').className='block text-base mt-1 '+(s.risk_halted?'text-rose-300':'text-emerald-300');$('daily-profit-side').textContent=fmt(s.daily_profit??0,2);$('risk-status-side').textContent=s.risk_halted?'BLOQUEADO':'NORMAL';$('robot-status-note').textContent=s.risk_reason||s.message||'Proteção diária ativa conforme configuração.';
       $('scan-message').textContent=s.message|| (scanning?'Scanner ativo no servidor.':'Scanner parado.');
       const ranking=normalizeRanking(s);
       renderRanking(ranking);
-      if(s.best&&typeof s.best==='object'){selectedSignal=s.best;selectedAsset=getAsset(s.best);renderHero(s.best)}
+      if(s.best&&typeof s.best==='object'){const nextAsset=getAsset(s.best);const assetChanged=nextAsset!==selectedAsset;selectedSignal=s.best;selectedAsset=nextAsset;renderHero(s.best);if(assetChanged)refreshChart()}
       $('api-dot').className='dot ok';$('api-status').textContent='API conectada';
     }catch(err){$('api-dot').className='dot bad';$('api-status').textContent='API indisponível';$('scan-message').textContent=err.message}
+  }
+  function chartTs(value){let t=Number(value||0);if(!Number.isFinite(t))return 0;return t>1e12?Math.floor(t/1000):Math.floor(t)}
+  function drawMarketChart(){
+    const canvas=$('market-chart');if(!canvas)return;
+    const wrap=canvas.parentElement,rect=wrap.getBoundingClientRect(),w=Math.max(320,rect.width),h=Math.max(180,rect.height),dpr=Math.min(window.devicePixelRatio||1,2);
+    canvas.width=Math.round(w*dpr);canvas.height=Math.round(h*dpr);const ctx=canvas.getContext('2d');ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h);
+    const candles=Array.isArray(chartPayload?.candles)?chartPayload.candles:[];
+    $('chart-empty').style.display=candles.length?'none':'grid';
+    if(!candles.length){ctx.fillStyle='rgba(120,145,180,.12)';ctx.fillRect(0,0,w,h);return}
+    const pad={l:12,r:14,t:16,b:22},pw=w-pad.l-pad.r,ph=h-pad.t-pad.b;
+    const values=candles.flatMap(c=>[Number(c.high),Number(c.low)]).filter(Number.isFinite);
+    if(!values.length)return;
+    let min=Math.min(...values),max=Math.max(...values);const span=max-min||Math.max(Math.abs(max)*.001,.00001);min-=span*.12;max+=span*.12;
+    const y=v=>pad.t+(max-Number(v))/(max-min)*ph;
+    ctx.strokeStyle='rgba(111,133,174,.15)';ctx.lineWidth=1;ctx.fillStyle='#7484a5';ctx.font='9px system-ui';
+    for(let i=0;i<=4;i++){const yy=pad.t+ph*i/4;ctx.beginPath();ctx.moveTo(pad.l,yy);ctx.lineTo(w-pad.r,yy);ctx.stroke();const val=max-(max-min)*i/4;ctx.fillText(fmt(val,5),pad.l+3,Math.max(10,yy-3))}
+    const step=pw/candles.length,bodyW=Math.max(2,Math.min(9,step*.58));
+    candles.forEach((c,i)=>{const x=pad.l+step*(i+.5),o=Number(c.open),cl=Number(c.close),hi=Number(c.high),lo=Number(c.low);if(![o,cl,hi,lo].every(Number.isFinite))return;const up=cl>=o,col=up?'#43e6bd':'#fb7185';ctx.strokeStyle=col;ctx.fillStyle=col;ctx.lineWidth=1.2;ctx.beginPath();ctx.moveTo(x,y(hi));ctx.lineTo(x,y(lo));ctx.stroke();const top=Math.min(y(o),y(cl)),bh=Math.max(1.5,Math.abs(y(o)-y(cl)));ctx.fillRect(x-bodyW/2,top,bodyW,bh)});
+    const drawMa=(arr,color)=>{if(!Array.isArray(arr)||!arr.length)return;const byTs=new Map(arr.map(v=>[chartTs(v.ts),Number(v.value)]));ctx.beginPath();let started=false;ctx.strokeStyle=color;ctx.lineWidth=1.45;for(let i=0;i<candles.length;i++){const val=byTs.get(chartTs(candles[i].ts));if(!Number.isFinite(val)){started=false;continue}const x=pad.l+step*(i+.5),yy=y(val);if(!started){ctx.moveTo(x,yy);started=true}else ctx.lineTo(x,yy)}ctx.stroke()};
+    drawMa(chartPayload.ma9,'#22d3ee');drawMa(chartPayload.ma21,'#c084fc');
+    const signals=historyItems.filter(item=>getAsset(item)===selectedAsset&&normalizeDirection(item.direction)==='CALL'||getAsset(item)===selectedAsset&&normalizeDirection(item.direction)==='PUT');
+    signals.forEach(item=>{const target=chartTs(item.candle_ts||item.ts||item.created_at);if(!target)return;let idx=0,best=Infinity;candles.forEach((c,i)=>{const d=Math.abs(chartTs(c.ts)-target);if(d<best){best=d;idx=i}});if(best>180)return;const call=normalizeDirection(item.direction)==='CALL',x=pad.l+step*(idx+.5),yy=call?y(Number(candles[idx].low))+9:y(Number(candles[idx].high))-9;ctx.fillStyle=call?'#43e6bd':'#fb7185';ctx.beginPath();if(call){ctx.moveTo(x,yy+7);ctx.lineTo(x-5,yy-2);ctx.lineTo(x+5,yy-2)}else{ctx.moveTo(x,yy-7);ctx.lineTo(x-5,yy+2);ctx.lineTo(x+5,yy+2)}ctx.closePath();ctx.fill();ctx.font='bold 8px system-ui';ctx.textAlign='center';ctx.fillText(call?'CALL':'PUT',x,call?yy+17:yy-10)});
+    ctx.textAlign='left';ctx.fillStyle='#8da0c2';ctx.font='8px system-ui';ctx.fillText(`${candles.length} candles fechados · ${selectedAsset||''}`,pad.l,h-6);
   }
   async function refreshChart(){
     if(!selectedAsset||selectedAsset==='—')return;
     try{
-      const data=await api('/chart?asset='+encodeURIComponent(selectedAsset));
-      const candles=Array.isArray(data.candles)?data.candles:[];
-      const c=candles[candles.length-1];
-      $('chart-source').textContent=selectedAsset+' · '+(data.timeframe||$('timeframe').value);
-      if(!c){$('chart-summary').textContent='A API não retornou candles para este ativo.';return}
-      $('hero-price').textContent=fmt(c.close,5);
-      $('hero-candle-time').textContent=dateFmt(c.ts);
+      const data=await api('/chart?asset='+encodeURIComponent(selectedAsset));chartPayload=data;
+      const candles=Array.isArray(data.candles)?data.candles:[];const c=candles[candles.length-1];
+      $('chart-source').textContent=selectedAsset+' · '+(data.market_label||data.timeframe||'M1');
+      if(!c){$('chart-summary').textContent='A API não retornou candles para este ativo.';drawMarketChart();return}
+      $('hero-price').textContent=fmt(c.close,5);$('hero-candle-time').textContent=dateFmt(c.ts);
       $('c-open').textContent=fmt(c.open,5);$('c-high').textContent=fmt(c.high,5);$('c-low').textContent=fmt(c.low,5);
-      $('chart-summary').textContent=`${candles.length} candles recebidos. Fechamento mais recente: ${fmt(c.close,5)}. MA9: ${last(data.ma9)} · MA21: ${last(data.ma21)}.`;
-    }catch(err){$('chart-summary').textContent='Falha ao consultar candles: '+err.message}
+      $('chart-summary').textContent=`${candles.length} candles fechados retornados pela corretora. MA9: ${last(data.ma9)} · MA21: ${last(data.ma21)}. Os marcadores representam sinais do histórico.`;
+      drawMarketChart();
+    }catch(err){chartPayload=null;drawMarketChart();$('chart-summary').textContent='Falha ao consultar candles: '+err.message}
   }
   function last(arr){if(!Array.isArray(arr)||!arr.length)return '—';const v=arr[arr.length-1];return fmt(typeof v==='object'?v.value:v,5)}
   function tradeExecutionLabel(item){
@@ -572,15 +632,15 @@
   async function refreshHistory(){
     try{
       const data=await api('/signals/history?limit=50');
-      const items=Array.isArray(data.items)?data.items:[];
+      const items=Array.isArray(data.items)?data.items:[];historyItems=items;
       $('history-stats').textContent=data.stats?`${data.stats.wins??0} vitórias · ${data.stats.losses??0} perdas · ${fmt(data.stats.winrate??0,1)}% acerto · lucro ${fmt(data.stats.profit??0,2)}`:'';
-      if(!items.length){$('history-body').innerHTML='<tr><td colspan="7" class="skeleton">Ainda não há sinais registrados no servidor.</td></tr>';return}
+      if(!items.length){$('history-body').innerHTML='<tr><td colspan="7" class="skeleton">Ainda não há sinais registrados no servidor.</td></tr>';drawMarketChart();return}
       $('history-body').innerHTML=items.map(x=>{
         const result=String(x.result??x.status??'PENDENTE').toUpperCase();
         const execution=tradeExecutionLabel(x);
         const profit=x.profit??x.trade?.profit;
         return `<tr><td>${escapeHtml(dateFmt(x.ts??x.created_at??x.timestamp??x.time))}</td><td>${escapeHtml(getAsset(x))}</td><td class="${directionClass(x.direction??x.action)}">${escapeHtml(directionLabel(x.direction??x.action))}</td><td>${x.confidence==null?'—':escapeHtml(x.confidence)+'%'}</td><td class="${resultClass(result)}">${escapeHtml(result)}</td><td>${escapeHtml(execution)}</td><td>${profit==null?'—':escapeHtml(fmt(profit,2))}</td></tr>`;
-      }).join('');
+      }).join('');drawMarketChart();
     }catch(err){$('history-body').innerHTML=`<tr><td colspan="7" class="text-rose-300">${escapeHtml(err.message)}</td></tr>`}
   }
   function updateRobotUI(){
@@ -589,7 +649,22 @@
     $('robot-stop').disabled=!robotActive;$('robot-reset').disabled=!authenticated;
     $('robot-status-note').textContent=robotActive?(robotPaused?'Robô pausado; sinais pendentes continuam sendo acompanhados.':'Robô automático ativo.'):'Ordens automáticas desativadas; scanner analítico pode continuar ativo.';
   }
-  $('robot-start').addEventListener('click',async()=>{try{const cfg={auto_trade:true,amount:Number($('robot-amount').value),target_gain:Number($('target-gain').value),max_loss:Number($('max-loss').value)};const r=scanning?await api('/robot/start',{method:'POST',body:JSON.stringify(cfg)}):await api('/scan/start',{method:'POST',body:JSON.stringify({...cfg,timeframe:$('timeframe').value,min_confidence:Number($('confidence').value)})});robotActive=true;robotPaused=false;$('scan-message').textContent=r.message;toast(r.message||'Robô ativado pelo servidor.');await refreshScan()}catch(e){toast(e.message);$('scan-message').textContent=e.message}});
+  $('robot-start').addEventListener('click',()=>{
+    if(!brokerConnected){toast('Conecte a corretora antes de ativar o Auto-trade.');return}
+    if(!robotPasswordConfigured){toast('AUTO_TRADE_PASSWORD não está configurada no servidor.');$('robot-auth-note').textContent='Configure AUTO_TRADE_PASSWORD nas variáveis de ambiente do Render.';return}
+    $('robot-auth-message').textContent='';$('robot-password').value='';$('robot-auth-modal').classList.remove('hidden');setTimeout(()=>$('robot-password').focus(),50);
+  });
+  $('robot-auth-cancel').addEventListener('click',()=>{$('robot-auth-modal').classList.add('hidden');$('robot-password').value=''});
+  $('robot-auth-form').addEventListener('submit',async e=>{
+    e.preventDefault();const password=$('robot-password').value;if(!password){$('robot-auth-message').textContent='Digite a senha geral para continuar.';return}
+    const btn=$('robot-auth-submit');btn.disabled=true;btn.textContent='Validando…';$('robot-auth-message').textContent='Validando autorização com o servidor…';
+    try{
+      const cfg={auto_trade:true,password,amount:Number($('robot-amount').value),target_gain:Number($('target-gain').value),max_loss:Number($('max-loss').value)};
+      const r=await api('/robot/start',{method:'POST',body:JSON.stringify(cfg)});
+      robotActive=true;robotPaused=false;$('robot-auth-modal').classList.add('hidden');$('robot-password').value='';$('scan-message').textContent=r.message||'Auto-trade autorizado pelo servidor.';toast(r.message||'Auto-trade ativado.');await refreshScan();
+    }catch(err){$('robot-auth-message').textContent=err.message;$('scan-message').textContent=err.message;toast(err.message)}
+    finally{btn.disabled=false;btn.textContent='Autorizar e ativar'}
+  });
   $('robot-pause').addEventListener('click',async()=>{try{const r=await api('/robot/pause',{method:'POST'});robotPaused=r.paused;$('scan-message').textContent=r.message;await refreshScan()}catch(e){toast(e.message)}});
   $('robot-stop').addEventListener('click',async()=>{try{const r=await api('/robot/stop',{method:'POST'});robotActive=false;robotPaused=false;$('scan-message').textContent=r.message;await refreshScan()}catch(e){toast(e.message)}});
   $('robot-reset').addEventListener('click',async()=>{if(!confirm('Criar uma nova sessão e zerar somente o placar atual? O arquivo anterior será preservado.'))return;try{const r=await api('/robot/reset',{method:'POST'});toast(r.message);await Promise.all([refreshScan(),refreshHistory(),refreshArchive()])}catch(e){toast(e.message)}});
@@ -611,6 +686,8 @@
   function stopPolling(){pollTimers.forEach(clearInterval);pollTimers=[]}
   updateRobotUI();
   checkAuth().then(ok=>{if(ok){refreshAll().then(startPolling)}});
+  window.addEventListener('resize',()=>{if(chartPayload)drawMarketChart()});
+  document.querySelectorAll('.ps-rail-link').forEach(link=>link.addEventListener('click',()=>{document.querySelectorAll('.ps-rail-link').forEach(x=>x.classList.remove('active'));link.classList.add('active')}));
   if(window.lucide)lucide.createIcons();
 })();
 </script>
