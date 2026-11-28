@@ -936,4 +936,3 @@ return {
 "price": price,
 "indicators": indicators_dict,
 }
-
