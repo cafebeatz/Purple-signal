@@ -1,5 +1,4 @@
 """Purple Signal — Estratégia Avançada v7.2 (Corrigida e Assíncrona).
-
 Melhorias implementadas:
 1. Compatibilidade Restabelecida: Função sma incluída com recuo correto.
 2. Gestão de Risco Dinâmica: Stop Loss e Take Profit calculados via ATR.
@@ -172,9 +171,8 @@ def _flow_components(df: pd.DataFrame, window: int = 12) -> dict:
     direction = "CALL" if bullish >= majority else "PUT" if bearish >= majority else "NEUTRO"
     composite = float(np.mean(active_values)) if active_values else 0.0
     strength = min(100, int(abs(composite) * 100))
-
-    return {
-        *values,
+return {
+        values,
         "direction": direction,
         "directional_votes": directional_votes,
         "active_vote_count": len(directional_votes),
