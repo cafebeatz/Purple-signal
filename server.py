@@ -596,8 +596,7 @@ async def _execute_revaluation_order(
                 "trade_amount": doc["trade"].get("amount"),
                 "approval_status": "ENVIO_INDETERMINADO",
                 "result": "PENDENTE",
-                "entry_review.error": str(exc)[:200],
-                "entry_review": review,
+                "entry_review": {**review, "error": str(exc)[:200]},
                 "settled_at": None,
             }},
         )
