@@ -317,12 +317,20 @@ async def place_trade(session: BrokerSession, asset: str, direction: str, amount
         raise ValueError(f"Valor da ordem fora do limite aceito: {amount!r}.")
     if timeframe not in TIMEFRAME_SECONDS:
         raise ValueError(f"Expiração/timeframe não suportado: {timeframe!r}.")
-    if amount > float(session.balance or 0):
-        raise ValueError("Saldo informado na sessão é insuficiente para esta ordem.")
-
     if session.simulated:
+        # No modo simulado o saldo local é a fonte de verdade.
+        if amount > float(session.balance or 0):
+            raise ValueError("Saldo simulado insuficiente.")
         session.balance = round(session.balance - amount, 2)
         return f"SIM-{uuid.uuid4().hex[:10]}"
+
+    # Em conta real/demo conectada, não bloqueie a ordem usando session.balance:
+    # esse valor é apenas um snapshot da conexão e pode estar desatualizado.
+    # A própria corretora valida o saldo no client.buy() e devolve a recusa real.
+    logger.info(
+        "Saldo local (informativo) antes do envio: %.2f %s; validação final será da corretora.",
+        float(session.balance or 0), session.currency,
+    )
 
     minutes = TIMEFRAME_SECONDS[timeframe] // 60
     logger.info(
