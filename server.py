@@ -427,6 +427,11 @@ def _signal_doc(
     state: dict,
 ) -> dict:
     now = utc_now()
+    tf_seconds = TIMEFRAME_SECONDS[tf]
+    candle_close_ts = int(best.get("candle_close_at") or (now.timestamp() + tf_seconds))
+    prepare_ts = max(now.timestamp(), candle_close_ts - 20)
+    candle_close_iso = datetime.fromtimestamp(candle_close_ts, timezone.utc).isoformat()
+    prepare_iso = datetime.fromtimestamp(prepare_ts, timezone.utc).isoformat()
     return {
         "id": str(uuid.uuid4()),
         "user_id": user_id,
@@ -445,11 +450,16 @@ def _signal_doc(
         "indicators": best.get("indicators", {}),
         "brain_snapshot": best.get("brain_snapshot"),
         "ts": now.isoformat(),
-        # O sinal automático ainda não é uma ordem. Reserva tempo para a
-        # reavaliação pré-entrada; o vencimento real é redefinido ao enviar.
-        "expires_at": (now + timedelta(
-            seconds=TIMEFRAME_SECONDS[tf]
-        )).isoformat(),
+        # A janela de análise termina no fechamento da vela; a expiração M1
+        # da operação será redefinida somente após o aceite da corretora.
+        "candle_close_at": candle_close_iso,
+        "prepare_at": prepare_iso,
+        "entry_preparation": {
+            "status": "AGUARDANDO_JANELA",
+            "seconds_before_close": 20,
+            "prepared_at": None,
+        },
+        "expires_at": candle_close_iso,
         "result": "PENDENTE",
         "approval_status": "AGUARDANDO_REAVALIACAO" if state.get("auto_trade") else "AGUARDANDO_CONFIRMACAO",
         "entry_review": {
@@ -607,6 +617,11 @@ async def _execute_revaluation_order(
         return
 
     trade = doc.get("trade") or {}
+    if sent and trade.get("order_id"):
+        # O relógio M1 começa apenas depois do aceite da corretora.
+        doc["expires_at"] = (
+            utc_now() + timedelta(seconds=TIMEFRAME_SECONDS["M1"])
+        ).isoformat()
     indeterminate = trade.get("status") == "ENVIO_INDETERMINADO"
     await db.signals.update_one(
         {
@@ -870,6 +885,15 @@ async def _process_delayed_entries(user_id: str, state: dict, session: BrokerSes
         latest_ts = int(latest_live.get("ts", 0))
         if latest_ts < signal_ts:
             continue
+
+        # Só libera a preparação/envio automático na janela T-20s.
+        prepare_at = doc.get("prepare_at")
+        if prepare_at:
+            try:
+                if utc_now() < parse_iso(prepare_at):
+                    continue
+            except (TypeError, ValueError):
+                continue
 
         # Reavalia a cada atualização do candle atual; não exige novo fechamento.
         analysis = analyze_candles(candles)
