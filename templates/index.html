@@ -356,7 +356,7 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
   const $=id=>document.getElementById(id);
   let brokerConnected=false, scanning=false, robotPaused=false, robotActive=false, authMode='login', authenticated=false, selectedAsset='', selectedSignal=null;
   let robotPasswordConfigured=false, chartPayload=null, historyItems=[];
-  let activeRobotMode=null, pendingApprovalSignalId=null, approvalActionBusy=false;
+  let activeRobotMode=null, pendingApprovalSignalId=null, approvalActionBusy=false, approvalPrepared=false;
   const deferredApprovalIds=new Set();
   let pollTimers=[], candleCloseAt=0, currentServerTimeframe='M1';
   let configSaveTimer=null, configSaving=false, configDirty=false;
@@ -714,27 +714,46 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
     }catch(err){$('history-body').innerHTML=`<tr><td colspan="7" class="text-rose-300">${escapeHtml(err.message)}</td></tr>`}
   }
   function checkPendingApproval(items){
-    if(activeRobotMode!=='semi'||!scanning||!brokerConnected||pendingApprovalSignalId)return;
+    if(activeRobotMode!=='semi'||!scanning||!brokerConnected)return;
     const now=Date.now();
-    const pending=items.find(x=>x.result==='PENDENTE'&&x.approval_status==='AGUARDANDO_CONFIRMACAO'&&x.id&&!deferredApprovalIds.has(x.id)&&(!x.expires_at||new Date(x.expires_at).getTime()>now));
+    let pending=pendingApprovalSignalId
+      ?items.find(x=>x.id===pendingApprovalSignalId&&x.result==='PENDENTE'&&x.approval_status==='AGUARDANDO_CONFIRMACAO')
+      :null;
+    if(pendingApprovalSignalId&&!pending){
+      pendingApprovalSignalId=null;
+      approvalPrepared=false;
+      $('signal-approval-modal').classList.add('hidden');
+    }
+    if(!pending){
+      pending=items.find(x=>x.result==='PENDENTE'&&x.approval_status==='AGUARDANDO_CONFIRMACAO'&&x.id&&!deferredApprovalIds.has(x.id)&&(!x.expires_at||new Date(x.expires_at).getTime()>now));
+    }
     if(!pending)return;
     pendingApprovalSignalId=pending.id;
     const dir=String(pending.direction||'').toUpperCase();
+    const prep=pending.entry_preparation||{};
+    approvalPrepared=prep.status==='PREPARADA';
     $('approval-asset').textContent=getAsset(pending);
     $('approval-direction').textContent=directionLabel(dir);
     $('approval-direction').className=directionClass(dir);
     $('approval-confidence').textContent=pending.confidence==null?'—':String(pending.confidence)+'%';
     $('approval-price').textContent=pending.price==null?'—':fmt(pending.price,5);
     $('approval-amount').textContent=fmt(pending.trade_amount??$('robot-amount').value,2);
-    $('approval-expiry').textContent=pending.expires_at?dateFmt(pending.expires_at):'M1 · 1 minuto';
-    $('signal-approval-summary').textContent=`O scanner encontrou ${getAsset(pending)} em ${directionLabel(dir)}, com confiança de ${pending.confidence??'—'}%. Deseja solicitar o envio à corretora?`;
-    $('signal-approval-message').textContent='Ao enviar, o servidor valida o sinal registrado e as proteções da conta antes de encaminhar a ordem.';
+    $('approval-expiry').textContent='Preparação: 20s antes do fechamento';
+    $('signal-approval-summary').textContent=`Sinal identificado: ${getAsset(pending)} em ${directionLabel(dir)}, confiança ${pending.confidence??'—'}%. A janela de confirmação já foi aberta.`;
+    $('signal-approval-confirm').disabled=!approvalPrepared||approvalActionBusy;
+    $('signal-approval-message').textContent=approvalPrepared
+      ?'Ordem pré-validada. Confirme para enviar agora à corretora; a expiração M1 começa após o aceite.'
+      :prep.status==='AGUARDANDO_CONFIRMACAO_TECNICA'
+        ?'Sinal encontrado. O sistema está revalidando fluxo e direção; o envio será liberado quando a preparação estiver aprovada.'
+        :'Sinal encontrado. A ordem será preparada 20 segundos antes do fechamento da vela. Você já pode acompanhar esta janela.';
     $('signal-approval-modal').classList.remove('hidden');
     if(window.lucide)lucide.createIcons();
   }
   function closeApprovalModal(defer=false){
     if(defer&&pendingApprovalSignalId)deferredApprovalIds.add(pendingApprovalSignalId);
     pendingApprovalSignalId=null;
+    approvalPrepared=false;
+    $('signal-approval-confirm').disabled=true;
     $('signal-approval-modal').classList.add('hidden');
   }
   async function decidePendingSignal(action){
@@ -761,7 +780,7 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
       await refreshHistory();
     }finally{
       approvalActionBusy=false;
-      buttons.forEach(key=>$(key).disabled=false);
+      buttons.forEach(key=>$(key).disabled=key==='signal-approval-confirm'&&!approvalPrepared);
     }
   }
   $('signal-approval-defer').addEventListener('click',()=>closeApprovalModal(true));
