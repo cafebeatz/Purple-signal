@@ -267,13 +267,14 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
       </section>
 
       <section class="ps-card" id="market-news-panel">
-        <div class="ps-section-head"><div><span class="ps-kicker">IQ OPTION · ANÁLISE DE MERCADO</span><h2>Notícias por par</h2><p>Feed prioritário da própria corretora · consulta somente leitura</p></div><span id="news-status-chip" class="ps-chip">Verificando fonte</span></div>
+        <div class="ps-section-head"><div><span class="ps-kicker">INTELIGÊNCIA EXTERNA · FOREX</span><h2>Notícias e calendário econômico</h2><p>Fontes especializadas de mercado · independente da corretora</p></div><span id="news-status-chip" class="ps-chip">Verificando fonte</span></div>
         <div class="ps-input-grid">
           <label class="ps-span-2">Par de moedas<select id="news-pair-filter" class="field mt-1"><option value="ALL">Todos os pares</option><option value="EURUSD">EUR/USD</option><option value="GBPUSD">GBP/USD</option><option value="USDJPY">USD/JPY</option><option value="AUDUSD">AUD/USD</option><option value="USDCAD">USD/CAD</option><option value="USDCHF">USD/CHF</option><option value="NZDUSD">NZD/USD</option><option value="EURJPY">EUR/JPY</option><option value="EURGBP">EUR/GBP</option><option value="GBPJPY">GBP/JPY</option></select></label>
         </div>
-        <div class="ps-action-grid"><button id="news-refresh" class="btn btn-secondary" type="button"><i data-lucide="refresh-cw"></i> Atualizar fonte</button></div>
-        <div id="market-news-feed" class="ps-help" aria-live="polite">Aguardando consulta autenticada da fonte IQ Option…</div>
-        <p id="market-news-meta" class="ps-help">Nenhuma notícia será exibida sem origem e horário confirmados.</p>
+        <div class="ps-action-grid" style="display:flex;gap:8px;flex-wrap:wrap;margin:10px 0"><button id="news-tab-headlines" class="btn btn-secondary" type="button">Notícias Forex</button><button id="news-tab-calendar" class="btn btn-secondary" type="button">Calendário econômico</button><button id="news-refresh" class="btn btn-secondary" type="button"><i data-lucide="refresh-cw"></i> Atualizar fontes</button></div>
+        <div id="market-news-feed" class="ps-help" aria-live="polite">Aguardando consulta às fontes externas…</div>
+        <div id="market-calendar-feed" class="ps-help" aria-live="polite" hidden></div>
+        <p id="market-news-meta" class="ps-help">As notícias e os eventos serão exibidos com fonte e horário informados pela API.</p>
       </section>
 
       <section class="ps-card ps-chart-card" id="chart-panel">
@@ -690,19 +691,34 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
     try{const r=await api('/signals/archive?'+params.toString());const items=Array.isArray(r.items)?r.items:[];$('archive-trades-body').innerHTML=items.length?items.map(x=>{const res=String(x.result||'PENDENTE').toUpperCase();const profit=x.profit??x.trade?.profit;return `<tr><td>${escapeHtml(dateFmt(x.ts))}</td><td>${escapeHtml(getAsset(x))}</td><td class="${directionClass(x.direction)}">${escapeHtml(directionLabel(x.direction))}</td><td>${x.confidence==null?'—':escapeHtml(x.confidence)+'%'}</td><td class="${resultClass(res)}">${escapeHtml(res)}</td><td>${escapeHtml(tradeExecutionLabel(x))}</td><td>${profit==null?'—':escapeHtml(fmt(profit,2))}</td></tr>`}).join(''):'<tr><td colspan="7" class="skeleton">Nenhuma operação encontrada para esses filtros.</td></tr>'}catch(e){$('archive-trades-body').innerHTML=`<tr><td colspan="7" class="text-rose-300">${escapeHtml(e.message)}</td></tr>`}
   }
   $('archive-search').addEventListener('click',searchArchive);
+  let marketNewsData=null, marketNewsView='news';
+  function renderMarketNews(){
+    const feed=$('market-news-feed'), calendar=$('market-calendar-feed'), data=marketNewsData||{};
+    feed.hidden=marketNewsView!=='news'; calendar.hidden=marketNewsView!=='calendar';
+    $('news-tab-headlines').classList.toggle('btn-primary',marketNewsView==='news');
+    $('news-tab-calendar').classList.toggle('btn-primary',marketNewsView==='calendar');
+    if(marketNewsView==='news'){
+      const items=Array.isArray(data.items)?data.items:[];
+      feed.innerHTML=items.length?items.map(item=>`<article class="ps-news-item"><strong>${escapeHtml(item.title||'Sem título')}</strong><p>${escapeHtml(item.summary||'')}</p><small>${escapeHtml(item.source||'Fonte não informada')} · ${escapeHtml(item.published_at||'Horário não informado')} · ${escapeHtml(item.pair||'Forex')} ${/^https?:\/\//i.test(item.url||'')?`· <a href="${escapeHtml(item.url)}" target="_blank" rel="noopener noreferrer">Abrir notícia</a>`:''}</small></article>`).join(''):`<p>${escapeHtml(data.message||'Nenhuma notícia disponível para este par.')}</p>`;
+    }else{
+      const events=Array.isArray(data.events)?data.events:[];
+      calendar.innerHTML=events.length?events.map(ev=>`<article class="ps-news-item"><strong>${escapeHtml(ev.event)}</strong><p>${escapeHtml(ev.currency||ev.country)} · Impacto: ${escapeHtml(ev.impact)}</p><small>${escapeHtml(ev.date)} · Anterior: ${escapeHtml(ev.previous??'—')} · Previsão: ${escapeHtml(ev.estimate??'—')} · Real: ${escapeHtml(ev.actual??'—')} · ${escapeHtml(ev.source)}</small></article>`).join(''):`<p>${escapeHtml(data.message||'Nenhum evento encontrado no período consultado.')}</p>`;
+    }
+  }
   async function refreshMarketNews(){
     const feed=$('market-news-feed'), chip=$('news-status-chip'), pair=$('news-pair-filter').value;
-    feed.textContent='Consultando disponibilidade do feed IQ Option…';
+    feed.textContent='Consultando notícias Forex e calendário econômico…';
     try{
-      const result=await api('/market-news?pair='+encodeURIComponent(pair));
-      chip.textContent=result.status==='available'?'Feed conectado':'Feed indisponível';
+      marketNewsData=await api('/market-news?pair='+encodeURIComponent(pair));
+      const result=marketNewsData;
+      chip.textContent=result.status==='available'?'Fontes conectadas':result.status==='partial'?'Fonte parcial':result.status==='configuration_required'?'Configuração necessária':'Fontes indisponíveis';
       chip.classList.toggle('ps-chip-error',result.status!=='available');
-      if(Array.isArray(result.items)&&result.items.length){
-        feed.innerHTML=result.items.map(item=>`<article class="ps-news-item"><strong>${escapeHtml(item.title||'Sem título')}</strong><p>${escapeHtml(item.summary||'')}</p><small>${escapeHtml(item.source||result.provider||'Fonte não informada')} · ${escapeHtml(item.published_at||'Horário não informado')}</small></article>`).join('');
-      }else{feed.textContent=result.message||'Nenhuma notícia disponível para este par.';}
-      $('market-news-meta').textContent=`Fonte: ${result.provider||'IQ Option'} · Par: ${pair==='ALL'?'Todos':pair} · Verificado: ${dateFmt(result.checked_at)} · Somente leitura`;
-    }catch(err){chip.textContent='Erro de consulta';feed.textContent='Não foi possível consultar o status da fonte: '+err.message;$('market-news-meta').textContent='A consulta de notícias não interfere na conexão nem nas operações.';}
+      renderMarketNews();
+      $('market-news-meta').textContent=`Fonte: ${result.provider||'Fontes externas'} · Par: ${pair==='ALL'?'Todos':pair} · Notícias: ${result.news_status||'—'} · Calendário: ${result.calendar_status||'—'} · Atualizado: ${dateFmt(result.checked_at)} · Somente leitura`+(result.errors?.length?' · '+result.errors.join(' | '):'');
+    }catch(err){chip.textContent='Erro de consulta';marketNewsData={message:'Não foi possível consultar as fontes: '+err.message,items:[],events:[]};renderMarketNews();$('market-news-meta').textContent='A consulta de notícias não interfere na conexão nem nas operações.';}
   }
+  $('news-tab-headlines').addEventListener('click',()=>{marketNewsView='news';renderMarketNews()});
+  $('news-tab-calendar').addEventListener('click',()=>{marketNewsView='calendar';renderMarketNews()});
   function escapeHtml(value){return String(value??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));}
   $('news-refresh').addEventListener('click',refreshMarketNews);
   $('news-pair-filter').addEventListener('change',refreshMarketNews);
