@@ -631,7 +631,8 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
     const approval=String(item?.approval_status||'').toUpperCase();
     const orderId=trade.order_id;
     if(orderId!==undefined&&orderId!==null&&String(orderId).trim()!==''){
-      return `${status==='FECHADA'?'FECHADA':'ORDEM ABERTA'} · #${String(orderId)}`;
+      if(status==='FECHADA')return `FECHADA · #${String(orderId)}`;
+      return `ORDEM ABERTA · #${String(orderId)}`;
     }
     if(status==='ENVIO_INDETERMINADO'||approval==='ENVIO_INDETERMINADO'){
       return 'ENVIO EM CONFIRMAÇÃO · não repetir automaticamente';
@@ -655,25 +656,28 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
     const approval=String(item?.approval_status||'').toUpperCase();
     const result=String(item?.result??item?.status??'PENDENTE').toUpperCase();
     if(trade.order_id!==undefined&&trade.order_id!==null&&String(trade.order_id).trim()!==''){
-      return status==='FECHADA'?(result==='PENDENTE'?'ORDEM FECHADA':'RESULTADO '+result):'ORDEM ABERTA';
+      if(status==='FECHADA')return result==='PENDENTE'?'AGUARDANDO RESULTADO':'RESULTADO '+result;
+      return 'ORDEM ABERTA';
     }
     if(status==='ENVIO_INDETERMINADO'||approval==='ENVIO_INDETERMINADO')return 'ENVIO EM CONFIRMAÇÃO';
-    if(status==='BLOQUEADA')return 'NÃO ABERTA · BLOQUEADA';
+    if(status==='BLOQUEADA')return 'NÃO ABERTA · '+String(trade.error_code||'BLOQUEADA');
     if(['ERRO_CONEXAO','ERRO_ENVIO','ERRO'].includes(status)||result==='FALHA')return 'FALHA AO ABRIR';
+    if(status==='FECHADA')return result==='PENDENTE'?'FECHADA · RESULTADO PENDENTE':'RESULTADO '+result;
     if(['AGUARDANDO_REAVALIACAO','AGUARDANDO_CONFIRMACAO','EXECUTANDO','EXECUTANDO_REAVALIACAO'].includes(approval)||result==='PENDENTE')return 'ANALISANDO';
     return result;
   }
   function resultClass(value){
     const result=String(value||'PENDENTE').toUpperCase();
-    if(result==='WIN'||result==='WON'||result==='GAIN'||result==='ORDEM ABERTA')return 'text-emerald-300';
-    if(result==='LOSS'||result==='LOST'||result==='FALHA AO ABRIR'||result.startsWith('NÃO ABERTA'))return 'text-rose-300';
+    if(['WIN','WON','GAIN'].includes(result)||result.startsWith('RESULTADO WIN'))return 'text-emerald-300';
+    if(['LOSS','LOST'].includes(result)||result.startsWith('RESULTADO LOSS')||result==='FALHA AO ABRIR'||result.startsWith('NÃO ABERTA'))return 'text-rose-300';
+    if(result==='ORDEM ABERTA')return 'text-sky-300';
     return 'text-amber-200';
   }
   async function refreshHistory(){
     try{
       const data=await api('/signals/history?limit=50');
       const items=Array.isArray(data.items)?data.items:[];historyItems=items;
-      $('history-stats').textContent=data.stats?`${data.stats.wins??0} vitórias · ${data.stats.losses??0} perdas · ${fmt(data.stats.winrate??0,1)}% acerto · lucro ${fmt(data.stats.profit??0,2)}`:'';
+      $('history-stats').textContent=data.stats?`${data.stats.wins??0} vitórias · ${data.stats.losses??0} perdas · ${data.stats.pending??0} pendentes · ${fmt(data.stats.winrate??0,1)}% acerto · lucro ${fmt(data.stats.profit??0,2)}`:'';
       if(!items.length){$('history-body').innerHTML='<tr><td colspan="7" class="skeleton">Ainda não há sinais registrados no servidor.</td></tr>';drawMarketChart();return}
       $('history-body').innerHTML=items.map(x=>{
         const result=resultLabel(x);
