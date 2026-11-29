@@ -424,7 +424,7 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
     amount:Number($('robot-amount').value),
     target_gain:Number($('target-gain').value),
     max_loss:Number($('max-loss').value),
-    max_gales:Number($('max-gales').value)
+    max_gales:1
   }}
   async function saveConfig(){
     if(!authenticated)return;
@@ -588,7 +588,7 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
         $('robot-amount').value=s.amount??$('robot-amount').value;
         $('target-gain').value=s.target_gain??0;
         $('max-loss').value=s.max_loss??0;
-        $('max-gales').value=String(Math.min(4,Math.max(1,Number(s.max_gales??1))));
+        $('max-gales').value=String(1);
       }
       $('daily-profit').textContent=fmt(s.daily_profit??0,2);$('risk-status').textContent=s.risk_halted?'BLOQUEADO':'Normal';$('risk-status').className='block text-base mt-1 '+(s.risk_halted?'text-rose-300':'text-emerald-300');$('daily-profit-side').textContent=fmt(s.daily_profit??0,2);$('risk-status-side').textContent=s.risk_halted?'BLOQUEADO':'NORMAL';$('robot-status-note').textContent=s.risk_reason||s.message||'Proteção diária ativa conforme configuração.';
       $('scan-message').textContent=s.message|| (scanning?'Scanner ativo no servidor.':'Scanner parado.');
