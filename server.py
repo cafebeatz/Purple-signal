@@ -230,6 +230,7 @@ def set_auth_cookie(response: Response, token: str) -> None:
 # ---------------------------------------------------------------------------
 
 _BROKER_SESSIONS: dict[str, BrokerSession] = {}
+_ORDER_LOCKS: dict[str, asyncio.Lock] = {}
 _SCAN_TASKS: dict[str, asyncio.Task] = {}
 _SCAN_STATE: dict[str, dict] = {}
 
@@ -257,6 +258,7 @@ def _state(user_id: str) -> dict:
             "best": None,
             "ranking": [],
             "candles": {},
+            "live_candles": {},
             "candle_fetch_ts": {},
             "scan_progress": {"total": 0, "fetched": 0, "analyzed": 0, "remaining": 0, "errors": 0},
             "last_signal_candle": {},
@@ -508,6 +510,23 @@ async def _record_quantum_brain_outcome(sig: dict, result: str) -> None:
 
 
 async def _auto_trade(
+    user_id: str,
+    state: dict,
+    session: BrokerSession,
+    doc: dict,
+    *,
+    manual_confirmation: bool = False,
+) -> bool:
+    """Serializa envios por usuário para garantir uma única ordem simultânea."""
+    lock = _ORDER_LOCKS.setdefault(user_id, asyncio.Lock())
+    async with lock:
+        return await _auto_trade_locked(
+            user_id, state, session, doc,
+            manual_confirmation=manual_confirmation,
+        )
+
+
+async def _auto_trade_locked(
     user_id: str,
     state: dict,
     session: BrokerSession,
@@ -1186,6 +1205,7 @@ async def _scan_loop(user_id: str) -> None:
                         )
                         if live_candle_used:
                             live_candles = _merge_candles(closed, [forming], 120)
+                            state.setdefault("live_candles", {})[asset] = live_candles
                             analysis = analyze_candles(live_candles)
                             live_indicators = dict(analysis.get("indicators") or {})
                             live_indicators["entry_mode"] = "INTRABAR"
@@ -1202,6 +1222,8 @@ async def _scan_loop(user_id: str) -> None:
                             }
                             signal_candle_ts = int(forming["ts"])
                         else:
+                            live_candles = closed
+                            state.setdefault("live_candles", {})[asset] = live_candles
                             analysis = _analyze_last_three_closed(closed)
                             signal_candle_ts = int(closed[-1]["ts"])
 
@@ -1375,7 +1397,7 @@ async def _scan_loop(user_id: str) -> None:
                                 )
                                 raise
                     state["message"] = (
-                        f"Vela {tf} fechada — sinal: {best['asset']} "
+                        f"Sinal intrabar {tf} — entrada confirmada: {best['asset']} "
                         f"{best['direction']} ({best['confidence']}%)"
                     )
 
