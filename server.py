@@ -1136,27 +1136,71 @@ async def _scan_loop(user_id: str) -> None:
                             c for c in incoming
                             if int(c.get("ts", 0)) + tf_seconds <= now_ts
                         ]
+                        forming_candles = [
+                            c for c in incoming
+                            if int(c.get("ts", 0)) > 0
+                            and int(c.get("ts", 0)) + tf_seconds > now_ts
+                        ]
                         candle_cache[asset] = _merge_candles(
                             candle_cache.get(asset, []), incoming_closed, 120
                         )
 
                     closed = candle_cache.get(asset, [])
                     if closed:
-                        analysis = _analyze_last_three_closed(closed)
+                        # Analisa também a vela M1 ainda em formação. O cache
+                        # histórico continua contendo somente velas fechadas.
+                        forming = max(
+                            forming_candles,
+                            key=lambda candle: int(candle.get("ts", 0)),
+                            default=None,
+                        )
+                        live_candle_used = bool(
+                            forming and int(forming.get("ts", 0)) >= int(closed[-1].get("ts", 0))
+                        )
+                        if live_candle_used:
+                            live_candles = _merge_candles(closed, [forming], 120)
+                            analysis = analyze_candles(live_candles)
+                            live_indicators = dict(analysis.get("indicators") or {})
+                            live_indicators["entry_mode"] = "INTRABAR"
+                            live_indicators["forming_candle_ts"] = int(forming["ts"])
+                            analysis["indicators"] = live_indicators
+                            analysis["pending_final_confirmation"] = not bool(
+                                live_indicators.get("final_entry_confirmation_passed")
+                            )
+                            analysis["three_candle_check"] = {
+                                "ready": bool(analysis.get("ready")),
+                                "required": 1,
+                                "available": 1,
+                                "reason": "Confirmação intrabar: inclui a vela M1 em formação; não aguarda o fechamento.",
+                            }
+                            signal_candle_ts = int(forming["ts"])
+                        else:
+                            analysis = _analyze_last_three_closed(closed)
+                            signal_candle_ts = int(closed[-1]["ts"])
+
                         direction = str(analysis.get("direction", "NEUTRO")).upper()
                         is_ready = bool(analysis.get("ready"))
-                        is_confirmed = is_ready and direction in {"CALL", "PUT"}
+                        indicators = analysis.get("indicators") or {}
+                        final_status = str(indicators.get("final_entry_confirmation", "")).upper()
+                        final_passed = bool(indicators.get("final_entry_confirmation_passed"))
+                        is_confirmed = (
+                            is_ready
+                            and direction in {"CALL", "PUT"}
+                            and final_passed
+                            and final_status in {"APPROVED", "CONFIRMED_AFTER_OPPOSING_FORCE"}
+                        )
                         item = {
                             "asset": asset,
                             "market_type": market_type_for_asset(asset),
                             "market_label": "OTC" if market_type_for_asset(asset) == "otc" else "Mercado Aberto",
-                            "candle_ts": int(closed[-1]["ts"]),
-                            "confirmation_candle_timestamps": [int(c.get("ts", 0)) for c in closed[-3:]],
+                            "candle_ts": signal_candle_ts,
+                            "confirmation_candle_timestamps": (
+                                [int(c.get("ts", 0)) for c in closed[-2:]] + ([signal_candle_ts] if live_candle_used else [])
+                            ),
                             "signal_ready": is_confirmed,
                             "status": (
-                                "AGUARDANDO_CONFIRMACAO_FINAL" if is_confirmed and analysis.get("pending_final_confirmation")
-                                else "CONFIRMADO" if is_confirmed
-                                else "AGUARDANDO_CONFIRMACAO" if is_ready
+                                "CONFIRMADO_INTRABAR" if is_confirmed and live_candle_used
+                                else "AGUARDANDO_CONFIRMACAO_FINAL" if is_ready
                                 else "AGUARDANDO_DADOS"
                             ),
                             **analysis,
