@@ -139,7 +139,7 @@ class ScanConfigIn(BaseModel):
     amount: float = Field(default=2.0, ge=1, le=10000)
     target_gain: float = Field(default=0.0, ge=0, le=100000000)
     max_loss: float = Field(default=0.0, ge=0, le=100000000)
-    max_gales: int = Field(default=1, ge=1, le=4)
+    max_gales: int = Field(default=1, ge=1, le=1)
 
 
 class RobotConfigIn(BaseModel):
@@ -148,7 +148,7 @@ class RobotConfigIn(BaseModel):
     amount: float = Field(default=2.0, ge=1, le=10000)
     target_gain: float = Field(default=0.0, ge=0, le=100000000)
     max_loss: float = Field(default=0.0, ge=0, le=100000000)
-    max_gales: int = Field(default=1, ge=1, le=4)
+    max_gales: int = Field(default=1, ge=1, le=1)
 
 
 class SignalDecisionIn(BaseModel):
@@ -1053,8 +1053,8 @@ async def _settle_pending(user_id: str, session: BrokerSession) -> None:
                 can_continue_chain = current_level > 0 and belongs_to_active_chain
                 if can_start_chain or can_continue_chain:
                     next_level = current_level + 1
-                    max_gales = int(state.get("max_gales") or 1)
-                    if next_level <= max_gales:
+                    max_gales = 1
+                    if next_level <= 1:
                         chain_id = signal_chain_id or str(uuid.uuid4())
                         cached = state.get("candles", {}).get(sig.get("asset")) or []
                         last_closed_ts = max(
@@ -1532,7 +1532,7 @@ async def _start_scan_with_config(
             "amount": amount,
             "target_gain": target_gain,
             "max_loss": max_loss,
-            "max_gales": max(1, min(4, int(max_gales))),
+            "max_gales": 1,
             "gale_count": 0,
             "gale_pending": None,
             "gale_chain_id": None,
@@ -1756,7 +1756,7 @@ async def scan_config(payload: ScanConfigIn, user=Depends(get_current_user)):
         "target_gain": payload.target_gain,
         "max_loss": payload.max_loss,
         # A quantidade de Gales fica travada durante a sessão; altera na próxima.
-        **({"max_gales": payload.max_gales} if not state.get("running") else {}),
+        "max_gales": 1,
     })
     await _refresh_risk_state(user["id"])
     return {"ok": True, "message": "Configurações salvas no servidor."}
@@ -1880,7 +1880,7 @@ async def robot_start(
             raise HTTPException(status_code=423, detail="Robô bloqueado pela proteção diária: " + state["risk_reason"])
         state.update({"auto_trade": True, "paused": False, "amount": payload.amount,
                       "target_gain": payload.target_gain, "max_loss": payload.max_loss,
-                      "max_gales": payload.max_gales,
+                      "max_gales": 1,
                       "gale_count": 0, "gale_pending": None, "gale_chain_id": None,
                       "timeframe": "M1"})
         return {"ok": True, "message": "Robô automático autorizado e ativado", "running": True}
@@ -1888,7 +1888,7 @@ async def robot_start(
     return await _start_scan_with_config(
         user_id, timeframe="M1", min_confidence=state["min_confidence"],
         auto_trade=True, amount=payload.amount, target_gain=payload.target_gain,
-        max_loss=payload.max_loss, new_session=True, max_gales=payload.max_gales,
+        max_loss=payload.max_loss, new_session=True, max_gales=1,
         auto_authorized=True,
     )
 
