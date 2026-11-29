@@ -69,6 +69,11 @@ async def _call(
             logger.exception("Falha ao transmitir comando %s pelo canal da corretora", operation)
             _kill(session)
             session.message = "Canal com a corretora encerrado. Reconecte."
+            if operation == "buy":
+                raise OrderSubmissionUnknown(
+                    "ENVIO_INDETERMINADO: o canal caiu durante a transmissão da ordem; "
+                    "confira o histórico da corretora antes de tentar novamente."
+                ) from exc
             raise ConnectionError(f"Falha no canal ao enviar {operation}: {exc}") from exc
 
         deadline = asyncio.get_running_loop().time() + timeout
@@ -96,15 +101,25 @@ async def _call(
                         str(response.get("trace") or "")[-700:],
                     )
                 return response
-        except TimeoutError:
+        except TimeoutError as exc:
             logger.exception("Timeout aguardando resposta do comando %s (%.1fs)", operation, timeout)
             _kill(session)
             session.message = "A corretora parou de responder. Reconecte."
+            if operation == "buy":
+                raise OrderSubmissionUnknown(
+                    "ENVIO_INDETERMINADO: a ordem foi transmitida, mas não houve confirmação. "
+                    "Confira o histórico da corretora antes de qualquer nova tentativa."
+                ) from exc
             raise
         except (EOFError, OSError, BrokenPipeError, ConnectionError) as exc:
             logger.exception("Canal/worker falhou durante comando %s", operation)
             _kill(session)
             session.message = "Conexão com a corretora perdida. Reconecte."
+            if operation == "buy":
+                raise OrderSubmissionUnknown(
+                    "ENVIO_INDETERMINADO: o worker perdeu a comunicação durante o envio. "
+                    "Confira o histórico da corretora antes de tentar novamente."
+                ) from exc
             raise ConnectionError(f"Worker da corretora falhou durante {operation}: {exc}") from exc
 def _kill(session: BrokerSession) -> None:
     if session.proc is not None:
@@ -350,6 +365,10 @@ async def place_trade(session: BrokerSession, asset: str, direction: str, amount
         ) from exc
     if not res.get("ok"):
         reason = str(res.get("error") or "A corretora recusou a ordem sem informar o motivo.")
+        if res.get("unknown"):
+            raise OrderSubmissionUnknown(
+                f"ENVIO_INDETERMINADO: {reason} Confira o histórico da corretora antes de tentar novamente."
+            )
         raise ValueError(f"RECUSA_DA_CORRETORA: {reason}")
     order_id = res.get("order_id")
     if order_id in (None, "", False):
