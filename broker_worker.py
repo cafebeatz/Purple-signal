@@ -101,9 +101,13 @@ def _candles(client, asset: str, tf: int, count: int):
     raw = client.get_candles(asset, tf, count, time.time())
     if not raw:
         return None
-    return [{"ts": int(c["from"]), "open": float(c["open"]), "high": float(c["max"]),
-             "low": float(c["min"]), "close": float(c["close"]), "volume": float(c.get("volume") or 0)}
-            for c in raw]
+    candles = [{"ts": int(c["from"]), "open": float(c["open"]), "high": float(c["max"]),
+                "low": float(c["min"]), "close": float(c["close"]), "volume": float(c.get("volume") or 0)}
+               for c in raw]
+    # A API pode devolver a série fora de ordem; o servidor precisa identificar
+    # corretamente a vela mais recente (inclusive a que ainda está em formação).
+    by_timestamp = {c["ts"]: c for c in candles if c["ts"] > 0}
+    return [by_timestamp[ts] for ts in sorted(by_timestamp)]
 
 
 def worker_main(conn, broker: str, email: str, password: str, account_type: str) -> None:
