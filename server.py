@@ -2074,16 +2074,25 @@ async def confirm_signal(signal_id: str, user=Depends(get_current_user)):
     preparation = pending_doc.get("entry_preparation") or {}
     if preparation.get("status") != "PREPARADA":
         raise HTTPException(status_code=409, detail="Sinal identificado. A ordem ainda está sendo preparada na janela de 20 segundos antes do fechamento da vela.")
-    # A pré-validação ocorre em T-20s; a autorização do operador continua obrigatória.
-    manual_indicators = pending_doc.get("indicators") or {}
+    # A pré-validação ocorre em T-20s; antes do envio, confirma novamente o
+    # candle mais recente para não encaminhar uma direção que já perdeu força.
+    live_candles = state.get("live_candles", {}).get(pending_doc.get("asset")) or []
+    if len(live_candles) < 102:
+        raise HTTPException(status_code=409, detail="Aguardando atualização dos candles para validar a entrada.")
+    fresh_analysis = analyze_candles(live_candles)
+    manual_indicators = fresh_analysis.get("indicators") or {}
     manual_status = str(manual_indicators.get("final_entry_confirmation", "NO_CANDIDATE")).upper()
-    manual_direction = str(pending_doc.get("direction", "NEUTRO")).upper()
+    manual_direction = str(fresh_analysis.get("direction") or "NEUTRO").upper()
+    if manual_direction not in {"CALL", "PUT"}:
+        manual_direction = str(fresh_analysis.get("candidate_direction") or manual_indicators.get("candidate_direction") or "NEUTRO").upper()
     if not (
-        manual_direction in {"CALL", "PUT"}
+        bool(fresh_analysis.get("ready"))
+        and manual_direction == str(pending_doc.get("direction") or "NEUTRO").upper()
+        and manual_direction in {"CALL", "PUT"}
         and bool(manual_indicators.get("final_entry_confirmation_passed"))
         and manual_status in {"APPROVED", "CONFIRMED_AFTER_OPPOSING_FORCE"}
     ):
-        raise HTTPException(status_code=409, detail="O sinal não possui confirmação técnica aprovada. Aguarde um novo sinal.");
+        raise HTTPException(status_code=409, detail="O sinal perdeu a confirmação técnica. Nenhuma ordem foi enviada; aguarde um novo sinal.");
 
     claimed = await db.signals.update_one(
         {"id": signal_id, "user_id": user_id, "result": "PENDENTE", "approval_status": "AGUARDANDO_CONFIRMACAO", "expires_at": {"$gt": iso_now()}},
