@@ -9,6 +9,7 @@ import json
 import os
 import time
 import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from urllib.parse import quote_plus
 from urllib.request import Request, urlopen
@@ -17,8 +18,8 @@ CALENDAR_URL = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
 NEWS_FEEDS = [
     ("CNBC", "https://www.cnbc.com/id/100003114/device/rss/rss.html"),
     ("MarketWatch", "https://feeds.marketwatch.com/marketwatch/topstories"),
-    ("Google News - Forex", "https://news.google.com/rss/search?q=forex+OR+foreign+exchange+OR+currency+markets&hl=en-US&gl=US&ceid=US:en"),
-    ("Google News - Economia", "https://news.google.com/rss/search?q=economic+data+OR+central+bank+OR+interest+rates+OR+inflation&hl=en-US&gl=US&ceid=US:en"),
+    ("Google Notícias - Forex", "https://news.google.com/rss/search?q=forex+OR+foreign+exchange+OR+currency+markets&hl=pt-BR&gl=BR&ceid=BR:pt-419"),
+    ("Google Notícias - Economia", "https://news.google.com/rss/search?q=economic+data+OR+central+bank+OR+interest+rates+OR+inflation&hl=pt-BR&gl=BR&ceid=BR:pt-419"),
 ]
 PAIR_CURRENCIES = {
     "EURUSD": {"EUR", "USD"}, "GBPUSD": {"GBP", "USD"},
@@ -31,6 +32,52 @@ _CACHE: dict[str, tuple[float, dict]] = {}
 _CALENDAR_CACHE: tuple[float, list] | None = None
 NEWS_CACHE_SECONDS = 600
 CALENDAR_CACHE_SECONDS = 3600
+_TRANSLATION_CACHE: dict[str, str] = {}
+_TRANSLATION_CACHE_LIMIT = 2000
+
+
+def _translate_pt(value: str) -> str:
+    """Traduz texto externo para pt-BR sem bloquear o feed se o tradutor falhar."""
+    original = _text(value)
+    if not original:
+        return original
+    cached = _TRANSLATION_CACHE.get(original)
+    if cached:
+        return cached
+    try:
+        url = (
+            "https://translate.googleapis.com/translate_a/single"
+            "?client=gtx&sl=auto&tl=pt&dt=t&q=" + quote_plus(original[:1800])
+        )
+        payload = json.loads(_fetch(url, timeout=4).decode("utf-8"))
+        translated = "".join(
+            part[0] for part in (payload[0] or []) if part and part[0]
+        ).strip()
+        result = translated or original
+    except Exception:
+        result = original
+    if len(_TRANSLATION_CACHE) >= _TRANSLATION_CACHE_LIMIT:
+        _TRANSLATION_CACHE.clear()
+    _TRANSLATION_CACHE[original] = result
+    return result
+
+
+def _translate_items(items: list[dict]) -> list[dict]:
+    """Traduz manchetes/resumos e eventos em paralelo; mantém original se falhar."""
+    jobs = []
+    for item in items[:25]:
+        title = _text(item.get("title") or item.get("event"))
+        summary = _text(item.get("summary"))
+        jobs.append((item, "title" if "title" in item else "event", title))
+        if summary:
+            jobs.append((item, "summary", summary))
+    if not jobs:
+        return items
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        translated = list(pool.map(lambda job: _translate_pt(job[2]), jobs))
+    for (item, field, _), value in zip(jobs, translated):
+        item[field] = value
+    return items
 
 
 def _fetch(url: str, timeout: int = 15):
@@ -78,7 +125,7 @@ def _news(pair: str) -> tuple[list[dict], list[str]]:
         if key not in seen:
             seen.add(key)
             unique.append(item)
-    return unique[:50], errors
+    return _translate_items(unique[:50]), errors
 
 
 def _impact(value) -> str:
@@ -119,6 +166,7 @@ def _load_calendar() -> tuple[list[dict], str | None]:
                 "actual": row.get("actual"), "source": "Forex Factory (calendário público)",
             })
         events.sort(key=lambda event: event["date"])
+        events = _translate_items(events)
         _CALENDAR_CACHE = (now, events)
         return events, None
     except Exception as exc:
