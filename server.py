@@ -47,6 +47,7 @@ from broker import (
     TIMEFRAME_SECONDS,
     BrokerSession,
     market_type_for_asset,
+    is_crypto_asset,
     check_trade,
     connect_broker,
     disconnect_broker,
@@ -342,6 +343,7 @@ def _session_out(session: BrokerSession) -> dict:
         "asset_counts": {
             "open": len(session.market_assets.get("open", [])),
             "otc": len(session.market_assets.get("otc", [])),
+            "crypto": len(session.market_assets.get("crypto", [])),
         },
     }
 
@@ -1255,7 +1257,10 @@ async def _scan_loop(user_id: str) -> None:
                         item = {
                             "asset": asset,
                             "market_type": market_type_for_asset(asset),
-                            "market_label": "OTC" if market_type_for_asset(asset) == "otc" else "Mercado Aberto",
+                            "market_label": (
+                                "Criptomoeda" if is_crypto_asset(asset)
+                                else ("OTC" if market_type_for_asset(asset) == "otc" else "Mercado Aberto")
+                            ),
                             "candle_ts": signal_candle_ts,
                             "confirmation_candle_timestamps": (
                                 [int(c.get("ts", 0)) for c in closed[-2:]] + ([signal_candle_ts] if live_candle_used else [])
@@ -1420,7 +1425,8 @@ async def _scan_loop(user_id: str) -> None:
                 state["message"] = (
                     f"Scanner analisando {len(ranking_results)} ativo(s) "
                     f"(Mercado Aberto: {len(session.market_assets.get('open', []))}; "
-                    f"OTC: {len(session.market_assets.get('otc', []))}); "
+                    f"OTC: {len(session.market_assets.get('otc', []))}; "
+                    f"Cripto: {len(session.market_assets.get('crypto', []))}); "
                     "aguardando confirmação técnica para gerar sinais."
                     if ranking_results else "Aguardando candles confirmados da corretora..."
                 )
@@ -1812,6 +1818,7 @@ async def scan_state(user=Depends(get_current_user)):
     asset_counts = {
         "open": len(session.market_assets.get("open", [])) if session else 0,
         "otc": len(session.market_assets.get("otc", [])) if session else 0,
+        "crypto": len(session.market_assets.get("crypto", [])) if session else 0,
     }
 
     return {
