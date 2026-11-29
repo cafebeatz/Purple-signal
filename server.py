@@ -870,6 +870,12 @@ async def _process_gale_pending(user_id: str, state: dict, session: BrokerSessio
         return
 
     level = int(pending.get("level") or 1)
+    if level != 1:
+        state["gale_pending"] = None
+        state["gale_count"] = 0
+        state["gale_chain_id"] = None
+        state["message"] = "Limite de 1 Gale por sessão: recuperação adicional bloqueada."
+        return
     base_amount = float(state.get("amount") or 0)
     # Progressão clássica 2x, sem campo de multiplicador no painel.
     gale_amount = round(base_amount * (2 ** level), 2)
