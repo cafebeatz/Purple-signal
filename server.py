@@ -1029,8 +1029,13 @@ async def _settle_pending(user_id: str, session: BrokerSession) -> None:
             update = {
                 "result": "NAO_CONCILIADA",
                 "approval_status": "EXPIRADA_SEM_CONFIRMACAO",
-                "trade.status": "NAO_CONCILIADA",
-                "trade.error_code": "ORDEM_SEM_ID_APOS_EXPIRACAO",
+                "trade": {
+                    **trade,
+                    "order_id": trade.get("order_id"),
+                    "status": "NAO_CONCILIADA",
+                    "error_code": "ORDEM_SEM_ID_APOS_EXPIRACAO",
+                    "profit": None,
+                },
                 "settled_at": now.isoformat(),
                 "settlement_note": "Contrato expirado; corretora não forneceu confirmação do envio/resultado. P&L não contabilizado.",
             }
