@@ -579,17 +579,19 @@ async def _auto_trade_locked(
             "user_id": user_id,
             "id": {"$ne": doc.get("id")},
             "result": "PENDENTE",
-            "approval_status": {
-                "$in": [
-                    "EXECUTANDO",
-                    "EXECUTANDO_REAVALIACAO",
-                    "ENVIO_INDETERMINADO",
-                    "AUTOMATICO_ENVIADO",
-                    "CONFIRMADO",
-                ]
-            },
+            "$or": [
+                # Protege uma submissão que ainda está em andamento.
+                {"approval_status": {"$in": ["EXECUTANDO", "EXECUTANDO_REAVALIACAO"]}},
+                # Ordem enviada/confirmada só bloqueia se houver ID real da corretora.
+                {
+                    "approval_status": {"$in": ["AUTOMATICO_ENVIADO", "CONFIRMADO"]},
+                    "trade.order_id": {"$exists": True, "$nin": [None, ""]},
+                },
+                # Sem ID, o resultado do envio é desconhecido: exige reconciliação.
+                {"approval_status": "ENVIO_INDETERMINADO"},
+            ],
         },
-        {"_id": 1, "id": 1, "asset": 1, "approval_status": 1},
+        {"_id": 1, "id": 1, "asset": 1, "approval_status": 1, "trade.order_id": 1},
     )
     if active_order:
         state["message"] = (
