@@ -525,6 +525,32 @@ async def _auto_trade(
         state["message"] = "Ordem bloqueada: corretora desconectada."
         return False
 
+    # Uma única ordem automática/manual pode permanecer aberta por usuário.
+    # Sinais apenas aguardando confirmação não bloqueiam; ordem em execução ou
+    # enviada só libera a próxima entrada depois da liquidação confirmada.
+    active_order = await db.signals.find_one(
+        {
+            "user_id": user_id,
+            "id": {"$ne": doc.get("id")},
+            "result": "PENDENTE",
+            "approval_status": {
+                "$in": [
+                    "EXECUTANDO",
+                    "EXECUTANDO_REAVALIACAO",
+                    "AUTOMATICO_ENVIADO",
+                    "CONFIRMADO",
+                ]
+            },
+        },
+        {"_id": 1, "id": 1, "asset": 1, "approval_status": 1},
+    )
+    if active_order:
+        state["message"] = (
+            "Entrada bloqueada: já existe uma ordem em aberto. "
+            "A próxima só será liberada após a liquidação da ordem atual."
+        )
+        return False
+
     await _refresh_risk_state(user_id)
     if state.get("risk_halted"):
         state["message"] = "Ordem bloqueada pela proteção diária: " + state["risk_reason"]
