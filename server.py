@@ -981,6 +981,81 @@ async def _process_delayed_entries(user_id: str, state: dict, session: BrokerSes
         await _execute_revaluation_order(user_id, state, session, doc, review)
 
 
+async def _prepare_manual_entries(user_id: str, state: dict, session: BrokerSession) -> None:
+    """Pré-valida sinais semiautomáticos a partir de T-20s, sem enviar a ordem."""
+    waiting = await db.signals.find(
+        {
+            "user_id": user_id,
+            "session_id": state["session_id"],
+            "result": "PENDENTE",
+            "approval_status": "AGUARDANDO_CONFIRMACAO",
+        },
+        {"_id": 0},
+    ).to_list(100)
+
+    for doc in waiting:
+        prepare_at = doc.get("prepare_at")
+        try:
+            if prepare_at and utc_now() < parse_iso(prepare_at):
+                continue
+        except (TypeError, ValueError):
+            continue
+
+        asset = doc.get("asset")
+        candles = state.get("live_candles", {}).get(asset) or []
+        if len(candles) < 102:
+            continue
+
+        analysis = analyze_candles(candles)
+        indicators = analysis.get("indicators") or {}
+        final_status = str(indicators.get("final_entry_confirmation", "NO_CANDIDATE")).upper()
+        final_passed = bool(indicators.get("final_entry_confirmation_passed"))
+        direction = str(analysis.get("direction") or analysis.get("candidate_direction") or "NEUTRO").upper()
+        expected_direction = str(doc.get("direction") or "NEUTRO").upper()
+
+        await _refresh_risk_state(user_id)
+        ready = (
+            session.connected
+            and not state.get("paused")
+            and asset in session.assets
+            and not state.get("risk_halted")
+            and bool(analysis.get("ready"))
+            and direction == expected_direction
+            and direction in {"CALL", "PUT"}
+            and final_passed
+            and final_status in {"APPROVED", "CONFIRMED_AFTER_OPPOSING_FORCE"}
+        )
+
+        current = doc.get("entry_preparation") or {}
+        status = "PREPARADA" if ready else "AGUARDANDO_CONFIRMACAO_TECNICA"
+        if current.get("status") == status and current.get("last_checked_at"):
+            continue
+
+        preparation = {
+            "status": status,
+            "seconds_before_close": 20,
+            "prepared_at": iso_now() if ready else None,
+            "last_checked_at": iso_now(),
+            "reason": (
+                "Pré-validação concluída; aguardando autorização do operador."
+                if ready else
+                "Aguardando confirmação técnica, conexão, ativo ou liberação de risco."
+            ),
+        }
+        await db.signals.update_one(
+            {
+                "id": doc["id"],
+                "user_id": user_id,
+                "result": "PENDENTE",
+                "approval_status": "AGUARDANDO_CONFIRMACAO",
+            },
+            {"$set": {
+                "entry_preparation": preparation,
+                "indicators": indicators,
+            }},
+        )
+
+
 async def _settle_pending(user_id: str, session: BrokerSession) -> None:
     """Liquida sinais vencidos; ordens reais usam o resultado informado pela corretora."""
     now = utc_now()
@@ -1476,6 +1551,7 @@ async def _scan_loop(user_id: str) -> None:
             # Liquida resultados e processa entradas normais aguardando confirmação.
             await _settle_pending(user_id, session)
             await _process_delayed_entries(user_id, state, session)
+            await _prepare_manual_entries(user_id, state, session)
             await asyncio.sleep(1.0)
 
         except asyncio.CancelledError:
@@ -2026,9 +2102,10 @@ async def confirm_signal(signal_id: str, user=Depends(get_current_user)):
     )
     if not pending_doc:
         raise HTTPException(status_code=409, detail="Sinal não está mais aguardando confirmação ou já foi processado.")
-    # O sinal só chega a esta fila se a análise intrabar já o marcou como
-    # aprovado. Na confirmação semiautomática, validamos esse snapshot do sinal
-    # encontrado; não exigimos um candle futuro que poderia vencer a janela M1.
+    preparation = pending_doc.get("entry_preparation") or {}
+    if preparation.get("status") != "PREPARADA":
+        raise HTTPException(status_code=409, detail="Sinal identificado. A ordem ainda está sendo preparada na janela de 20 segundos antes do fechamento da vela.")
+    # A pré-validação ocorre em T-20s; a autorização do operador continua obrigatória.
     manual_indicators = pending_doc.get("indicators") or {}
     manual_status = str(manual_indicators.get("final_entry_confirmation", "NO_CANDIDATE")).upper()
     manual_direction = str(pending_doc.get("direction", "NEUTRO")).upper()
