@@ -939,7 +939,7 @@ async def _process_gale_pending(user_id: str, state: dict, session: BrokerSessio
         {"id": doc["id"], "user_id": user_id},
         {"$set": {
             "trade": doc.get("trade"),
-            "approval_status": "AUTOMATICO_ENVIADO" if sent else "FALHA",
+            "approval_status": ("AUTOMATICO_ENVIADO" if sent else "ENVIO_INDETERMINADO" if (doc.get("trade") or {}).get("status") == "ENVIO_INDETERMINADO" else "FALHA"),
             "result": "PENDENTE" if sent or (doc.get("trade") or {}).get("status") == "ENVIO_INDETERMINADO" else "FALHA",
             "settled_at": None if sent else iso_now(),
             "entry_review": doc.get("entry_review"),
@@ -1420,7 +1420,7 @@ async def _scan_loop(user_id: str) -> None:
                                             "FALHA"
                                         ),
                                         "entry_review": review,
-                                        "result": "PENDENTE" if sent else "FALHA",
+                                        "result": "PENDENTE" if sent or (doc.get("trade") or {}).get("status") == "ENVIO_INDETERMINADO" else "FALHA",
                                         "settled_at": None if sent else iso_now(),
                                     }},
                                 )
