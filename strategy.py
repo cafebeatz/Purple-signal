@@ -1,4 +1,4 @@
-"""Purple Signal — estratégia consolidada v5(Modificada).
+"""Purple Signal — estratégia consolidada v5 (Modificada).
 
 Base: Refatorada com KDJ 21, RSI 14 com extremos 90/10, integração de Centro de Gravidade e Estocástico Dual. O Didi Index agora atua exclusivamente como filtro de confirmação de gatilho. """
 from __future__ import annotations
@@ -35,8 +35,12 @@ def rsi(series: pd.Series, period: int = 14) -> pd.Series:
     delta = series.diff()
     gain = delta.clip(lower=0)
     loss = -delta.clip(upper=0)
-    avg_gain = gain.ewm( alpha=1 / period, adjust=False, min_periods=period).mean()
-    avg_loss = loss.ewm( alpha=1 / period, adjust=False, min_periods=period).mean()
+    avg_gain = gain.ewm(
+        alpha=1 / period, adjust=False, min_periods=period
+    ).mean()
+    avg_loss = loss.ewm(
+        alpha=1 / period, adjust=False, min_periods=period
+    ).mean()
     rs = avg_gain / avg_loss.replace(0, np.nan)
     return (100 - 100 / (1 + rs)).fillna(50)
 
@@ -1403,7 +1407,6 @@ def analyze_candles(candles: list[dict]) -> dict:
         "absorption_source": "ESTIMADO_OHLCV",
         "center_of_gravity": round(cog_value, 4),
         "fast_stochastic": round(fast_stoch_val, 2),
-        "slow_stoch_val, 2),
         "slow_stochastic": round(slow_stoch_val, 2),
         **diagnostics,
     }
