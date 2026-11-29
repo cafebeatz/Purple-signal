@@ -590,7 +590,8 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
       scanning=s.running===true;robotPaused=s.paused===true;robotActive=s.auto_trade===true;robotPasswordConfigured=s.auto_trade_password_configured===true;
       if(robotActive)activeRobotMode='auto';else if(scanning&&activeRobotMode!=='auto')activeRobotMode='semi';else if(!scanning&&!robotActive)activeRobotMode=null;
       updateScanUI();updateRobotUI();
-      $('robot-auth-note').textContent=robotPasswordConfigured?'Senha geral configurada no servidor. Será solicitada ao ativar.':'AUTO_TRADE_PASSWORD não foi detectada no servidor; configure a variável antes de ativar.';
+      if(scanning||robotActive)$('robot-mode').value=activeRobotMode||'semi';
+      $('robot-auth-note').textContent=activeRobotMode==='semi'?'No semiautomático, cada sinal abre uma janela para você autorizar ou recusar a ordem.':robotPasswordConfigured?'Senha geral configurada no servidor. Será solicitada ao ativar o modo automático.':'AUTO_TRADE_PASSWORD não foi detectada no servidor; configure a variável para ativar o automático.';
       currentServerTimeframe=String(s.timeframe||'M1').toUpperCase();
       candleCloseAt=Number(s.candle_close_ts||0);
       $('candle-countdown-note').textContent=currentServerTimeframe==='M1'
@@ -722,7 +723,7 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
     $('approval-amount').textContent=fmt(pending.trade_amount??$('robot-amount').value,2);
     $('approval-expiry').textContent=pending.expires_at?dateFmt(pending.expires_at):'M1 · 1 minuto';
     $('signal-approval-summary').textContent=`O scanner encontrou ${getAsset(pending)} em ${directionLabel(dir)}, com confiança de ${pending.confidence??'—'}%. Deseja solicitar o envio à corretora?`;
-    $('signal-approval-message').textContent='Ao enviar, o servidor fará uma nova validação técnica. Se a confirmação final não estiver válida, a ordem será recusada.';
+    $('signal-approval-message').textContent='Ao enviar, o servidor valida o sinal registrado e as proteções da conta antes de encaminhar a ordem.';
     $('signal-approval-modal').classList.remove('hidden');
     if(window.lucide)lucide.createIcons();
   }
