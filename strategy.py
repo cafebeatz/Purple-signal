@@ -6,7 +6,7 @@ from typing import Literal
 import numpy as np
 import pandas as pd
 def sma(series: pd.Series, period: int) -> pd.Series:
-return series.rolling(window=period, min_periods=period).mean()
+  return series.rolling(window=period, min_periods=period).mean()
 def ema(series: pd.Series, period: int) -> pd.Series:
 return series.ewm(span=period, adjust=False, min_periods=period).mean()
 def wilder_atr(
