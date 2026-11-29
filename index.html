@@ -338,7 +338,7 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
         <div><span>VALOR DA ORDEM</span><strong id="approval-amount">—</strong></div>
         <div><span>EXPIRAÇÃO</span><strong id="approval-expiry">—</strong></div>
       </div>
-      <p id="signal-approval-message" class="ps-help" aria-live="polite">Ao enviar, o servidor fará uma nova validação técnica. Se a confirmação final não estiver válida, a ordem será recusada.</p>
+      <p id="signal-approval-message" class="ps-help" aria-live="polite">Ao enviar, o servidor valida o sinal registrado e as proteções da conta antes de encaminhar a ordem.</p>
       <div class="ps-modal-actions">
         <button id="signal-approval-defer" class="btn btn-secondary" type="button">Adiar</button>
         <button id="signal-approval-reject" class="btn btn-secondary" type="button">Não enviar</button>
@@ -854,7 +854,7 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
   function startPolling(){
     if(!authenticated)return;
     stopPolling();
-    pollTimers=[setInterval(updateCandleCountdown,1000),setInterval(refreshScan,3000),setInterval(refreshHistory,10000),setInterval(refreshBroker,15000),setInterval(()=>{if(selectedAsset)refreshChart()},7000)];
+    pollTimers=[setInterval(updateCandleCountdown,1000),setInterval(refreshScan,3000),setInterval(refreshHistory,3000),setInterval(refreshBroker,15000),setInterval(()=>{if(selectedAsset)refreshChart()},7000)];
   }
   function stopPolling(){pollTimers.forEach(clearInterval);pollTimers=[]}
   updateRobotUI();
