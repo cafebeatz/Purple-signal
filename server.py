@@ -695,27 +695,23 @@ async def _process_delayed_entries(user_id: str, state: dict, session: BrokerSes
 
     for doc in waiting:
         asset = doc.get("asset")
-        candles = state.get("candles", {}).get(asset) or []
+        candles = (
+            state.get("live_candles", {}).get(asset)
+            or state.get("candles", {}).get(asset)
+            or []
+        )
         if len(candles) < 102:
             continue
 
         review = doc.get("entry_review") or {}
         signal_ts = int(review.get("signal_candle_ts") or doc.get("candle_ts") or 0)
-        strategy_wait = bool(review.get("strategy_wait_at_signal"))
-        closed_after_signal = [
-            c for c in candles
-            if int(c.get("ts", 0)) > signal_ts
-            or (not strategy_wait and int(c.get("ts", 0)) == signal_ts)
-        ]
-        if not closed_after_signal:
-            continue
-        latest_closed = closed_after_signal[-1]
-        latest_ts = int(latest_closed.get("ts", 0))
-        last_checked_ts = int(review.get("last_checked_candle_ts") or signal_ts)
-        if strategy_wait and latest_ts <= last_checked_ts:
+        latest_live = candles[-1]
+        latest_ts = int(latest_live.get("ts", 0))
+        if latest_ts < signal_ts:
             continue
 
-        analysis = _analyze_last_three_closed(candles)
+        # Reavalia a cada atualização do candle atual; não exige novo fechamento.
+        analysis = analyze_candles(candles)
         indicators = analysis.get("indicators") or {}
         final_status = str(indicators.get("final_entry_confirmation", "NO_CANDIDATE")).upper()
         final_passed = bool(indicators.get("final_entry_confirmation_passed"))
@@ -766,7 +762,7 @@ async def _process_delayed_entries(user_id: str, state: dict, session: BrokerSes
             "final_direction": chosen_direction,
             "decision": indicators.get("final_entry_confirmation_reason", "CONFIRMACAO_FINAL_APROVADA"),
             "last_checked_candle_ts": latest_ts,
-            "checked_candles": [int(c.get("ts", 0)) for c in closed_after_signal[-3:]],
+            "checked_candles": [int(c.get("ts", 0)) for c in candles[-3:]],
             "final_metrics": {
                 "final_entry_confirmation": final_status,
                 "final_entry_confirmation_passed": final_passed,
@@ -776,7 +772,10 @@ async def _process_delayed_entries(user_id: str, state: dict, session: BrokerSes
             },
         })
         doc["direction"] = chosen_direction
-        doc["price"] = float(latest_closed.get("close", doc.get("price", 0)) or doc.get("price", 0))
+        doc["price"] = float(latest_live.get("close", doc.get("price", 0)) or doc.get("price", 0))
+        doc["candle_ts"] = latest_ts
+        doc["indicators"] = indicators
+        doc["indicators"]["entry_mode"] = "INTRABAR"
         tf_seconds = TIMEFRAME_SECONDS.get(doc.get("timeframe", "M1"), TIMEFRAME_SECONDS["M1"])
         doc["expires_at"] = (utc_now() + timedelta(seconds=tf_seconds)).isoformat()
         doc["entry_review"] = review
@@ -822,7 +821,7 @@ async def _process_delayed_entries(user_id: str, state: dict, session: BrokerSes
 
 
 async def _process_gale_pending(user_id: str, state: dict, session: BrokerSession) -> None:
-    """Executa no máximo o Gale configurado, após nova vela fechada e nova análise."""
+    """Executa Gale após LOSS, usando nova vela em formação e filtros atualizados."""
     pending = state.get("gale_pending")
     if not pending or not state.get("auto_trade") or state.get("paused"):
         return
@@ -830,20 +829,21 @@ async def _process_gale_pending(user_id: str, state: dict, session: BrokerSessio
         return
 
     asset = str(pending.get("asset") or "")
-    candles = state.get("candles", {}).get(asset) or []
+    # Gale também usa a vela M1 em formação: só exige que ela tenha começado
+    # depois da liquidação do LOSS, não que termine de fechar.
+    candles = state.get("live_candles", {}).get(asset) or []
     if len(candles) < 102:
         return
 
     after_ts = int(pending.get("after_candle_ts") or 0)
-    new_closed = [c for c in candles if int(c.get("ts", 0)) > after_ts]
-    if not new_closed:
+    new_live = [c for c in candles if int(c.get("ts", 0)) > after_ts]
+    if not new_live:
         return
-    latest = new_closed[-1]
+    latest = new_live[-1]
     latest_ts = int(latest.get("ts", 0))
-    if latest_ts <= int(pending.get("last_checked_ts") or after_ts):
-        return
 
-    analysis = _analyze_last_three_closed(candles)
+    # Reanalisa a mesma vela em formação a cada atualização até confirmar.
+    analysis = analyze_candles(candles)
     indicators = analysis.get("indicators") or {}
     status = str(indicators.get("final_entry_confirmation", "NO_CANDIDATE")).upper()
     direction = str(analysis.get("direction", "NEUTRO")).upper()
@@ -860,8 +860,8 @@ async def _process_gale_pending(user_id: str, state: dict, session: BrokerSessio
         pending["last_checked_ts"] = latest_ts
         pending["last_status"] = status
         state["message"] = (
-            f"Gale {pending.get('level')}/{state.get('max_gales', 1)} aguardando "
-            "confirmação técnica em nova vela."
+            f"Gale {pending.get('level')}/{state.get('max_gales', 1)} "
+            "reavaliando a vela M1 em formação até a confirmação técnica."
         )
         return
 
@@ -885,7 +885,7 @@ async def _process_gale_pending(user_id: str, state: dict, session: BrokerSessio
         "confidence": confidence,
         "price": float(latest.get("close", analysis.get("price", 0)) or 0),
         "candle_ts": latest_ts,
-        "indicators": indicators,
+        "indicators": {**indicators, "entry_mode": "INTRABAR"},
         "pending_final_confirmation": False,
     }
     doc = _signal_doc(user_id, best, "M1", session, state)
@@ -1222,8 +1222,9 @@ async def _scan_loop(user_id: str) -> None:
                             }
                             signal_candle_ts = int(forming["ts"])
                         else:
+                            # Não mascara ausência de candle em formação como se fosse intrabar.
+                            state.setdefault("live_candles", {}).pop(asset, None)
                             live_candles = closed
-                            state.setdefault("live_candles", {})[asset] = live_candles
                             analysis = _analyze_last_three_closed(closed)
                             signal_candle_ts = int(closed[-1]["ts"])
 
