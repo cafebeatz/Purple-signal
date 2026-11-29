@@ -269,9 +269,12 @@ def worker_main(conn, broker: str, email: str, password: str, account_type: str)
                         logger.error("BUY recusado pela corretora ativo=%s motivo=%s tempo=%.2fs", asset, reason[:300], elapsed)
                         conn.send({"ok": False, "error": reason})
                 except Exception as buy_exc:
-                    logger.exception("Exceção dentro de client.buy ativo=%s direcao=%s", asset, action)
+                    # Exceção durante client.buy não prova recusa: a corretora
+                    # pode ter recebido a ordem antes da falha de resposta.
+                    logger.exception("Resultado incerto dentro de client.buy ativo=%s direcao=%s", asset, action)
                     conn.send({
                         "ok": False,
+                        "unknown": True,
                         "error": f"{type(buy_exc).__name__}: {buy_exc}",
                         "trace": traceback.format_exc()[-1200:],
                     })
