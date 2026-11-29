@@ -1592,8 +1592,8 @@ def analyze_candles(candles: list[dict]) -> dict:
     legacy = _analyze_legacy_filters(candles)
     legacy_ind = legacy.get("indicators") or {}
     primary_ind = primary.get("indicators") or {}
-    merged = dict(primary_ind)
-    merged.update(legacy_ind)
+    merged = dict(legacy_ind)
+    merged.update(primary_ind)
 
     legacy_direction = legacy.get("direction", "NEUTRO")
     legacy_candidate = legacy.get("candidate_direction", legacy_direction)
