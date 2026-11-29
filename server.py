@@ -520,6 +520,113 @@ def _order_approval_status(sent: bool, trade: dict | None) -> str:
     return "FALHA"
 
 
+async def _execute_revaluation_order(
+    user_id: str,
+    state: dict,
+    session: BrokerSession,
+    doc: dict,
+    review: dict,
+) -> None:
+    """Executa e finaliza uma reavaliação com persistência consistente."""
+    signal_id = doc["id"]
+    started_at = iso_now()
+    await db.signals.update_one(
+        {
+            "id": signal_id,
+            "user_id": user_id,
+            "approval_status": "EXECUTANDO_REAVALIACAO",
+        },
+        {"$set": {
+            "revaluation_started_at": started_at,
+            "entry_review": review,
+            "direction": doc.get("direction"),
+            "price": doc.get("price"),
+            "expires_at": doc.get("expires_at"),
+        }},
+    )
+
+    try:
+        sent = await _auto_trade(user_id, state, session, doc)
+    except asyncio.CancelledError:
+        # A interrupção pode ocorrer durante a chamada à corretora. Sem prova
+        # de rejeição, não é seguro liberar outra ordem para o mesmo usuário.
+        doc["trade"] = {
+            "order_id": None,
+            "amount": float(doc.get("trade_amount") or state.get("amount") or 0),
+            "status": "ENVIO_INDETERMINADO",
+            "error_code": "PROCESSO_INTERROMPIDO",
+            "error": "Processo interrompido durante a reavaliação/envio; exige conferência na corretora.",
+            "profit": None,
+        }
+        await db.signals.update_one(
+            {
+                "id": signal_id,
+                "user_id": user_id,
+                "approval_status": "EXECUTANDO_REAVALIACAO",
+            },
+            {"$set": {
+                "trade": doc["trade"],
+                "trade_amount": doc["trade"].get("amount"),
+                "approval_status": "ENVIO_INDETERMINADO",
+                "result": "PENDENTE",
+                "entry_review": review,
+                "settled_at": None,
+            }},
+        )
+        raise
+    except Exception as exc:  # noqa: BLE001
+        # Falha inesperada fora do tratamento normal do adaptador: mantém
+        # quarentena, pois não há prova de que a corretora não recebeu a ordem.
+        doc["trade"] = {
+            "order_id": None,
+            "amount": float(doc.get("trade_amount") or state.get("amount") or 0),
+            "status": "ENVIO_INDETERMINADO",
+            "error_code": "FALHA_INESPERADA_REAVALIACAO",
+            "error": f"{type(exc).__name__}: {exc}"[:300],
+            "profit": None,
+        }
+        await db.signals.update_one(
+            {
+                "id": signal_id,
+                "user_id": user_id,
+                "approval_status": "EXECUTANDO_REAVALIACAO",
+            },
+            {"$set": {
+                "trade": doc["trade"],
+                "trade_amount": doc["trade"].get("amount"),
+                "approval_status": "ENVIO_INDETERMINADO",
+                "result": "PENDENTE",
+                "entry_review.error": str(exc)[:200],
+                "entry_review": review,
+                "settled_at": None,
+            }},
+        )
+        logger.exception(
+            "Reavaliação interrompida com envio indeterminado user=%s signal=%s",
+            user_id, signal_id,
+        )
+        return
+
+    trade = doc.get("trade") or {}
+    indeterminate = trade.get("status") == "ENVIO_INDETERMINADO"
+    await db.signals.update_one(
+        {
+            "id": signal_id,
+            "user_id": user_id,
+            "approval_status": "EXECUTANDO_REAVALIACAO",
+        },
+        {"$set": {
+            "trade": trade,
+            "trade_amount": trade.get("amount"),
+            "approval_status": _order_approval_status(sent, trade),
+            "result": "PENDENTE" if sent or indeterminate else "FALHA",
+            "entry_review": review,
+            "expires_at": doc.get("expires_at"),
+            "settled_at": None if sent or indeterminate else iso_now(),
+        }},
+    )
+
+
 def _mark_order_blocked(doc: dict, code: str, message: str, amount: float | None = None) -> None:
     """Preserva no sinal a causa exata de um bloqueio antes do envio."""
     trade = {
@@ -844,31 +951,7 @@ async def _process_delayed_entries(user_id: str, state: dict, session: BrokerSes
         if claimed.modified_count != 1:
             continue
 
-        try:
-            sent = await _auto_trade(user_id, state, session, doc)
-        except Exception as exc:  # noqa: BLE001
-            await db.signals.update_one(
-                {"id": doc["id"], "user_id": user_id, "approval_status": "EXECUTANDO_REAVALIACAO"},
-                {"$set": {
-                    "approval_status": "FALHA",
-                    "result": "FALHA",
-                    "entry_review.error": str(exc)[:200],
-                    "settled_at": iso_now(),
-                }},
-            )
-            raise
-
-        await db.signals.update_one(
-            {"id": doc["id"], "user_id": user_id, "approval_status": "EXECUTANDO_REAVALIACAO"},
-            {"$set": {
-                "trade": doc.get("trade"),
-                "approval_status": _order_approval_status(sent, doc.get("trade")),
-                "result": "PENDENTE" if sent or (doc.get("trade") or {}).get("status") == "ENVIO_INDETERMINADO" else "FALHA",
-                "entry_review": review,
-                "expires_at": doc["expires_at"],
-                "settled_at": None if sent else iso_now(),
-            }},
-        )
+        await _execute_revaluation_order(user_id, state, session, doc, review)
 
 
 async def _settle_pending(user_id: str, session: BrokerSession) -> None:
@@ -1269,42 +1352,9 @@ async def _scan_loop(user_id: str) -> None:
                             }},
                         )
                         if claimed.modified_count == 1:
-                            try:
-                                sent = await _auto_trade(
-                                    user_id, state, session, doc
-                                )
-                                await db.signals.update_one(
-                                    {
-                                        "id": doc["id"],
-                                        "user_id": user_id,
-                                        "approval_status": "EXECUTANDO_REAVALIACAO",
-                                    },
-                                    {"$set": {
-                                        "trade": doc.get("trade"),
-                                        "trade_amount": (
-                                            (doc.get("trade") or {}).get("amount")
-                                        ),
-                                        "approval_status": _order_approval_status(sent, doc.get("trade")),
-                                        "entry_review": review,
-                                        "result": "PENDENTE" if sent or (doc.get("trade") or {}).get("status") == "ENVIO_INDETERMINADO" else "FALHA",
-                                        "settled_at": None if sent else iso_now(),
-                                    }},
-                                )
-                            except Exception as exc:  # noqa: BLE001
-                                await db.signals.update_one(
-                                    {
-                                        "id": doc["id"],
-                                        "user_id": user_id,
-                                        "approval_status": "EXECUTANDO_REAVALIACAO",
-                                    },
-                                    {"$set": {
-                                        "approval_status": "FALHA",
-                                        "result": "FALHA",
-                                        "entry_review.error": str(exc)[:200],
-                                        "settled_at": iso_now(),
-                                    }},
-                                )
-                                raise
+                            await _execute_revaluation_order(
+                                user_id, state, session, doc, review
+                            )
                     state["message"] = (
                         f"Sinal intrabar {tf} — entrada confirmada: {best['asset']} "
                         f"{best['direction']} ({best['confidence']}%)"
