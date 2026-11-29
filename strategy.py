@@ -676,7 +676,7 @@ def analyze_candles(candles: list[dict]) -> dict:
     atr_reference = atr.tail(50).dropna()
     atr_median = float(atr_reference.median()) if len(atr_reference) else 0.0
     atr_ratio = atr_value / atr_median if atr_median > 0 else 1.0
-    volatility_too_low = bool(atr_median > 0 and atr_ratio < 0.45)
+    volatility_too_low = bool(atr_median > 0 and atr_ratio < 0.35)
     volatility_spike = bool(atr_median > 0 and atr_ratio > 2.50)
 
     trend_strength = (
@@ -946,7 +946,7 @@ def analyze_candles(candles: list[dict]) -> dict:
             entry_context_warnings.append("ADX_EM_FAIXA_LATERAL")
 
         brain_score = max(0, min(97, brain_score))
-        minimum_score = 63 if sideways else 55
+        minimum_score = 58 if sideways else 52
         minimum_confirms = 3 if sideways else 2
         if confirm_count < minimum_confirms:
             entry_filter_reasons.append("CONFIRMACOES_INSUFICIENTES_PARA_ADX")
@@ -2239,7 +2239,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     atr_reference = atr_series.tail(50).dropna()
     atr_median = float(atr_reference.median()) if len(atr_reference) else 0.0
     atr_ratio = atr_value / atr_median if atr_median > 0 else 1.0
-    volatility_too_low = bool(atr_median > 0 and atr_ratio < 0.45)
+    volatility_too_low = bool(atr_median > 0 and atr_ratio < 0.35)
     volatility_spike = bool(atr_median > 0 and atr_ratio > 2.50)
 
     trend_strength = (
@@ -2570,7 +2570,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
             entry_context_warnings.append("ADX_EM_FAIXA_LATERAL")
 
         brain_score = max(0, min(97, brain_score))
-        minimum_score = 63 if sideways else 55
+        minimum_score = 58 if sideways else 52
         minimum_confirms = 3 if sideways else 2
         if confirm_count < minimum_confirms:
             entry_filter_reasons.append("CONFIRMACOES_INSUFICIENTES_PARA_ADX")
