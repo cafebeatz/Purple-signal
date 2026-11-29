@@ -229,6 +229,7 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
 
       <section class="ps-card" id="robot-panel">
         <div class="ps-card-title"><i data-lucide="sliders-horizontal"></i><h2>Configuração e execução</h2></div>
+        <label class="ps-label">Modo do robô<select id="robot-mode" class="field mt-1"><option value="semi" selected>Semiautomático · confirmar cada ordem</option><option value="auto">Automático · enviar sinais aprovados</option></select></label>
         <label class="ps-label">Timeframe<select id="timeframe" class="field mt-1"><option value="M1" selected>M1 · 1 minuto</option></select></label>
         <div class="ps-range-head"><label for="confidence">Confiança mínima</label><strong id="confidence-label">70%</strong></div>
         <input id="confidence" type="range" min="50" max="99" value="70" class="w-full">
@@ -241,7 +242,7 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
         <div class="ps-action-grid">
           <button id="scan-start" class="btn btn-primary" type="button" disabled><i data-lucide="scan-search"></i> Scanner</button>
           <button id="scan-stop" class="btn btn-danger hidden" type="button"><i data-lucide="square"></i> Parar scanner</button>
-          <button id="robot-start" class="btn btn-auto" type="button" disabled><i data-lucide="play"></i> Ativar Auto-trade</button>
+          <button id="robot-start" class="btn btn-auto" type="button" disabled><i data-lucide="play"></i> Ativar Semiautomático</button>
           <button id="robot-pause" class="btn btn-secondary" type="button" disabled><i data-lucide="pause"></i> Pausar</button>
           <button id="robot-stop" class="btn btn-secondary" type="button" disabled><i data-lucide="power"></i> Desativar</button>
           <button id="robot-reset" class="btn btn-secondary" type="button" disabled><i data-lucide="refresh-ccw"></i> Nova sessão</button>
@@ -249,7 +250,7 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
         <p id="scan-message" class="ps-help" aria-live="polite">Conecte a corretora para iniciar o scanner.</p>
         <div class="ps-risk-grid"><div><span>Lucro diário</span><strong id="daily-profit">0.00</strong></div><div><span>Proteção</span><strong id="risk-status">Normal</strong></div></div>
         <p id="robot-status-note" class="ps-help">Ordens automáticas desativadas até você ativar o robô.</p>
-        <div id="robot-auth-note" class="ps-auth-note">A senha geral será solicitada ao ativar o Auto-trade.</div>
+        <div id="robot-auth-note" class="ps-auth-note">No semiautomático, cada sinal abre uma janela para você autorizar ou recusar a ordem.</div>
       </section>
 
       <section class="ps-card ps-balance-card">
@@ -323,6 +324,28 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
       <div class="ps-modal-actions"><button id="robot-auth-cancel" class="btn btn-secondary" type="button">Cancelar</button><button id="robot-auth-submit" class="btn btn-auto" type="submit">Autorizar e ativar</button></div>
     </form>
   </div>
+  <div id="signal-approval-modal" class="ps-modal hidden" role="dialog" aria-modal="true" aria-labelledby="signal-approval-title">
+    <div class="ps-modal-card">
+      <div class="ps-modal-icon"><i data-lucide="bell-ring"></i></div>
+      <span class="ps-kicker">SINAL ENCONTRADO · CONFIRMAÇÃO MANUAL</span>
+      <h2 id="signal-approval-title">Deseja enviar esta ordem?</h2>
+      <p id="signal-approval-summary" class="ps-help">O scanner encontrou uma oportunidade. Revise os dados antes de autorizar.</p>
+      <div class="ps-risk-grid">
+        <div><span>ATIVO</span><strong id="approval-asset">—</strong></div>
+        <div><span>DIREÇÃO</span><strong id="approval-direction">—</strong></div>
+        <div><span>CONFIANÇA</span><strong id="approval-confidence">—</strong></div>
+        <div><span>PREÇO DO SINAL</span><strong id="approval-price">—</strong></div>
+        <div><span>VALOR DA ORDEM</span><strong id="approval-amount">—</strong></div>
+        <div><span>EXPIRAÇÃO</span><strong id="approval-expiry">—</strong></div>
+      </div>
+      <p id="signal-approval-message" class="ps-help" aria-live="polite">Ao enviar, o servidor fará uma nova validação técnica. Se a confirmação final não estiver válida, a ordem será recusada.</p>
+      <div class="ps-modal-actions">
+        <button id="signal-approval-defer" class="btn btn-secondary" type="button">Adiar</button>
+        <button id="signal-approval-reject" class="btn btn-secondary" type="button">Não enviar</button>
+        <button id="signal-approval-confirm" class="btn btn-auto" type="button">Enviar ordem</button>
+      </div>
+    </div>
+  </div>
   <div id="toast" class="fixed bottom-4 right-4 max-w-sm panel px-4 py-3 text-sm hidden" role="status"></div>
 </main>
 
@@ -333,6 +356,8 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
   const $=id=>document.getElementById(id);
   let brokerConnected=false, scanning=false, robotPaused=false, robotActive=false, authMode='login', authenticated=false, selectedAsset='', selectedSignal=null;
   let robotPasswordConfigured=false, chartPayload=null, historyItems=[];
+  let activeRobotMode=null, pendingApprovalSignalId=null, approvalActionBusy=false;
+  const deferredApprovalIds=new Set();
   let pollTimers=[], candleCloseAt=0, currentServerTimeframe='M1';
   let configSaveTimer=null, configSaving=false, configDirty=false;
   const configFields=['timeframe','confidence','robot-amount','target-gain','max-loss'];
@@ -452,12 +477,12 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
       const result=await api('/scan/start',{method:'POST',body:JSON.stringify({
         timeframe:$('timeframe').value,min_confidence:Number($('confidence').value),auto_trade:false,amount:Number($('robot-amount').value),target_gain:Number($('target-gain').value),max_loss:Number($('max-loss').value)
       })});
-      scanning=true;updateScanUI();$('scan-message').textContent=result.message||'Scanner iniciado pelo servidor.';toast('Scanner iniciado.');
+      scanning=true;activeRobotMode='semi';updateScanUI();updateRobotUI();$('scan-message').textContent=result.message||'Scanner iniciado pelo servidor.';toast('Scanner iniciado em modo de análise/confirmação.');
       await refreshScan();
     }catch(err){$('scan-message').textContent=err.message;toast('Não foi possível iniciar: '+err.message)}
   });
   $('scan-stop').addEventListener('click',async()=>{
-    try{const result=await api('/scan/stop',{method:'POST'});scanning=false;updateScanUI();$('scan-message').textContent=result.message||'Scanner parado pelo servidor.';toast('Scanner parado.')}
+    try{const result=await api('/scan/stop',{method:'POST'});scanning=false;activeRobotMode=null;closeApprovalModal();updateScanUI();updateRobotUI();$('scan-message').textContent=result.message||'Scanner parado pelo servidor.';toast('Scanner parado.')}
     catch(err){$('scan-message').textContent=err.message}
   });
   function updateScanUI(){
@@ -562,7 +587,9 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
   async function refreshScan(){
     try{
       const s=await api('/scan/state');
-      scanning=s.running===true;robotPaused=s.paused===true;robotActive=s.auto_trade===true;robotPasswordConfigured=s.auto_trade_password_configured===true;updateScanUI();updateRobotUI();
+      scanning=s.running===true;robotPaused=s.paused===true;robotActive=s.auto_trade===true;robotPasswordConfigured=s.auto_trade_password_configured===true;
+      if(robotActive)activeRobotMode='auto';else if(scanning&&activeRobotMode!=='auto')activeRobotMode='semi';else if(!scanning&&!robotActive)activeRobotMode=null;
+      updateScanUI();updateRobotUI();
       $('robot-auth-note').textContent=robotPasswordConfigured?'Senha geral configurada no servidor. Será solicitada ao ativar.':'AUTO_TRADE_PASSWORD não foi detectada no servidor; configure a variável antes de ativar.';
       currentServerTimeframe=String(s.timeframe||'M1').toUpperCase();
       candleCloseAt=Number(s.candle_close_ts||0);
@@ -677,16 +704,87 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
         const profit=x.profit??x.trade?.profit;
         return `<tr><td>${escapeHtml(dateFmt(x.ts??x.created_at??x.timestamp??x.time))}</td><td>${escapeHtml(getAsset(x))}</td><td class="${directionClass(x.direction??x.action)}">${escapeHtml(directionLabel(x.direction??x.action))}</td><td>${x.confidence==null?'—':escapeHtml(x.confidence)+'%'}</td><td class="${resultClass(result)}">${escapeHtml(result)}</td><td>${escapeHtml(execution)}</td><td>${profit==null?'—':escapeHtml(fmt(profit,2))}</td></tr>`;
       }).join('');drawMarketChart();
+      checkPendingApproval(items);
     }catch(err){$('history-body').innerHTML=`<tr><td colspan="7" class="text-rose-300">${escapeHtml(err.message)}</td></tr>`}
   }
-  function updateRobotUI(){
-    $('robot-start').disabled=!brokerConnected||robotActive;
-    $('robot-pause').disabled=!scanning;$('robot-pause').textContent=robotPaused?'Retomar robô':'Pausar robô';
-    $('robot-stop').disabled=!robotActive;$('robot-reset').disabled=!authenticated;
-    $('robot-status-note').textContent=robotActive?(robotPaused?'Robô pausado; sinais pendentes continuam sendo acompanhados.':'Robô automático ativo.'):'Ordens automáticas desativadas; scanner analítico pode continuar ativo.';
+  function checkPendingApproval(items){
+    if(activeRobotMode!=='semi'||!scanning||!brokerConnected||pendingApprovalSignalId)return;
+    const now=Date.now();
+    const pending=items.find(x=>x.result==='PENDENTE'&&x.approval_status==='AGUARDANDO_CONFIRMACAO'&&x.id&&!deferredApprovalIds.has(x.id)&&(!x.expires_at||new Date(x.expires_at).getTime()>now));
+    if(!pending)return;
+    pendingApprovalSignalId=pending.id;
+    const dir=String(pending.direction||'').toUpperCase();
+    $('approval-asset').textContent=getAsset(pending);
+    $('approval-direction').textContent=directionLabel(dir);
+    $('approval-direction').className=directionClass(dir);
+    $('approval-confidence').textContent=pending.confidence==null?'—':String(pending.confidence)+'%';
+    $('approval-price').textContent=pending.price==null?'—':fmt(pending.price,5);
+    $('approval-amount').textContent=fmt(pending.trade_amount??$('robot-amount').value,2);
+    $('approval-expiry').textContent=pending.expires_at?dateFmt(pending.expires_at):'M1 · 1 minuto';
+    $('signal-approval-summary').textContent=`O scanner encontrou ${getAsset(pending)} em ${directionLabel(dir)}, com confiança de ${pending.confidence??'—'}%. Deseja solicitar o envio à corretora?`;
+    $('signal-approval-message').textContent='Ao enviar, o servidor fará uma nova validação técnica. Se a confirmação final não estiver válida, a ordem será recusada.';
+    $('signal-approval-modal').classList.remove('hidden');
+    if(window.lucide)lucide.createIcons();
   }
-  $('robot-start').addEventListener('click',()=>{
-    if(!brokerConnected){toast('Conecte a corretora antes de ativar o Auto-trade.');return}
+  function closeApprovalModal(defer=false){
+    if(defer&&pendingApprovalSignalId)deferredApprovalIds.add(pendingApprovalSignalId);
+    pendingApprovalSignalId=null;
+    $('signal-approval-modal').classList.add('hidden');
+  }
+  async function decidePendingSignal(action){
+    if(!pendingApprovalSignalId||approvalActionBusy)return;
+    approvalActionBusy=true;
+    const id=pendingApprovalSignalId;
+    const buttons=['signal-approval-defer','signal-approval-reject','signal-approval-confirm'];
+    buttons.forEach(key=>$(key).disabled=true);
+    $('signal-approval-message').textContent=action==='confirm'?'Validando novamente o sinal e enviando à corretora…':'Registrando sua decisão…';
+    try{
+      if(action==='confirm'){
+        const result=await api('/signals/'+encodeURIComponent(id)+'/confirm',{method:'POST'});
+        closeApprovalModal();
+        toast(result.message||'Ordem enviada conforme confirmação do servidor.');
+      }else{
+        const result=await api('/signals/'+encodeURIComponent(id)+'/reject',{method:'POST',body:JSON.stringify({reason:'RECUSADO_PELO_USUARIO'})});
+        closeApprovalModal();
+        toast(result.message||'Sinal recusado; nenhuma ordem enviada.');
+      }
+      await Promise.all([refreshHistory(),refreshScan()]);
+    }catch(err){
+      $('signal-approval-message').textContent=err.message;
+      toast(err.message);
+      await refreshHistory();
+    }finally{
+      approvalActionBusy=false;
+      buttons.forEach(key=>$(key).disabled=false);
+    }
+  }
+  $('signal-approval-defer').addEventListener('click',()=>closeApprovalModal(true));
+  $('signal-approval-reject').addEventListener('click',()=>decidePendingSignal('reject'));
+  $('signal-approval-confirm').addEventListener('click',()=>decidePendingSignal('confirm'));
+  function updateRobotUI(){
+    const selectedMode=$('robot-mode').value;
+    $('robot-start').disabled=!brokerConnected||(selectedMode==='semi'?scanning:robotActive);
+    $('robot-start').innerHTML=selectedMode==='semi'?'<i data-lucide="play"></i> Ativar Semiautomático':'<i data-lucide="play"></i> Ativar Automático';
+    $('robot-mode').disabled=scanning||robotActive;
+    $('robot-pause').disabled=!scanning;$('robot-pause').textContent=robotPaused?'Retomar robô':'Pausar robô';
+    $('robot-stop').disabled=!(scanning||robotActive);$('robot-reset').disabled=!authenticated;
+    $('robot-status-note').textContent=robotActive?(robotPaused?'Robô pausado; sinais pendentes continuam sendo acompanhados.':'Robô automático ativo.'):scanning?'Modo semiautomático ativo: cada sinal aguarda sua autorização antes do envio.':'Robô desativado; o scanner pode ser iniciado separadamente.';
+    if(window.lucide)lucide.createIcons();
+  }
+  $('robot-mode').addEventListener('change',updateRobotUI);
+  $('robot-start').addEventListener('click',async()=>{
+    if(!brokerConnected){toast('Conecte a corretora antes de ativar o robô.');return}
+    if($('robot-mode').value==='semi'){
+      if(scanning)return;
+      try{
+        await saveConfig();
+        const result=await api('/scan/start',{method:'POST',body:JSON.stringify({timeframe:'M1',min_confidence:Number($('confidence').value),auto_trade:false,amount:Number($('robot-amount').value),target_gain:Number($('target-gain').value),max_loss:Number($('max-loss').value)})});
+        scanning=true;robotActive=false;activeRobotMode='semi';updateRobotUI();
+        $('scan-message').textContent=result.message||'Modo semiautomático ativado.';toast('Semiautomático ativado. Cada ordem aguardará sua confirmação.');
+        await refreshScan();
+      }catch(err){$('scan-message').textContent=err.message;toast(err.message)}
+      return;
+    }
     if(!robotPasswordConfigured){toast('AUTO_TRADE_PASSWORD não está configurada no servidor.');$('robot-auth-note').textContent='Configure AUTO_TRADE_PASSWORD nas variáveis de ambiente do Render.';return}
     $('robot-auth-message').textContent='';$('robot-password').value='';$('robot-auth-modal').classList.remove('hidden');setTimeout(()=>$('robot-password').focus(),50);
   });
@@ -697,12 +795,20 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
     try{
       const cfg={auto_trade:true,password,amount:Number($('robot-amount').value),target_gain:Number($('target-gain').value),max_loss:Number($('max-loss').value)};
       const r=await api('/robot/start',{method:'POST',body:JSON.stringify(cfg)});
-      robotActive=true;robotPaused=false;$('robot-auth-modal').classList.add('hidden');$('robot-password').value='';$('scan-message').textContent=r.message||'Auto-trade autorizado pelo servidor.';toast(r.message||'Auto-trade ativado.');await refreshScan();
+      robotActive=true;robotPaused=false;activeRobotMode='auto';$('robot-auth-modal').classList.add('hidden');$('robot-password').value='';$('scan-message').textContent=r.message||'Auto-trade autorizado pelo servidor.';toast(r.message||'Auto-trade ativado.');await refreshScan();
     }catch(err){$('robot-auth-message').textContent=err.message;$('scan-message').textContent=err.message;toast(err.message)}
     finally{btn.disabled=false;btn.textContent='Autorizar e ativar'}
   });
   $('robot-pause').addEventListener('click',async()=>{try{const r=await api('/robot/pause',{method:'POST'});robotPaused=r.paused;$('scan-message').textContent=r.message;await refreshScan()}catch(e){toast(e.message)}});
-  $('robot-stop').addEventListener('click',async()=>{try{const r=await api('/robot/stop',{method:'POST'});robotActive=false;robotPaused=false;$('scan-message').textContent=r.message;await refreshScan()}catch(e){toast(e.message)}});
+  $('robot-stop').addEventListener('click',async()=>{
+    try{
+      const semi=activeRobotMode==='semi'||(!robotActive&&scanning);
+      const r=await api(semi?'/scan/stop':'/robot/stop',{method:'POST'});
+      robotActive=false;robotPaused=false;activeRobotMode=null;closeApprovalModal();
+      if(semi)scanning=false;
+      $('scan-message').textContent=r.message;await refreshScan();
+    }catch(e){toast(e.message)}
+  });
   $('robot-reset').addEventListener('click',async()=>{if(!confirm('Criar uma nova sessão e zerar somente o placar atual? O arquivo anterior será preservado.'))return;try{const r=await api('/robot/reset',{method:'POST'});toast(r.message);await Promise.all([refreshScan(),refreshHistory(),refreshArchive()])}catch(e){toast(e.message)}});
   async function refreshArchive(){try{const r=await api('/signals/sessions?limit=100');const a=Array.isArray(r.sessions)?r.sessions:[];$('archive-body').innerHTML=a.length?a.map(x=>`<tr><td>${escapeHtml(dateFmt(x.session_started_at||x.first_signal_at))}</td><td>${x.signals??0}</td><td class="text-emerald-300">${x.wins??0}</td><td class="text-rose-300">${x.losses??0}</td><td>${fmt(x.winrate??0,1)}%</td><td title="${escapeHtml(x.session_id)}">${escapeHtml(String(x.session_id||'').slice(0,8))}…</td></tr>`).join(''):'<tr><td colspan="6" class="skeleton">Nenhuma sessão arquivada.</td></tr>'}catch(e){$('archive-body').innerHTML=`<tr><td colspan="6">${escapeHtml(e.message)}</td></tr>`}}
   $('archive-refresh').addEventListener('click',refreshArchive);
