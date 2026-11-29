@@ -653,6 +653,10 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
     }catch(err){chartPayload=null;drawMarketChart();$('chart-summary').textContent='Falha ao consultar candles: '+err.message}
   }
   function last(arr){if(!Array.isArray(arr)||!arr.length)return '—';const v=arr[arr.length-1];return fmt(typeof v==='object'?v.value:v,5)}
+  function hasOpenedOrder(item){
+    const orderId=item?.trade?.order_id;
+    return orderId!==undefined&&orderId!==null&&String(orderId).trim()!=='';
+  }
   function tradeExecutionLabel(item){
     const trade=item?.trade||{};
     const status=String(trade.status||'').toUpperCase();
@@ -698,8 +702,9 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
       const data=await api('/signals/history?limit=50');
       const items=Array.isArray(data.items)?data.items:[];historyItems=items;
       $('history-stats').textContent=data.stats?`${data.stats.wins??0} vitórias · ${data.stats.losses??0} perdas · ${data.stats.pending??0} pendentes · ${fmt(data.stats.winrate??0,1)}% acerto · lucro ${fmt(data.stats.profit??0,2)}`:'';
-      if(!items.length){$('history-body').innerHTML='<tr><td colspan="7" class="skeleton">Ainda não há sinais registrados no servidor.</td></tr>';drawMarketChart();return}
-      $('history-body').innerHTML=items.map(x=>{
+      const openedOrders=items.filter(hasOpenedOrder);
+      if(!openedOrders.length){$('history-body').innerHTML='<tr><td colspan="7" class="skeleton">Nenhuma ordem foi aberta nesta sessão.</td></tr>';drawMarketChart();checkPendingApproval(items);return}
+      $('history-body').innerHTML=openedOrders.map(x=>{
         const result=resultLabel(x);
         const execution=tradeExecutionLabel(x);
         const profit=x.profit??x.trade?.profit;
