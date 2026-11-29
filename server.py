@@ -1010,7 +1010,9 @@ async def _prepare_manual_entries(user_id: str, state: dict, session: BrokerSess
         indicators = analysis.get("indicators") or {}
         final_status = str(indicators.get("final_entry_confirmation", "NO_CANDIDATE")).upper()
         final_passed = bool(indicators.get("final_entry_confirmation_passed"))
-        direction = str(analysis.get("direction") or analysis.get("candidate_direction") or "NEUTRO").upper()
+        direction = str(analysis.get("direction") or "NEUTRO").upper()
+        if direction not in {"CALL", "PUT"}:
+            direction = str(analysis.get("candidate_direction") or indicators.get("candidate_direction") or "NEUTRO").upper()
         expected_direction = str(doc.get("direction") or "NEUTRO").upper()
 
         await _refresh_risk_state(user_id)
@@ -1028,7 +1030,7 @@ async def _prepare_manual_entries(user_id: str, state: dict, session: BrokerSess
 
         current = doc.get("entry_preparation") or {}
         status = "PREPARADA" if ready else "AGUARDANDO_CONFIRMACAO_TECNICA"
-        if current.get("status") == status and current.get("last_checked_at"):
+        if current.get("status") == "PREPARADA":
             continue
 
         preparation = {
