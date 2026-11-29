@@ -235,7 +235,6 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
         <div class="ps-countdown"><span>PRÓXIMO FECHAMENTO M1</span><strong id="candle-countdown">--:--</strong><small id="candle-countdown-note">Aguardando horário do servidor</small></div>
         <div class="ps-input-grid">
           <label>Valor por ordem<input id="robot-amount" class="field mt-1" type="number" min="1" max="10000" step="0.01" value="2"></label>
-          <label>Gales por sessão<select id="max-gales" class="field mt-1"><option value="1">1 Gale</option><option value="2">2 Gales</option><option value="3">3 Gales</option><option value="4">4 Gales</option></select></label>
           <label>Meta diária<input id="target-gain" class="field mt-1" type="number" min="0" step="0.01" value="0"></label>
           <label class="ps-span-2">Limite de perda diária<input id="max-loss" class="field mt-1" type="number" min="0" step="0.01" value="0"></label>
         </div>
@@ -336,7 +335,7 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
   let robotPasswordConfigured=false, chartPayload=null, historyItems=[];
   let pollTimers=[], candleCloseAt=0, currentServerTimeframe='M1';
   let configSaveTimer=null, configSaving=false, configDirty=false;
-  const configFields=['timeframe','confidence','robot-amount','max-gales','target-gain','max-loss'];
+  const configFields=['timeframe','confidence','robot-amount','target-gain','max-loss'];
   const fmt=(v,d=5)=>Number.isFinite(Number(v))?Number(v).toFixed(d):'—';
   const safe=(v)=>String(v??'—');
   const dateFmt=(v)=>{
@@ -415,7 +414,6 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
     timeframe:$('timeframe').value,
     min_confidence:Number($('confidence').value),
     amount:Number($('robot-amount').value),
-    max_gales:Number($('max-gales').value),
     target_gain:Number($('target-gain').value),
     max_loss:Number($('max-loss').value)
   }}
@@ -447,7 +445,7 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
     scheduleConfigSave();
     if(selectedAsset)await refreshChart();
   });
-  ['robot-amount','max-gales','target-gain','max-loss'].forEach(id=>$(id).addEventListener('change',scheduleConfigSave));
+  ['robot-amount','target-gain','max-loss'].forEach(id=>$(id).addEventListener('change',scheduleConfigSave));
   $('scan-start').addEventListener('click',async()=>{
     try{
       await saveConfig();
@@ -579,7 +577,6 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
         $('confidence').value=s.min_confidence??$('confidence').value;
         $('confidence-label').textContent=$('confidence').value+'%';
         $('robot-amount').value=s.amount??$('robot-amount').value;
-        $('max-gales').value=s.max_gales??1;
         $('target-gain').value=s.target_gain??0;
         $('max-loss').value=s.max_loss??0;
       }
@@ -676,7 +673,7 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
     e.preventDefault();const password=$('robot-password').value;if(!password){$('robot-auth-message').textContent='Digite a senha geral para continuar.';return}
     const btn=$('robot-auth-submit');btn.disabled=true;btn.textContent='Validando…';$('robot-auth-message').textContent='Validando autorização com o servidor…';
     try{
-      const cfg={auto_trade:true,password,amount:Number($('robot-amount').value),max_gales:Number($('max-gales').value),target_gain:Number($('target-gain').value),max_loss:Number($('max-loss').value)};
+      const cfg={auto_trade:true,password,amount:Number($('robot-amount').value),target_gain:Number($('target-gain').value),max_loss:Number($('max-loss').value)};
       const r=await api('/robot/start',{method:'POST',body:JSON.stringify(cfg)});
       robotActive=true;robotPaused=false;$('robot-auth-modal').classList.add('hidden');$('robot-password').value='';$('scan-message').textContent=r.message||'Auto-trade autorizado pelo servidor.';toast(r.message||'Auto-trade ativado.');await refreshScan();
     }catch(err){$('robot-auth-message').textContent=err.message;$('scan-message').textContent=err.message;toast(err.message)}
