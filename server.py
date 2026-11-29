@@ -230,7 +230,7 @@ def set_auth_cookie(response: Response, token: str) -> None:
 # ---------------------------------------------------------------------------
 
 _BROKER_SESSIONS: dict[str, BrokerSession] = {}
-_ORDER_LOCKS: dict[str, asyncio.Lock] = {}
+_ORDER_LOCKS: dict[tuple[str, str, str, bool], asyncio.Lock] = {}
 _SCAN_TASKS: dict[str, asyncio.Task] = {}
 _SCAN_STATE: dict[str, dict] = {}
 
@@ -648,7 +648,8 @@ async def _auto_trade(
     manual_confirmation: bool = False,
 ) -> bool:
     """Serializa envios por usuário para garantir uma única ordem simultânea."""
-    lock = _ORDER_LOCKS.setdefault(user_id, asyncio.Lock())
+    lock_key = (user_id, session.broker, session.account_type, bool(session.simulated))
+    lock = _ORDER_LOCKS.setdefault(lock_key, asyncio.Lock())
     async with lock:
         return await _auto_trade_locked(
             user_id, state, session, doc,
@@ -683,6 +684,9 @@ async def _auto_trade_locked(
     active_order = await db.signals.find_one(
         {
             "user_id": user_id,
+            "broker": session.broker,
+            "account_type": session.account_type,
+            "simulated": bool(session.simulated),
             "id": {"$ne": doc.get("id")},
             "result": "PENDENTE",
             "$or": [
@@ -956,9 +960,32 @@ async def _process_delayed_entries(user_id: str, state: dict, session: BrokerSes
 async def _settle_pending(user_id: str, session: BrokerSession) -> None:
     """Liquida sinais vencidos; ordens reais usam o resultado informado pela corretora."""
     now = utc_now()
+    account_scope = {
+        "user_id": user_id,
+        "broker": session.broker,
+        "account_type": session.account_type,
+        "simulated": bool(session.simulated),
+    }
+
+    # Se o processo caiu durante o envio, a reserva não pode ficar eternamente
+    # em EXECUTANDO_REAVALIACAO. Sem prova de recusa, converte para indeterminado.
+    stale_execution_cutoff = (now - timedelta(seconds=120)).isoformat()
     await db.signals.update_many(
         {
-            "user_id": user_id,
+            **account_scope,
+            "result": "PENDENTE",
+            "approval_status": "EXECUTANDO_REAVALIACAO",
+            "revaluation_started_at": {"$lte": stale_execution_cutoff},
+        },
+        {"$set": {
+            "approval_status": "ENVIO_INDETERMINADO",
+            "entry_review.recovery_note": "Processo interrompido durante o envio; aguardando vencimento e reconciliação segura.",
+        }},
+    )
+
+    await db.signals.update_many(
+        {
+            **account_scope,
             "result": "PENDENTE",
             "approval_status": {"$in": ["AGUARDANDO_CONFIRMACAO", "AGUARDANDO_REAVALIACAO"]},
             "expires_at": {"$lte": now.isoformat()},
@@ -971,9 +998,9 @@ async def _settle_pending(user_id: str, session: BrokerSession) -> None:
     )
     pending = await db.signals.find(
         {
-            "user_id": user_id,
+            **account_scope,
             "result": "PENDENTE",
-            "approval_status": {"$in": ["AUTOMATICO_ENVIADO", "CONFIRMADO", None]},
+            "approval_status": {"$in": ["AUTOMATICO_ENVIADO", "CONFIRMADO", "ENVIO_INDETERMINADO", None]},
             "expires_at": {"$lte": now.isoformat()},
         },
         {"_id": 0},
@@ -984,10 +1011,58 @@ async def _settle_pending(user_id: str, session: BrokerSession) -> None:
     for sig in pending:
         trade = sig.get("trade") or {}
         update: dict = {}
+        approval_status = str(sig.get("approval_status") or "").upper()
+        expires_at = sig.get("expires_at")
+        safe_release_at = None
+        if expires_at:
+            try:
+                safe_release_at = parse_iso(expires_at) + timedelta(seconds=90)
+            except (TypeError, ValueError):
+                safe_release_at = None
+
+        # A expiração do contrato encerra a exposição, mas não prova o resultado.
+        # Depois de 90s de tolerância, libera apenas o bloqueio e registra resultado
+        # não conciliado; nunca transforma ausência de resposta em WIN/LOSS.
+        if approval_status == "ENVIO_INDETERMINADO" and not trade.get("order_id"):
+            if safe_release_at is None or now < safe_release_at:
+                continue
+            update = {
+                "result": "NAO_CONCILIADA",
+                "approval_status": "EXPIRADA_SEM_CONFIRMACAO",
+                "trade.status": "NAO_CONCILIADA",
+                "trade.error_code": "ORDEM_SEM_ID_APOS_EXPIRACAO",
+                "settled_at": now.isoformat(),
+                "settlement_note": "Contrato expirado; corretora não forneceu confirmação do envio/resultado. P&L não contabilizado.",
+            }
+            saved = await db.signals.update_one(
+                {"id": sig["id"], **account_scope, "result": "PENDENTE"},
+                {"$set": update},
+            )
+            if saved.modified_count == 1:
+                state = _state(user_id)
+                state["message"] = "Ordem anterior expirou sem confirmação; bloqueio liberado sem contabilizar resultado."
+            continue
 
         if trade.get("order_id") and not sig.get("simulated"):
             result_data = await check_trade(session, trade["order_id"])
             if not result_data.get("done"):
+                if safe_release_at is None or now < safe_release_at:
+                    continue
+                update = {
+                    "result": "NAO_CONCILIADA",
+                    "approval_status": "EXPIRADA_SEM_CONFIRMACAO",
+                    "trade.status": "NAO_CONCILIADA",
+                    "trade.error_code": "CORRETORA_SEM_CONFIRMACAO_APOS_EXPIRACAO",
+                    "settled_at": now.isoformat(),
+                    "settlement_note": "Contrato expirado; consulta da corretora não confirmou o resultado. P&L não contabilizado.",
+                }
+                saved = await db.signals.update_one(
+                    {"id": sig["id"], **account_scope, "result": "PENDENTE"},
+                    {"$set": update},
+                )
+                if saved.modified_count == 1:
+                    state = _state(user_id)
+                    state["message"] = "Ordem expirou sem retorno de liquidação; bloqueio liberado sem contabilizar resultado."
                 continue
 
             raw_win = str(result_data.get("win", "")).lower()
