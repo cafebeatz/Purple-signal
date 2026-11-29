@@ -895,6 +895,8 @@ def analyze_candles(candles: list[dict]) -> dict:
 
     entry_filter_reasons = []
     entry_context_warnings = []
+    if absorption_conflict:
+        entry_context_warnings.append("ABSORCAO_CONTRA_DIRECAO_PENALIZADA")
     if direction != "NEUTRO":
         if market_structure["direction"] not in ("NEUTRO", direction):
             entry_context_warnings.append("ESTRUTURA_CONTRARIA")
@@ -2559,9 +2561,6 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         if signal_mode == "MEAN_REVERSION":
             brain_score += 3
         brain_score = max(0, min(97, brain_score))
-
-        if absorption_conflict:
-            entry_context_warnings.append("ABSORCAO_CONTRA_DIRECAO_PENALIZADA")
 
     entry_filter_reasons = []
     if entry_conflict:
