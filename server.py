@@ -1174,15 +1174,11 @@ async def _start_scan_with_config(
 
 @api.get("/market-news")
 async def market_news(pair: str = Query(default="ALL", max_length=24), user=Depends(get_current_user)):
-    """Consulta status do provider de notícias; endpoint estritamente somente leitura."""
-    normalized = pair.upper().replace("/", "")
-    if normalized != "ALL" and not re.fullmatch(r"[A-Z]{6}(?:-OTC)?", normalized):
-        raise HTTPException(status_code=422, detail="Par inválido. Use, por exemplo, EURUSD ou USDJPY.")
-    broker_name = None
-    session = _BROKER_SESSIONS.get(user["id"])
-    if session and session.connected and not session.simulated:
-        broker_name = session.broker
-    return get_market_news(normalized, broker=broker_name)
+    """Notícias Forex e calendário econômico externos; não depende da corretora."""
+    normalized = pair.upper().replace("/", "").replace("-OTC", "")
+    if normalized != "ALL" and normalized not in {"EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD", "EURJPY", "EURGBP", "GBPJPY"}:
+        raise HTTPException(status_code=422, detail="Par não suportado para notícias.")
+    return get_market_news(normalized)
 
 
 @api.get("/")
