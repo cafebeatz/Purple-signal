@@ -1,4 +1,3 @@
-Entendi, vou restaurar a estrutura completa do seu código original. Vou juntar todas as ferramentas de fluxo, estruturas avançadas e confirmações, mantendo o ATR de Wilder, o Didi Index e a confluência KDJ com RSI para garantir que o robô opere com total segurança e precisão.```python
 """Purple Signal — estratégia consolidada v5 (Modificada).
 Base: Refatorada com KDJ 21, RSI 14 com extremos 90/10, integração de Centro de Gravidade e Estocástico Dual. O Didi Index agora atua exclusivamente como filtro de confirmação de gatilho.
 """
