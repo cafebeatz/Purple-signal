@@ -91,14 +91,27 @@ def _kill(session: BrokerSession) -> None:
 def _broker_name(broker: str) -> str:
     return "Polarium Broker" if broker == "polarium" else "IQ Option"
 def market_type_for_asset(asset: str) -> str:
-    """Classificação operacional: OTC pelo nome; demais ativos são mercado regular."""
+    """Tipo operacional binário: OTC ou mercado regular (inclui cripto binária)."""
     return "otc" if "OTC" in str(asset).upper() else "open"
 
 
+def is_crypto_asset(asset: str) -> bool:
+    """Identifica pares cripto pelo símbolo, sem depender de uma lista fixa."""
+    name = str(asset).upper().replace("-OTC", "").replace("_", "").replace("/", "").replace("-", "")
+    bases = ("BTC", "ETH", "LTC", "XRP", "BCH", "ETC", "DASH", "EOS", "ADA",
+             "SOL", "DOGE", "DOT", "LINK", "TRX", "XLM", "NEO", "ZEC", "BNB")
+    return any(name.startswith(base) for base in bases)
+
+
 def split_assets_by_market(assets: list[str]) -> dict[str, list[str]]:
-    grouped = {"open": [], "otc": []}
+    # open e otc continuam sendo os grupos operacionais originais.
+    # crypto é uma categoria adicional/subconjunto, nunca substitui ativos.
+    grouped = {"open": [], "otc": [], "crypto": []}
     for asset in sorted(set(str(a).strip() for a in assets if str(a).strip())):
-        grouped[market_type_for_asset(asset)].append(asset)
+        market = market_type_for_asset(asset)
+        grouped[market].append(asset)
+        if is_crypto_asset(asset):
+            grouped["crypto"].append(asset)
     return grouped
 
 
@@ -138,8 +151,12 @@ async def connect_broker(broker: str, email: str, password: str, account_type: s
         session.market_assets = {
             "open": grouped["open"][:MAX_REAL_ASSETS],
             "otc": grouped["otc"][:MAX_REAL_ASSETS],
+            # Categoria adicional; não retira o ativo de open/otc nem do scanner.
+            "crypto": grouped["crypto"][:MAX_REAL_ASSETS],
         }
-        session.assets = session.market_assets["open"] + session.market_assets["otc"]
+        session.assets = list(dict.fromkeys(
+            session.market_assets["open"] + session.market_assets["otc"]
+        ))
         logger.info(
             "Ativos confirmados de %s: total=%d, mercado_aberto=%d, otc=%d",
             _broker_name(broker), len(session.assets),

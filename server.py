@@ -47,6 +47,7 @@ from broker import (
     TIMEFRAME_SECONDS,
     BrokerSession,
     market_type_for_asset,
+    is_crypto_asset,
     check_trade,
     connect_broker,
     disconnect_broker,
@@ -138,6 +139,7 @@ class ScanConfigIn(BaseModel):
     amount: float = Field(default=2.0, ge=1, le=10000)
     target_gain: float = Field(default=0.0, ge=0, le=100000000)
     max_loss: float = Field(default=0.0, ge=0, le=100000000)
+    max_gales: int = Field(default=1, ge=1, le=1)
 
 
 class RobotConfigIn(BaseModel):
@@ -146,6 +148,7 @@ class RobotConfigIn(BaseModel):
     amount: float = Field(default=2.0, ge=1, le=10000)
     target_gain: float = Field(default=0.0, ge=0, le=100000000)
     max_loss: float = Field(default=0.0, ge=0, le=100000000)
+    max_gales: int = Field(default=1, ge=1, le=1)
 
 
 class SignalDecisionIn(BaseModel):
@@ -228,6 +231,7 @@ def set_auth_cookie(response: Response, token: str) -> None:
 # ---------------------------------------------------------------------------
 
 _BROKER_SESSIONS: dict[str, BrokerSession] = {}
+_ORDER_LOCKS: dict[str, asyncio.Lock] = {}
 _SCAN_TASKS: dict[str, asyncio.Task] = {}
 _SCAN_STATE: dict[str, dict] = {}
 
@@ -244,6 +248,10 @@ def _state(user_id: str) -> dict:
             "amount": 2.0,
             "target_gain": 0.0,
             "max_loss": 0.0,
+            "max_gales": 1,
+            "gale_count": 0,
+            "gale_pending": None,
+            "gale_chain_id": None,
             "risk_halted": False,
             "risk_reason": "",
             "daily_profit": 0.0,
@@ -251,6 +259,7 @@ def _state(user_id: str) -> dict:
             "best": None,
             "ranking": [],
             "candles": {},
+            "live_candles": {},
             "candle_fetch_ts": {},
             "scan_progress": {"total": 0, "fetched": 0, "analyzed": 0, "remaining": 0, "errors": 0},
             "last_signal_candle": {},
@@ -313,6 +322,9 @@ def _start_new_session(state: dict, reason: str) -> None:
     state["session_started_at"] = iso_now()
     state["session_reason"] = reason
     state["last_signal_candle"] = {}
+    state["gale_count"] = 0
+    state["gale_pending"] = None
+    state["gale_chain_id"] = None
     state["best"] = None
     state["ranking"] = []
     state["message"] = reason
@@ -331,6 +343,7 @@ def _session_out(session: BrokerSession) -> dict:
         "asset_counts": {
             "open": len(session.market_assets.get("open", [])),
             "otc": len(session.market_assets.get("otc", [])),
+            "crypto": len(session.market_assets.get("crypto", [])),
         },
     }
 
@@ -443,18 +456,28 @@ def _signal_doc(
         # O sinal automático ainda não é uma ordem. Reserva tempo para a
         # reavaliação pré-entrada; o vencimento real é redefinido ao enviar.
         "expires_at": (now + timedelta(
-            seconds=TIMEFRAME_SECONDS[tf] * (3 if state.get("auto_trade") else 1)
+            seconds=TIMEFRAME_SECONDS[tf]
         )).isoformat(),
         "result": "PENDENTE",
         "approval_status": "AGUARDANDO_REAVALIACAO" if state.get("auto_trade") else "AGUARDANDO_CONFIRMACAO",
         "entry_review": {
-            "status": "AGUARDANDO_CONFIRMACAO_FINAL" if best.get("pending_final_confirmation") else ("AGUARDANDO_CANDLE_1" if state.get("auto_trade") else "NAO_APLICAVEL"),
+            "status": (
+                "CONFIRMADO_INTRABAR"
+                if (best.get("indicators") or {}).get("entry_mode") == "INTRABAR"
+                else "AGUARDANDO_CONFIRMACAO_FINAL"
+                if best.get("pending_final_confirmation")
+                else "NAO_APLICAVEL"
+            ),
             "original_direction": best["direction"],
             "signal_candle_ts": int(best.get("candle_ts") or 0),
             "checked_candles": [],
             "last_checked_candle_ts": int(best.get("candle_ts") or 0),
             "strategy_wait_at_signal": bool(best.get("pending_final_confirmation")),
         },
+        "auto_trade": bool(state.get("auto_trade")),
+        "gale_level": 0,
+        "gale_chain_id": None,
+        "trade_amount": None,
         "trade": None,
         "profit": None,
         "settled_at": None,
@@ -502,6 +525,23 @@ async def _auto_trade(
     *,
     manual_confirmation: bool = False,
 ) -> bool:
+    """Serializa envios por usuário para garantir uma única ordem simultânea."""
+    lock = _ORDER_LOCKS.setdefault(user_id, asyncio.Lock())
+    async with lock:
+        return await _auto_trade_locked(
+            user_id, state, session, doc,
+            manual_confirmation=manual_confirmation,
+        )
+
+
+async def _auto_trade_locked(
+    user_id: str,
+    state: dict,
+    session: BrokerSession,
+    doc: dict,
+    *,
+    manual_confirmation: bool = False,
+) -> bool:
     """Executa ordem somente após autorização manual ou modo automático autenticado."""
     if not state.get("auto_trade") and not manual_confirmation:
         return False
@@ -510,6 +550,32 @@ async def _auto_trade(
         return False
     if not session.connected:
         state["message"] = "Ordem bloqueada: corretora desconectada."
+        return False
+
+    # Uma única ordem automática/manual pode permanecer aberta por usuário.
+    # Sinais apenas aguardando confirmação não bloqueiam; ordem em execução ou
+    # enviada só libera a próxima entrada depois da liquidação confirmada.
+    active_order = await db.signals.find_one(
+        {
+            "user_id": user_id,
+            "id": {"$ne": doc.get("id")},
+            "result": "PENDENTE",
+            "approval_status": {
+                "$in": [
+                    "EXECUTANDO",
+                    "EXECUTANDO_REAVALIACAO",
+                    "AUTOMATICO_ENVIADO",
+                    "CONFIRMADO",
+                ]
+            },
+        },
+        {"_id": 1, "id": 1, "asset": 1, "approval_status": 1},
+    )
+    if active_order:
+        state["message"] = (
+            "Entrada bloqueada: já existe uma ordem em aberto. "
+            "A próxima só será liberada após a liquidação da ordem atual."
+        )
         return False
 
     await _refresh_risk_state(user_id)
@@ -525,7 +591,7 @@ async def _auto_trade(
         state["message"] = "Ordem bloqueada: identificação do mercado não corresponde ao ativo."
         return False
 
-    amount = float(state["amount"])
+    amount = float(doc.get("trade_amount") or state["amount"])
     if amount < 1 or amount > 10000:
         state["message"] = "Ordem bloqueada: valor fora do limite permitido."
         return False
@@ -622,7 +688,9 @@ def _entry_confirmation_metrics(candles: list[dict], direction: str) -> dict:
 
 
 async def _process_delayed_entries(user_id: str, state: dict, session: BrokerSession) -> None:
-    """Reavalia WAIT somente em candles fechados; dúvida mantém o sinal pendente."""
+    """Reavalia entradas normais; durante recuperação, prioriza exclusivamente o Gale."""
+    if state.get("auto_trade") and state.get("gale_pending"):
+        return
     waiting = await db.signals.find(
         {
             "user_id": user_id,
@@ -635,22 +703,19 @@ async def _process_delayed_entries(user_id: str, state: dict, session: BrokerSes
 
     for doc in waiting:
         asset = doc.get("asset")
-        candles = state.get("candles", {}).get(asset) or []
+        candles = state.get("live_candles", {}).get(asset) or []
         if len(candles) < 102:
             continue
 
         review = doc.get("entry_review") or {}
         signal_ts = int(review.get("signal_candle_ts") or doc.get("candle_ts") or 0)
-        closed_after_signal = [c for c in candles if int(c.get("ts", 0)) > signal_ts]
-        if not closed_after_signal:
-            continue
-        latest_closed = closed_after_signal[-1]
-        latest_ts = int(latest_closed.get("ts", 0))
-        last_checked_ts = int(review.get("last_checked_candle_ts") or signal_ts)
-        if latest_ts <= last_checked_ts:
+        latest_live = candles[-1]
+        latest_ts = int(latest_live.get("ts", 0))
+        if latest_ts < signal_ts:
             continue
 
-        analysis = _analyze_last_three_closed(candles)
+        # Reavalia a cada atualização do candle atual; não exige novo fechamento.
+        analysis = analyze_candles(candles)
         indicators = analysis.get("indicators") or {}
         final_status = str(indicators.get("final_entry_confirmation", "NO_CANDIDATE")).upper()
         final_passed = bool(indicators.get("final_entry_confirmation_passed"))
@@ -701,7 +766,7 @@ async def _process_delayed_entries(user_id: str, state: dict, session: BrokerSes
             "final_direction": chosen_direction,
             "decision": indicators.get("final_entry_confirmation_reason", "CONFIRMACAO_FINAL_APROVADA"),
             "last_checked_candle_ts": latest_ts,
-            "checked_candles": [int(c.get("ts", 0)) for c in closed_after_signal[-3:]],
+            "checked_candles": [int(c.get("ts", 0)) for c in candles[-3:]],
             "final_metrics": {
                 "final_entry_confirmation": final_status,
                 "final_entry_confirmation_passed": final_passed,
@@ -711,7 +776,10 @@ async def _process_delayed_entries(user_id: str, state: dict, session: BrokerSes
             },
         })
         doc["direction"] = chosen_direction
-        doc["price"] = float(latest_closed.get("close", doc.get("price", 0)) or doc.get("price", 0))
+        doc["price"] = float(latest_live.get("close", doc.get("price", 0)) or doc.get("price", 0))
+        doc["candle_ts"] = latest_ts
+        doc["indicators"] = indicators
+        doc["indicators"]["entry_mode"] = "INTRABAR"
         tf_seconds = TIMEFRAME_SECONDS.get(doc.get("timeframe", "M1"), TIMEFRAME_SECONDS["M1"])
         doc["expires_at"] = (utc_now() + timedelta(seconds=tf_seconds)).isoformat()
         doc["entry_review"] = review
@@ -756,12 +824,136 @@ async def _process_delayed_entries(user_id: str, state: dict, session: BrokerSes
         )
 
 
+async def _process_gale_pending(user_id: str, state: dict, session: BrokerSession) -> None:
+    """Executa Gale após LOSS, usando nova vela em formação e filtros atualizados."""
+    pending = state.get("gale_pending")
+    if not pending or not state.get("auto_trade") or state.get("paused"):
+        return
+    if not session.connected or state.get("risk_halted"):
+        return
+
+    asset = str(pending.get("asset") or "")
+    # Gale também usa a vela M1 em formação: só exige que ela tenha começado
+    # depois da liquidação do LOSS, não que termine de fechar.
+    candles = state.get("live_candles", {}).get(asset) or []
+    if len(candles) < 102:
+        return
+
+    after_ts = int(pending.get("after_candle_ts") or 0)
+    new_live = [c for c in candles if int(c.get("ts", 0)) > after_ts]
+    if not new_live:
+        return
+    latest = new_live[-1]
+    latest_ts = int(latest.get("ts", 0))
+
+    # Reanalisa a mesma vela em formação a cada atualização até confirmar.
+    analysis = analyze_candles(candles)
+    indicators = analysis.get("indicators") or {}
+    status = str(indicators.get("final_entry_confirmation", "NO_CANDIDATE")).upper()
+    direction = str(analysis.get("direction", "NEUTRO")).upper()
+    confidence = int(analysis.get("confidence") or 0)
+    passed = bool(indicators.get("final_entry_confirmation_passed"))
+    confirmed = (
+        bool(analysis.get("ready"))
+        and direction in {"CALL", "PUT"}
+        and confidence >= int(state.get("min_confidence", 70))
+        and passed
+        and status in {"APPROVED", "CONFIRMED_AFTER_OPPOSING_FORCE"}
+    )
+    if not confirmed:
+        pending["last_checked_ts"] = latest_ts
+        pending["last_status"] = status
+        state["message"] = (
+            f"Gale {pending.get('level')}/{state.get('max_gales', 1)} "
+            "reavaliando a vela M1 em formação até a confirmação técnica."
+        )
+        return
+
+    level = int(pending.get("level") or 1)
+    if level != 1:
+        state["gale_pending"] = None
+        state["gale_count"] = 0
+        state["gale_chain_id"] = None
+        state["message"] = "Limite de 1 Gale por sessão: recuperação adicional bloqueada."
+        return
+    base_amount = float(state.get("amount") or 0)
+    # Progressão clássica 2x, sem campo de multiplicador no painel.
+    gale_amount = round(base_amount * (2 ** level), 2)
+    if gale_amount < 1 or gale_amount > 10000 or gale_amount > float(session.balance or 0):
+        state["gale_pending"] = None
+        state["gale_count"] = 0
+        state["message"] = (
+            f"Gale {level} bloqueado: valor calculado ({gale_amount:.2f}) "
+            "fora do limite ou acima do saldo confirmado. Retornando à entrada base."
+        )
+        return
+
+    best = {
+        "asset": asset,
+        "market_type": market_type_for_asset(asset),
+        "direction": direction,
+        "confidence": confidence,
+        "price": float(latest.get("close", analysis.get("price", 0)) or 0),
+        "candle_ts": latest_ts,
+        "indicators": {**indicators, "entry_mode": "INTRABAR"},
+        "pending_final_confirmation": False,
+    }
+    doc = _signal_doc(user_id, best, "M1", session, state)
+    chain_id = str(pending.get("chain_id") or uuid.uuid4())
+    doc.update({
+        "gale_level": level,
+        "gale_chain_id": chain_id,
+        "trade_amount": gale_amount,
+        "entry_review": {
+            "status": "GALE_CONFIRMADO_NOVA_VELA",
+            "original_direction": pending.get("original_direction"),
+            "final_direction": direction,
+            "signal_candle_ts": latest_ts,
+            "last_checked_candle_ts": latest_ts,
+            "final_entry_confirmation": status,
+            "final_entry_confirmation_passed": True,
+            "gale_level": level,
+        },
+        "approval_status": "EXECUTANDO_REAVALIACAO",
+    })
+    state["gale_pending"] = None
+    state["gale_count"] = level
+    await db.signals.insert_one(doc)
+    sent = await _auto_trade(user_id, state, session, doc)
+    await db.signals.update_one(
+        {"id": doc["id"], "user_id": user_id},
+        {"$set": {
+            "trade": doc.get("trade"),
+            "approval_status": "AUTOMATICO_ENVIADO" if sent else "FALHA",
+            "result": "PENDENTE" if sent else "FALHA",
+            "settled_at": None if sent else iso_now(),
+            "entry_review": doc.get("entry_review"),
+        }},
+    )
+    if not sent:
+        state["gale_pending"] = None
+        state["gale_count"] = 0
+        state["gale_chain_id"] = None
+        state["message"] = "Gale não enviado; sequência de recuperação encerrada."
+    else:
+        state["message"] = f"Gale {level}/{state.get('max_gales', 1)} enviado após confirmação intrabar."
+
+
 async def _settle_pending(user_id: str, session: BrokerSession) -> None:
     """Liquida sinais vencidos; ordens reais usam o resultado informado pela corretora."""
     now = utc_now()
     await db.signals.update_many(
-        {"user_id": user_id, "result": "PENDENTE", "approval_status": "AGUARDANDO_CONFIRMACAO", "expires_at": {"$lte": now.isoformat()}},
-        {"$set": {"result": "EXPIRADO", "approval_status": "EXPIRADO", "settled_at": now.isoformat()}},
+        {
+            "user_id": user_id,
+            "result": "PENDENTE",
+            "approval_status": {"$in": ["AGUARDANDO_CONFIRMACAO", "AGUARDANDO_REAVALIACAO"]},
+            "expires_at": {"$lte": now.isoformat()},
+        },
+        {"$set": {
+            "result": "EXPIRADO",
+            "approval_status": "EXPIRADO",
+            "settled_at": now.isoformat(),
+        }},
     )
     pending = await db.signals.find(
         {
@@ -848,6 +1040,53 @@ async def _settle_pending(user_id: str, session: BrokerSession) -> None:
             {"$set": update},
         )
         if saved.modified_count == 1:
+            state = _state(user_id)
+            # Somente perdas de ordens automáticas efetivamente enviadas podem
+            # iniciar/continuar uma sequência. Resultados de sinais manuais ou
+            # de ordens paralelas antigas não devem cancelar outra sequência.
+            is_auto_order = bool(sig.get("auto_trade")) and bool(trade.get("order_id"))
+            current_level = int(sig.get("gale_level") or 0)
+            signal_chain_id = sig.get("gale_chain_id")
+            active_chain_id = state.get("gale_chain_id")
+            belongs_to_active_chain = bool(
+                current_level > 0 and signal_chain_id and signal_chain_id == active_chain_id
+            )
+
+            if result == "LOSS" and is_auto_order and state.get("auto_trade"):
+                # Uma perda base arma uma cadeia apenas se não houver outra em curso.
+                # Perdas paralelas de ordens base não substituem o Gale já armado.
+                can_start_chain = current_level == 0 and not active_chain_id
+                can_continue_chain = current_level > 0 and belongs_to_active_chain
+                if can_start_chain or can_continue_chain:
+                    next_level = current_level + 1
+                    max_gales = 1
+                    if next_level <= 1:
+                        chain_id = signal_chain_id or str(uuid.uuid4())
+                        cached = state.get("candles", {}).get(sig.get("asset")) or []
+                        last_closed_ts = max(
+                            (int(c.get("ts", 0)) for c in cached),
+                            default=int(sig.get("candle_ts") or 0),
+                        )
+                        state["gale_chain_id"] = chain_id
+                        state["gale_pending"] = {
+                            "asset": sig.get("asset"),
+                            "level": next_level,
+                            "chain_id": chain_id,
+                            "after_candle_ts": last_closed_ts,
+                            "last_checked_ts": last_closed_ts,
+                            "original_direction": sig.get("direction"),
+                        }
+                        state["gale_count"] = current_level
+                        state["message"] = f"LOSS confirmado. Aguardando a próxima vela M1 em formação para reavaliar o Gale {next_level}/{max_gales}."
+                    else:
+                        state["gale_pending"] = None
+                        state["gale_count"] = 0
+                        state["gale_chain_id"] = None
+                        state["message"] = "Limite de Gales atingido. Próxima entrada volta ao valor base."
+            elif result in {"WIN", "EMPATE"} and belongs_to_active_chain:
+                state["gale_pending"] = None
+                state["gale_count"] = 0
+                state["gale_chain_id"] = None
             try:
                 await _record_quantum_brain_outcome(sig, result)
             except Exception:  # noqa: BLE001
@@ -916,7 +1155,6 @@ async def _scan_loop(user_id: str) -> None:
             tf = "M1"
             state["timeframe"] = "M1"
             tf_seconds = TIMEFRAME_SECONDS["M1"]
-            now_ts = int(utc_now().timestamp())
             assets = list(session.assets)
             progress = {
                 "total": len(assets), "fetched": 0, "analyzed": 0,
@@ -953,13 +1191,21 @@ async def _scan_loop(user_id: str) -> None:
 
                 for asset in batch:
                     incoming = batch_data.get(asset) or []
+                    forming_candles = []
                     if not incoming:
                         progress["errors"] += 1
                     else:
                         fetch_times[asset] = fetched_at
+                        asset_now_ts = int(utc_now().timestamp())
                         incoming_closed = [
                             c for c in incoming
-                            if int(c.get("ts", 0)) + tf_seconds <= now_ts
+                            if int(c.get("ts", 0)) + tf_seconds <= asset_now_ts
+                        ]
+                        forming_candles = [
+                            c for c in incoming
+                            if int(c.get("ts", 0)) > 0
+                            and int(c.get("ts", 0)) <= asset_now_ts
+                            and int(c.get("ts", 0)) + tf_seconds > asset_now_ts
                         ]
                         candle_cache[asset] = _merge_candles(
                             candle_cache.get(asset, []), incoming_closed, 120
@@ -967,21 +1213,69 @@ async def _scan_loop(user_id: str) -> None:
 
                     closed = candle_cache.get(asset, [])
                     if closed:
-                        analysis = _analyze_last_three_closed(closed)
+                        # Analisa também a vela M1 ainda em formação. O cache
+                        # histórico continua contendo somente velas fechadas.
+                        forming = max(
+                            forming_candles,
+                            key=lambda candle: int(candle.get("ts", 0)),
+                            default=None,
+                        )
+                        live_candle_used = bool(
+                            forming and int(forming.get("ts", 0)) >= int(closed[-1].get("ts", 0))
+                        )
+                        if live_candle_used:
+                            live_candles = _merge_candles(closed, [forming], 120)
+                            state.setdefault("live_candles", {})[asset] = live_candles
+                            analysis = analyze_candles(live_candles)
+                            live_indicators = dict(analysis.get("indicators") or {})
+                            live_indicators["entry_mode"] = "INTRABAR"
+                            live_indicators["forming_candle_ts"] = int(forming["ts"])
+                            analysis["indicators"] = live_indicators
+                            analysis["pending_final_confirmation"] = not bool(
+                                live_indicators.get("final_entry_confirmation_passed")
+                            )
+                            analysis["three_candle_check"] = {
+                                "ready": bool(analysis.get("ready")),
+                                "required": 1,
+                                "available": 1,
+                                "reason": "Confirmação intrabar: inclui a vela M1 em formação; não aguarda o fechamento.",
+                            }
+                            signal_candle_ts = int(forming["ts"])
+                        else:
+                            # Não mascara ausência de candle em formação como se fosse intrabar.
+                            state.setdefault("live_candles", {}).pop(asset, None)
+                            live_candles = closed
+                            analysis = _analyze_last_three_closed(closed)
+                            signal_candle_ts = int(closed[-1]["ts"])
+
                         direction = str(analysis.get("direction", "NEUTRO")).upper()
                         is_ready = bool(analysis.get("ready"))
-                        is_confirmed = is_ready and direction in {"CALL", "PUT"}
+                        indicators = analysis.get("indicators") or {}
+                        final_status = str(indicators.get("final_entry_confirmation", "")).upper()
+                        final_passed = bool(indicators.get("final_entry_confirmation_passed"))
+                        is_confirmed = (
+                            live_candle_used
+                            and is_ready
+                            and direction in {"CALL", "PUT"}
+                            and final_passed
+                            and final_status in {"APPROVED", "CONFIRMED_AFTER_OPPOSING_FORCE"}
+                        )
                         item = {
                             "asset": asset,
                             "market_type": market_type_for_asset(asset),
-                            "market_label": "OTC" if market_type_for_asset(asset) == "otc" else "Mercado Aberto",
-                            "candle_ts": int(closed[-1]["ts"]),
-                            "confirmation_candle_timestamps": [int(c.get("ts", 0)) for c in closed[-3:]],
+                            "market_label": (
+                                "Criptomoeda" if is_crypto_asset(asset)
+                                else ("OTC" if market_type_for_asset(asset) == "otc" else "Mercado Aberto")
+                            ),
+                            "candle_ts": signal_candle_ts,
+                            "confirmation_candle_timestamps": (
+                                [int(c.get("ts", 0)) for c in closed[-2:]] + ([signal_candle_ts] if live_candle_used else [])
+                            ),
                             "signal_ready": is_confirmed,
                             "status": (
-                                "AGUARDANDO_CONFIRMACAO_FINAL" if is_confirmed and analysis.get("pending_final_confirmation")
-                                else "CONFIRMADO" if is_confirmed
-                                else "AGUARDANDO_CONFIRMACAO" if is_ready
+                                "CONFIRMADO_INTRABAR" if is_confirmed
+                                else "AGUARDANDO_VELA_EM_FORMACAO" if is_ready and not live_candle_used
+                                else "AGUARDANDO_CONFIRMACAO_FINAL" if is_ready
                                 else "AGUARDANDO_DADOS"
                             ),
                             **analysis,
@@ -1021,7 +1315,9 @@ async def _scan_loop(user_id: str) -> None:
             state["best"] = signal_results[0] if signal_results else None
 
             best = state["best"]
-            if best and float(best.get("confidence") or 0) >= state["min_confidence"]:
+            if best and float(best.get("confidence") or 0) >= state["min_confidence"] and not (
+                state.get("auto_trade") and state.get("gale_pending")
+            ):
                 last_candle = state["last_signal_candle"].get(best["asset"])
                 same = await db.signals.find_one(
                     {
@@ -1037,11 +1333,97 @@ async def _scan_loop(user_id: str) -> None:
                     doc = _signal_doc(user_id, best, tf, session, state)
                     state["last_signal_candle"][best["asset"]] = best["candle_ts"]
 
-                    # No automático, a ordem fica em espera até a reavaliação
-                    # de um candle fechado (e um segundo se o primeiro contrariar).
                     await db.signals.insert_one(doc)
+
+                    # Se a estratégia já entregou confirmação final neste candle,
+                    # envia a entrada imediatamente. Só sinais ainda em WAIT seguem
+                    # para reavaliação em um candle posterior.
+                    indicators = best.get("indicators") or {}
+                    final_status = str(
+                        indicators.get("final_entry_confirmation", "")
+                    ).upper()
+                    final_passed = bool(
+                        indicators.get("final_entry_confirmation_passed")
+                    )
+                    immediately_confirmed = (
+                        state.get("auto_trade")
+                        and not state.get("paused")
+                        and session.connected
+                        and final_passed
+                        and final_status in {
+                            "APPROVED",
+                            "CONFIRMED_AFTER_OPPOSING_FORCE",
+                        }
+                        and str(best.get("direction", "")).upper() in {"CALL", "PUT"}
+                    )
+
+                    if immediately_confirmed:
+                        review = doc.get("entry_review") or {}
+                        review.update({
+                            "status": "CONFIRMADO_ENTRADA_IMEDIATA",
+                            "final_direction": best["direction"],
+                            "decision": indicators.get(
+                                "final_entry_confirmation_reason",
+                                "CONFIRMACAO_FINAL_APROVADA",
+                            ),
+                        })
+                        doc["entry_review"] = review
+                        doc["expires_at"] = (
+                            utc_now() + timedelta(seconds=TIMEFRAME_SECONDS[tf])
+                        ).isoformat()
+                        claimed = await db.signals.update_one(
+                            {
+                                "id": doc["id"],
+                                "user_id": user_id,
+                                "approval_status": "AGUARDANDO_REAVALIACAO",
+                            },
+                            {"$set": {
+                                "approval_status": "EXECUTANDO_REAVALIACAO",
+                                "entry_review": review,
+                                "expires_at": doc["expires_at"],
+                            }},
+                        )
+                        if claimed.modified_count == 1:
+                            try:
+                                sent = await _auto_trade(
+                                    user_id, state, session, doc
+                                )
+                                await db.signals.update_one(
+                                    {
+                                        "id": doc["id"],
+                                        "user_id": user_id,
+                                        "approval_status": "EXECUTANDO_REAVALIACAO",
+                                    },
+                                    {"$set": {
+                                        "trade": doc.get("trade"),
+                                        "trade_amount": (
+                                            (doc.get("trade") or {}).get("amount")
+                                        ),
+                                        "approval_status": (
+                                            "AUTOMATICO_ENVIADO" if sent else "FALHA"
+                                        ),
+                                        "entry_review": review,
+                                        "result": "PENDENTE" if sent else "FALHA",
+                                        "settled_at": None if sent else iso_now(),
+                                    }},
+                                )
+                            except Exception as exc:  # noqa: BLE001
+                                await db.signals.update_one(
+                                    {
+                                        "id": doc["id"],
+                                        "user_id": user_id,
+                                        "approval_status": "EXECUTANDO_REAVALIACAO",
+                                    },
+                                    {"$set": {
+                                        "approval_status": "FALHA",
+                                        "result": "FALHA",
+                                        "entry_review.error": str(exc)[:200],
+                                        "settled_at": iso_now(),
+                                    }},
+                                )
+                                raise
                     state["message"] = (
-                        f"Vela {tf} fechada — sinal: {best['asset']} "
+                        f"Sinal intrabar {tf} — entrada confirmada: {best['asset']} "
                         f"{best['direction']} ({best['confidence']}%)"
                     )
 
@@ -1049,13 +1431,17 @@ async def _scan_loop(user_id: str) -> None:
                 state["message"] = (
                     f"Scanner analisando {len(ranking_results)} ativo(s) "
                     f"(Mercado Aberto: {len(session.market_assets.get('open', []))}; "
-                    f"OTC: {len(session.market_assets.get('otc', []))}); "
+                    f"OTC: {len(session.market_assets.get('otc', []))}; "
+                    f"Cripto: {len(session.market_assets.get('crypto', []))}); "
                     "aguardando confirmação técnica para gerar sinais."
                     if ranking_results else "Aguardando candles confirmados da corretora..."
                 )
 
-            await _process_delayed_entries(user_id, state, session)
+            # Liquida primeiro: uma perda confirmada arma o Gale e bloqueia
+            # qualquer nova entrada normal antes da próxima vela.
             await _settle_pending(user_id, session)
+            await _process_delayed_entries(user_id, state, session)
+            await _process_gale_pending(user_id, state, session)
             await asyncio.sleep(1.0)
 
         except asyncio.CancelledError:
@@ -1104,6 +1490,7 @@ async def _start_scan_with_config(
     target_gain: float,
     max_loss: float,
     new_session: bool,
+    max_gales: int = 1,
     auto_authorized: bool = False,
 ) -> dict:
     if timeframe != "M1":
@@ -1151,6 +1538,10 @@ async def _start_scan_with_config(
             "amount": amount,
             "target_gain": target_gain,
             "max_loss": max_loss,
+            "max_gales": 1,
+            "gale_count": 0,
+            "gale_pending": None,
+            "gale_chain_id": None,
             "message": "Iniciando varredura do mercado...",
         }
     )
@@ -1370,6 +1761,8 @@ async def scan_config(payload: ScanConfigIn, user=Depends(get_current_user)):
         "amount": payload.amount,
         "target_gain": payload.target_gain,
         "max_loss": payload.max_loss,
+        # A quantidade de Gales fica travada durante a sessão; altera na próxima.
+        "max_gales": 1,
     })
     await _refresh_risk_state(user["id"])
     return {"ok": True, "message": "Configurações salvas no servidor."}
@@ -1431,6 +1824,7 @@ async def scan_state(user=Depends(get_current_user)):
     asset_counts = {
         "open": len(session.market_assets.get("open", [])) if session else 0,
         "otc": len(session.market_assets.get("otc", [])) if session else 0,
+        "crypto": len(session.market_assets.get("crypto", [])) if session else 0,
     }
 
     return {
@@ -1443,6 +1837,9 @@ async def scan_state(user=Depends(get_current_user)):
         "amount": state["amount"],
         "target_gain": state["target_gain"],
         "max_loss": state["max_loss"],
+        "max_gales": state.get("max_gales", 1),
+        "gale_count": state.get("gale_count", 0),
+        "gale_pending": bool(state.get("gale_pending")),
         "last_scan_ts": state["last_scan_ts"],
         "candle_close_ts": candle_close_ts,
         "server_time": now_ts,
@@ -1489,13 +1886,16 @@ async def robot_start(
             raise HTTPException(status_code=423, detail="Robô bloqueado pela proteção diária: " + state["risk_reason"])
         state.update({"auto_trade": True, "paused": False, "amount": payload.amount,
                       "target_gain": payload.target_gain, "max_loss": payload.max_loss,
+                      "max_gales": 1,
+                      "gale_count": 0, "gale_pending": None, "gale_chain_id": None,
                       "timeframe": "M1"})
         return {"ok": True, "message": "Robô automático autorizado e ativado", "running": True}
 
     return await _start_scan_with_config(
         user_id, timeframe="M1", min_confidence=state["min_confidence"],
         auto_trade=True, amount=payload.amount, target_gain=payload.target_gain,
-        max_loss=payload.max_loss, new_session=True, auto_authorized=True,
+        max_loss=payload.max_loss, new_session=True, max_gales=1,
+        auto_authorized=True,
     )
 
 

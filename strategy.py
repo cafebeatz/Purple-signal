@@ -760,7 +760,158 @@ def _advanced_structure_v5(df: pd.DataFrame, atr_value: float) -> dict:
 Direction = Literal["CALL", "PUT", "NEUTRO"]
 
 
-def analyze_candles(candles: list[dict]) -> dict:
+def _analyze_breakout_ma_rsi(candles: list[dict]) -> dict:
+    """Estratégia de rompimento confirmada por médias móveis e RSI.
+
+    Usa somente candles fechados recebidos pelo chamador. O rompimento é
+    medido contra a máxima/mínima das 20 velas anteriores, sem incluir
+    a vela avaliada. Mantém o contrato de retorno usado pelo server.py.
+    """
+    if not isinstance(candles, (list, tuple)) or len(candles) < 102:
+        return {
+            "ready": False,
+            "reason": "Candles insuficientes para EMA 100 e rompimento.",
+            "direction": "NEUTRO",
+            "candidate_direction": "NEUTRO",
+            "confidence": 0,
+            "price": 0.0,
+            "indicators": {},
+        }
+
+    df = pd.DataFrame(candles).copy()
+    for col in ("open", "high", "low", "close"):
+        if col not in df:
+            return {
+                "ready": False,
+                "reason": f"Campo obrigatório ausente: {col}",
+                "direction": "NEUTRO",
+                "candidate_direction": "NEUTRO",
+                "confidence": 0,
+                "price": 0.0,
+                "indicators": {},
+            }
+        df[col] = pd.to_numeric(df[col], errors="coerce")
+
+    df = df.dropna(subset=["open", "high", "low", "close"]).reset_index(drop=True)
+    valid = (
+        (df.high >= df[["open", "close", "low"]].max(axis=1))
+        & (df.low <= df[["open", "close", "high"]].min(axis=1))
+    )
+    df = df.loc[valid].reset_index(drop=True)
+    if len(df) < 102:
+        return {
+            "ready": False,
+            "reason": "Candles válidos insuficientes para EMA 100.",
+            "direction": "NEUTRO",
+            "candidate_direction": "NEUTRO",
+            "confidence": 0,
+            "price": float(df.close.iloc[-1]) if len(df) else 0.0,
+            "indicators": {},
+        }
+
+    close, high, low = df.close, df.high, df.low
+    ema9, ema21, ema100 = ema(close, 9), ema(close, 21), ema(close, 100)
+    rsi14 = rsi(close, 14)
+    i = len(df) - 1
+    price = float(close.iloc[i])
+    previous_close = float(close.iloc[i - 1])
+    e9, e21, e100 = float(ema9.iloc[i]), float(ema21.iloc[i]), float(ema100.iloc[i])
+    e9_prev, e21_prev = float(ema9.iloc[i - 1]), float(ema21.iloc[i - 1])
+    e100_prev = float(ema100.iloc[i - 3])
+    rsi_value = float(rsi14.iloc[i])
+
+    # A janela de referência termina na vela anterior: evita usar a própria
+    # vela de rompimento para definir a resistência/suporte.
+    lookback = 20
+    # Exclui as três velas mais recentes da faixa de referência. Assim,
+    # a confirmação permanece estável durante a janela de consenso 2-de-3
+    # do scanner, sem contar a vela avaliada como resistência/suporte.
+    reference_end = i - 2
+    reference_start = reference_end - lookback
+    prior_high = float(high.iloc[reference_start:reference_end].max())
+    prior_low = float(low.iloc[reference_start:reference_end].min())
+    bullish_breakout = price > prior_high
+    bearish_breakout = price < prior_low
+
+    ma_bull = e9 > e21 and e21 > e100 and e9 > e9_prev and e21 > e21_prev
+    ma_bear = e9 < e21 and e21 < e100 and e9 < e9_prev and e21 < e21_prev
+    # RSI confirma momentum, mas evita entradas já muito esticadas.
+    rsi_bull = 52.0 <= rsi_value <= 72.0
+    rsi_bear = 28.0 <= rsi_value <= 48.0
+
+    direction = "NEUTRO"
+    breakout = "NONE"
+    if bullish_breakout and ma_bull and rsi_bull:
+        direction, breakout = "CALL", "ROMPIMENTO_ALTA"
+    elif bearish_breakout and ma_bear and rsi_bear:
+        direction, breakout = "PUT", "ROMPIMENTO_BAIXA"
+
+    confirmations = sum((
+        bullish_breakout if direction == "CALL" else bearish_breakout if direction == "PUT" else False,
+        ma_bull if direction == "CALL" else ma_bear if direction == "PUT" else False,
+        rsi_bull if direction == "CALL" else rsi_bear if direction == "PUT" else False,
+    ))
+    breakout_distance = (
+        (price - prior_high) / max(abs(prior_high), 1e-12) * 10000
+        if direction == "CALL"
+        else (prior_low - price) / max(abs(prior_low), 1e-12) * 10000
+        if direction == "PUT"
+        else 0.0
+    )
+    confidence = (
+        min(95, 62 + int(min(max(breakout_distance, 0.0), 20) * 0.8)
+            + (8 if abs(e9 - e21) > 0 else 0)
+            + (5 if (58 <= rsi_value <= 68 if direction == "CALL"
+                     else 32 <= rsi_value <= 42) else 0))
+        if direction != "NEUTRO" else 0
+    )
+
+    indicators = {
+        "strategy_version": "BREAKOUT_MA_RSI_V1",
+        "breakout": breakout,
+        "breakout_lookback": lookback,
+        "breakout_resistance": round(prior_high, 8),
+        "breakout_support": round(prior_low, 8),
+        "breakout_distance_bps": round(breakout_distance, 2),
+        "ema9": round(e9, 8),
+        "ema21": round(e21, 8),
+        "ema100": round(e100, 8),
+        "ema_confirmation": "CALL" if ma_bull else "PUT" if ma_bear else "NEUTRO",
+        "ema100_direction": "CALL" if price > e100 and e100 > e100_prev
+                            else "PUT" if price < e100 and e100 < e100_prev else "NEUTRO",
+        "rsi": round(rsi_value, 2),
+        "rsi_period": 14,
+        "rsi_status": "COMPRA" if rsi_bull else "VENDA" if rsi_bear else "NEUTRO",
+        "rsi_overbought": 72,
+        "rsi_oversold": 28,
+        "entry_confirmations": int(confirmations),
+        "entry_filter_passed": direction in ("CALL", "PUT"),
+        "candidate_direction": direction,
+        "final_entry_confirmation": "APPROVED" if direction in ("CALL", "PUT") else "NO_CANDIDATE",
+        "final_entry_confirmation_passed": direction in ("CALL", "PUT"),
+        "final_entry_confirmation_reason": (
+            "ROMPIMENTO_MA_RSI_CONFIRMADOS" if direction in ("CALL", "PUT")
+            else "AGUARDANDO_ROMPIMENTO_COM_TENDENCIA_E_RSI_ALINHADOS"
+        ),
+        "entry_filter_reasons": [] if direction in ("CALL", "PUT") else [
+            "ROMPIMENTO_MA_RSI_NAO_ALINHADOS"
+        ],
+        "macd_status": "NAO_UTILIZADO",
+        "didi_status": "NAO_UTILIZADO",
+        "flow_direction": "NAO_UTILIZADO",
+        "signal_mode": "BREAKOUT" if direction in ("CALL", "PUT") else "NONE",
+        "brain_score": int(confidence),
+    }
+    return {
+        "ready": True,
+        "direction": direction,
+        "candidate_direction": direction,
+        "confidence": int(confidence),
+        "price": price,
+        "indicators": indicators,
+    }
+
+def _analyze_legacy_filters(candles: list[dict]) -> dict:
     if not isinstance(candles, (list, tuple)) or len(candles) < 100:
         return {"ready": False, "reason": "Candles insuficientes para EMA 100"}
 
@@ -1036,7 +1187,7 @@ def analyze_candles(candles: list[dict]) -> dict:
         and bullish_reversal_candle
     ):
         mean_reversion_confirmations = sum(
-            [macd_bull, rsi_value < 50, kdj_bull]
+            [macd_bull, rsi_value < 50, kdj_bull, ma_bull]
         )
         if mean_reversion_confirmations >= 2:
             mean_reversion_direction = "CALL"
@@ -1047,7 +1198,7 @@ def analyze_candles(candles: list[dict]) -> dict:
         and bearish_reversal_candle
     ):
         mean_reversion_confirmations = sum(
-            [macd_bear, rsi_value > 50, kdj_bear]
+            [macd_bear, rsi_value > 50, kdj_bear, ma_bear]
         )
         if mean_reversion_confirmations >= 2:
             mean_reversion_direction = "PUT"
@@ -1337,6 +1488,28 @@ def analyze_candles(candles: list[dict]) -> dict:
         "ema21": round(ma21_value, 6),
         "ema100": round(ma100_value, 6),
         "ema_confirmation": ema_direction,
+        "ema_confirmation_passed": bool(
+            ma_bull if candidate_direction == "CALL"
+            else ma_bear if candidate_direction == "PUT"
+            else False
+        ),
+        "macd_confirmation_passed": bool(
+            macd_bull if candidate_direction == "CALL"
+            else macd_bear if candidate_direction == "PUT"
+            else False
+        ),
+        "ema_macd_confirmation": {
+            "ema": bool(
+                ma_bull if candidate_direction == "CALL"
+                else ma_bear if candidate_direction == "PUT"
+                else False
+            ),
+            "macd": bool(
+                macd_bull if candidate_direction == "CALL"
+                else macd_bear if candidate_direction == "PUT"
+                else False
+            ),
+        },
         "ema100_direction": ema100_direction,
         "ema100_filter": ema100_direction,
         "kdj_k": round(k_now, 2),
@@ -1420,3 +1593,29 @@ def analyze_candles(candles: list[dict]) -> dict:
         "indicators": indicators,
     }
 
+
+
+
+def analyze_candles(candles: list[dict]) -> dict:
+    """Estratégia principal: rompimento, pullback e retorno à EMA 21.
+
+    As EMAs e o MACD são confirmações, não filtros obrigatórios de tendência
+    para definir o lado. A análise legada consolidada identifica o contexto,
+    inclui fluxo/estrutura/rompimentos e os setups de pullback e reversão à
+    média; os filtros clássicos continuam validando a entrada.
+    """
+    result = _analyze_legacy_filters(candles)
+    if not result.get("ready"):
+        return result
+
+    indicators = dict(result.get("indicators") or {})
+    indicators["strategy_version"] = "BREAKOUT_PULLBACK_MEAN_REVERSION_EMA_MACD_CONFIRM_V3"
+    indicators["primary_strategy"] = "BREAKOUT_PULLBACK_EMA21_MEAN_REVERSION"
+    indicators["ema_is_confirmation_not_direction_gate"] = True
+    indicators["macd_is_entry_confirmation"] = True
+    indicators["legacy_filters_active"] = True
+    indicators["entry_filter_reasons"] = list(
+        indicators.get("entry_filter_reasons") or []
+    )
+    result["indicators"] = indicators
+    return result
