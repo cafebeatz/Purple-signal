@@ -2269,6 +2269,11 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     ma21_previous_bar = float(ma21.iloc[ip])
     ema_gap_now = ma9_value - ma21_value
     ema_gap_previous = ma9_previous_bar - ma21_previous_bar
+    ema_gap_signed_atr = ema_gap_now / atr_value if atr_value > 0 else 0.0
+    ema_gap_expansion_atr = (
+        (abs(ema_gap_now) - abs(ema_gap_previous)) / atr_value
+        if atr_value > 0 else 0.0
+    )
     ma_bull = (
         ma9_value > ma21_value
         and ma9_value > ma9_previous_bar
@@ -2406,8 +2411,9 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     }
     flow_call_confirmations = sum(flow_call_conditions.values())
     flow_put_confirmations = sum(flow_put_conditions.values())
-    flow_call = flow_call_confirmations == 4
-    flow_put = flow_put_confirmations == 4
+    # Quatro leituras de fluxo passam a compor a confiança, não um veto.
+    flow_call = flow_call_confirmations >= 3
+    flow_put = flow_put_confirmations >= 3
 
     # Reversão antecipada: KDJ vira primeiro; RSI cruza 45/55;
     # EMA9 ainda preserva a ordem anterior; estrutura confirma a região.
@@ -2473,8 +2479,17 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         mean_reversion_confirmations = reversal_put_confirmations
         confirm_count = reversal_put_confirmations
     else:
-        direction = "NEUTRO"
-        confirm_count = 0
+        # Preserva a direção consensual como candidato de menor confiança
+        # quando não há setup completo de fluxo ou reversão.
+        if direction in ("CALL", "PUT"):
+            signal_mode = "FLOW_CONTEXT"
+            confirm_count = (
+                flow_call_confirmations if direction == "CALL"
+                else flow_put_confirmations
+            )
+        else:
+            direction = "NEUTRO"
+            confirm_count = 0
 
 
     diagnostics = _flow_diagnostics(df, atr_value)
@@ -2496,8 +2511,42 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     )
     brain_score = 0
     if direction != "NEUTRO":
-        brain_score = 35 + min(20, flow_strength // 3) + min(25, confirm_count * 5)
-        brain_score += 10 if adx_value >= 25 else (5 if adx_value >= 20 else 0)
+        brain_score = 30 + min(20, flow_strength // 3) + min(20, confirm_count * 4)
+
+        # ADX e volatilidade qualificam a confiança, sem anular a direção.
+        brain_score += (
+            6 if adx_value >= 25 else
+            3 if adx_value >= 20 else
+            1 if adx_value >= 12 else
+            -4
+        )
+        if volatility_too_low:
+            brain_score -= 3
+        if volatility_spike:
+            brain_score -= 5
+        if sideways:
+            brain_score -= 4
+
+        # Expansão do afastamento EMA 9/21 confirma aceleração na direção.
+        gap_aligned = ema_gap_signed_atr * (1 if direction == "CALL" else -1)
+        if gap_aligned > 0 and ema_gap_expansion_atr > 0.015:
+            brain_score += min(7, max(1, int(ema_gap_expansion_atr * 100)))
+        elif gap_aligned > 0 and ema_gap_expansion_atr < -0.015:
+            brain_score -= 3
+        else:
+            brain_score -= 2
+
+        # Corpo e sombras do candle entram como evidência direcional.
+        candle_balance = (
+            diagnostics["buyer_strength_score"] - diagnostics["seller_strength_score"]
+        ) * (1 if direction == "CALL" else -1)
+        if candle_balance >= 15:
+            brain_score += min(7, max(1, int(candle_balance / 10)))
+        elif candle_balance <= -15:
+            brain_score -= min(7, max(1, int(abs(candle_balance) / 10)))
+
+        # Confirmações adicionais aumentam a nota sem mínimo obrigatório.
+        brain_score += min(6, max(0, confirm_count * 2))
         brain_score += structure_bonus
         if market_structure["direction"] == direction:
             brain_score += 5
@@ -2511,9 +2560,8 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
             brain_score += 3
         brain_score = max(0, min(97, brain_score))
 
-        if absorption_conflict and brain_score < 65:
-            direction = "NEUTRO"
-            brain_score = 0
+        if absorption_conflict:
+            entry_context_warnings.append("ABSORCAO_CONTRA_DIRECAO_PENALIZADA")
 
     entry_filter_reasons = []
     if entry_conflict:
@@ -2532,15 +2580,13 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         direction_sign = 1.0 if direction == "CALL" else -1.0
 
         if confirm_count < 2:
-            entry_filter_reasons.append("CONFIRMACOES_INSUFICIENTES")
-
+            entry_context_warnings.append("POUCAS_CONFIRMACOES_PONTUAM_MENOS")
         if volatility_too_low:
-            entry_filter_reasons.append("VOLATILIDADE_BAIXA")
+            entry_context_warnings.append("VOLATILIDADE_BAIXA_PONTUADA")
         if volatility_spike:
-            entry_filter_reasons.append("PICO_DE_VOLATILIDADE")
-
+            entry_context_warnings.append("PICO_DE_VOLATILIDADE_PONTUADO")
         if adx_value < 12:
-            entry_filter_reasons.append("MERCADO_SEM_FORCA_MINIMA")
+            entry_context_warnings.append("ADX_FRACO_PONTUADO")
 
         if signal_mode == "MEAN_REVERSION":
             if trend_direction != direction:
@@ -2549,7 +2595,8 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
                 brain_score -= 5
                 entry_context_warnings.append("EMA100_CONTRARIA_A_REVERSAO")
             if flow * direction_sign <= -0.35:
-                entry_filter_reasons.append("FLUXO_FORTE_CONTRA_REVERSAO")
+                brain_score -= 8
+                entry_context_warnings.append("FLUXO_CONTRARIO_A_REVERSAO_PENALIZADO")
         else:
             if trend_direction != direction:
                 brain_score -= 8
@@ -2565,21 +2612,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
                 brain_score -= 3
                 entry_context_warnings.append("FLUXO_SEM_MAIORIA_DIRECIONAL")
 
-        if sideways:
-            brain_score -= 8
-            entry_context_warnings.append("ADX_EM_FAIXA_LATERAL")
-
         brain_score = max(0, min(97, brain_score))
-        minimum_score = 58 if sideways else 52
-        minimum_confirms = 3 if sideways else 2
-        if confirm_count < minimum_confirms:
-            entry_filter_reasons.append("CONFIRMACOES_INSUFICIENTES_PARA_ADX")
-        if brain_score < minimum_score:
-            entry_filter_reasons.append("PONTUACAO_ABAIXO_DO_MINIMO")
-
-        if entry_filter_reasons:
-            direction = "NEUTRO"
-            brain_score = 0
 
     candidate_direction = direction
     final_confirmation_status = "NOT_REQUIRED"
@@ -2682,7 +2715,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     )
 
     indicators = {
-        "strategy_version": "V5_MODIFIED_DIDI_TRIGGER_ONLY",
+        "strategy_version": "V6_SOFT_STRENGTH_SCORING",
         "price_action_pattern": advanced_structure["price_action_pattern"],
         "price_action_direction": advanced_structure["price_action_direction"],
         "bos_choch": advanced_structure["bos_choch"],
@@ -2736,6 +2769,13 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         "entry_filter_reasons": entry_filter_reasons,
         "entry_context_warnings": entry_context_warnings,
         "ema_spread_atr": round(ema_spread_atr, 3),
+        "ema_gap_signed_atr": round(ema_gap_signed_atr, 4),
+        "ema_gap_expansion_atr": round(ema_gap_expansion_atr, 4),
+        "ema_gap_expanding": bool(ema_gap_expansion_atr > 0.015),
+        "candle_directional_balance": int(
+            diagnostics["buyer_strength_score"] - diagnostics["seller_strength_score"]
+        ),
+        "strength_inputs_are_soft_scores": True,
         "ema_slope_atr": round(ema_slope_atr, 3),
         "ema9": round(ma9_value, 6),
         "ema21": round(ma21_value, 6),
