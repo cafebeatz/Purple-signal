@@ -1,6 +1,3 @@
-Ajustei o código para que o motor de análise da Purple Signal v5 exija a confluência estrita entre os extremos do RSI e os cruzamentos do KDJ.
-Dessa forma, se o RSI estiver em sobrecompra (igual ou maior que 90) e o KDJ confirmar um cruzamento de baixa (linha J cruzando para baixo da linha AD), o sistema forçará uma ordem de venda (PUT). O inverso ocorre para compras, bloqueando entradas sem essa confirmação dupla para evitar operações contra a exaustão do mercado.
-Aqui está a versão reescrita do arquivo strategy.py:
 import numpy as np
 import pandas as pd
 
