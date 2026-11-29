@@ -518,6 +518,19 @@ async def _record_quantum_brain_outcome(sig: dict, result: str) -> None:
         return
 
 
+def _mark_order_blocked(doc: dict, code: str, message: str, amount: float | None = None) -> None:
+    """Preserva no sinal a causa exata de um bloqueio antes do envio."""
+    trade = {
+        "order_id": None,
+        "amount": amount,
+        "status": "BLOQUEADA",
+        "error_code": code,
+        "error": str(message)[:300],
+        "profit": None,
+    }
+    doc["trade"] = trade
+
+
 async def _auto_trade(
     user_id: str,
     state: dict,
@@ -545,12 +558,15 @@ async def _auto_trade_locked(
 ) -> bool:
     """Executa ordem somente após autorização manual ou modo automático autenticado."""
     if not state.get("auto_trade") and not manual_confirmation:
+        _mark_order_blocked(doc, "AUTO_TRADE_DESLIGADO", "Modo automático está desligado.")
         return False
     if state.get("paused"):
         state["message"] = "Robô pausado: nenhuma nova ordem será enviada."
+        _mark_order_blocked(doc, "ROBO_PAUSADO", state["message"])
         return False
     if not session.connected:
         state["message"] = "Ordem bloqueada: corretora desconectada."
+        _mark_order_blocked(doc, "CORRETORA_DESCONECTADA", state["message"])
         return False
 
     # Uma única ordem automática/manual pode permanecer aberta por usuário.
@@ -578,27 +594,33 @@ async def _auto_trade_locked(
             "Entrada bloqueada: já existe uma ordem em aberto. "
             "A próxima só será liberada após a liquidação da ordem atual."
         )
+        _mark_order_blocked(doc, "ORDEM_ANTERIOR_ABERTA", state["message"])
         return False
 
     await _refresh_risk_state(user_id)
     if state.get("risk_halted"):
         state["message"] = "Ordem bloqueada pela proteção diária: " + state["risk_reason"]
+        _mark_order_blocked(doc, "PROTECAO_DIARIA", state["message"])
         return False
 
     if doc.get("asset") not in session.assets:
         state["message"] = "Ordem bloqueada: ativo não confirmado na lista da corretora."
+        _mark_order_blocked(doc, "ATIVO_NAO_CONFIRMADO", state["message"])
         return False
     expected_market = market_type_for_asset(doc.get("asset", ""))
     if doc.get("market_type", expected_market) != expected_market:
         state["message"] = "Ordem bloqueada: identificação do mercado não corresponde ao ativo."
+        _mark_order_blocked(doc, "MERCADO_INCONSISTENTE", state["message"])
         return False
 
     amount = float(doc.get("trade_amount") or state["amount"])
     if amount < 1 or amount > 10000:
         state["message"] = "Ordem bloqueada: valor fora do limite permitido."
+        _mark_order_blocked(doc, "VALOR_FORA_LIMITE", state["message"], amount)
         return False
     if amount > float(session.balance or 0):
         state["message"] = "Ordem bloqueada: saldo insuficiente."
+        _mark_order_blocked(doc, "SALDO_INSUFICIENTE", state["message"], amount)
         return False
 
     try:
@@ -633,17 +655,26 @@ async def _auto_trade_locked(
         state["message"] = str(exc)
         logger.error("Envio indeterminado user=%s signal=%s asset=%s", user_id, doc.get("id"), doc.get("asset"))
         return False
-    except ConnectionError:
-        raise
+    except ConnectionError as exc:
+        doc["trade"] = {
+            "order_id": None, "amount": amount, "status": "ERRO_CONEXAO",
+            "error_code": "CONEXAO_CORRETORA", "error": str(exc)[:300], "profit": None,
+        }
+        state["message"] = f"Falha de conexão ao enviar ordem: {str(exc)[:160]}"
+        logger.exception("Falha de conexão no envio user=%s signal=%s asset=%s", user_id, doc.get("id"), doc.get("asset"))
+        return False
     except Exception as exc:  # noqa: BLE001
         doc["trade"] = {
             "order_id": None,
             "amount": amount,
-            "status": "ERRO",
-            "error": str(exc)[:200],
+            "status": "ERRO_ENVIO",
+            "error_code": "RECUSA_OU_ERRO_API",
+            "error": f"{type(exc).__name__}: {exc}"[:300],
             "profit": None,
         }
-        state["message"] = f"Falha na entrada automática: {str(exc)[:120]}"
+        state["message"] = f"Falha na entrada automática: {type(exc).__name__}: {str(exc)[:160]}"
+        logger.exception("Falha ao enviar ordem user=%s signal=%s asset=%s direction=%s amount=%.2f",
+                         user_id, doc.get("id"), doc.get("asset"), doc.get("direction"), amount)
         return False
 
 
