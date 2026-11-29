@@ -628,19 +628,45 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
   function tradeExecutionLabel(item){
     const trade=item?.trade||{};
     const status=String(trade.status||'').toUpperCase();
+    const approval=String(item?.approval_status||'').toUpperCase();
     const orderId=trade.order_id;
     if(orderId!==undefined&&orderId!==null&&String(orderId).trim()!==''){
-      return `${status||'ABERTA'} · #${String(orderId)}`;
+      return `${status==='FECHADA'?'FECHADA':'ORDEM ABERTA'} · #${String(orderId)}`;
     }
-    if(status==='ERRO')return `ERRO · ${String(trade.error||'falha ao enviar')}`;
-    if(status==='ABERTA')return 'ABERTA · ID não retornado';
-    if(status==='FECHADA')return 'FECHADA · ID não retornado';
+    if(status==='ENVIO_INDETERMINADO'||approval==='ENVIO_INDETERMINADO'){
+      return 'ENVIO EM CONFIRMAÇÃO · não repetir automaticamente';
+    }
+    if(status==='BLOQUEADA')return `NÃO ABERTA · ${String(trade.error_code||'BLOQUEADA')}`;
+    if(['ERRO_CONEXAO','ERRO_ENVIO','ERRO'].includes(status)){
+      return `FALHA AO ABRIR · ${String(trade.error||status)}`;
+    }
+    if(['AGUARDANDO_REAVALIACAO','AGUARDANDO_CONFIRMACAO'].includes(approval)){
+      return 'ANALISANDO · ainda sem ordem';
+    }
+    if(['EXECUTANDO','EXECUTANDO_REAVALIACAO'].includes(approval)){
+      return 'ENVIANDO · aguardando retorno da corretora';
+    }
+    if(status==='FECHADA')return 'FECHADA · identificador não retornado';
     return 'SEM ORDEM';
+  }
+  function resultLabel(item){
+    const trade=item?.trade||{};
+    const status=String(trade.status||'').toUpperCase();
+    const approval=String(item?.approval_status||'').toUpperCase();
+    const result=String(item?.result??item?.status??'PENDENTE').toUpperCase();
+    if(trade.order_id!==undefined&&trade.order_id!==null&&String(trade.order_id).trim()!==''){
+      return status==='FECHADA'?(result==='PENDENTE'?'ORDEM FECHADA':'RESULTADO '+result):'ORDEM ABERTA';
+    }
+    if(status==='ENVIO_INDETERMINADO'||approval==='ENVIO_INDETERMINADO')return 'ENVIO EM CONFIRMAÇÃO';
+    if(status==='BLOQUEADA')return 'NÃO ABERTA · BLOQUEADA';
+    if(['ERRO_CONEXAO','ERRO_ENVIO','ERRO'].includes(status)||result==='FALHA')return 'FALHA AO ABRIR';
+    if(['AGUARDANDO_REAVALIACAO','AGUARDANDO_CONFIRMACAO','EXECUTANDO','EXECUTANDO_REAVALIACAO'].includes(approval)||result==='PENDENTE')return 'ANALISANDO';
+    return result;
   }
   function resultClass(value){
     const result=String(value||'PENDENTE').toUpperCase();
-    if(result==='WIN'||result==='WON'||result==='GAIN')return 'text-emerald-300';
-    if(result==='LOSS'||result==='LOST')return 'text-rose-300';
+    if(result==='WIN'||result==='WON'||result==='GAIN'||result==='ORDEM ABERTA')return 'text-emerald-300';
+    if(result==='LOSS'||result==='LOST'||result==='FALHA AO ABRIR'||result.startsWith('NÃO ABERTA'))return 'text-rose-300';
     return 'text-amber-200';
   }
   async function refreshHistory(){
@@ -650,7 +676,7 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
       $('history-stats').textContent=data.stats?`${data.stats.wins??0} vitórias · ${data.stats.losses??0} perdas · ${fmt(data.stats.winrate??0,1)}% acerto · lucro ${fmt(data.stats.profit??0,2)}`:'';
       if(!items.length){$('history-body').innerHTML='<tr><td colspan="7" class="skeleton">Ainda não há sinais registrados no servidor.</td></tr>';drawMarketChart();return}
       $('history-body').innerHTML=items.map(x=>{
-        const result=String(x.result??x.status??'PENDENTE').toUpperCase();
+        const result=resultLabel(x);
         const execution=tradeExecutionLabel(x);
         const profit=x.profit??x.trade?.profit;
         return `<tr><td>${escapeHtml(dateFmt(x.ts??x.created_at??x.timestamp??x.time))}</td><td>${escapeHtml(getAsset(x))}</td><td class="${directionClass(x.direction??x.action)}">${escapeHtml(directionLabel(x.direction??x.action))}</td><td>${x.confidence==null?'—':escapeHtml(x.confidence)+'%'}</td><td class="${resultClass(result)}">${escapeHtml(result)}</td><td>${escapeHtml(execution)}</td><td>${profit==null?'—':escapeHtml(fmt(profit,2))}</td></tr>`;
