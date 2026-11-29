@@ -46,6 +46,7 @@ from broker import (
     SIM_PAYOUT,
     TIMEFRAME_SECONDS,
     BrokerSession,
+    OrderSubmissionUnknown,
     market_type_for_asset,
     is_crypto_asset,
     check_trade,
@@ -564,6 +565,7 @@ async def _auto_trade_locked(
                 "$in": [
                     "EXECUTANDO",
                     "EXECUTANDO_REAVALIACAO",
+                    "ENVIO_INDETERMINADO",
                     "AUTOMATICO_ENVIADO",
                     "CONFIRMADO",
                 ]
@@ -618,6 +620,19 @@ async def _auto_trade_locked(
             f"{doc['direction']} {session.currency} {amount:.2f}"
         )
         return True
+    except OrderSubmissionUnknown as exc:
+        # Mantém o estado bloqueante: não sabemos se a corretora aceitou a ordem.
+        # A reconciliação deve ocorrer antes de qualquer nova tentativa.
+        doc["trade"] = {
+            "order_id": None,
+            "amount": amount,
+            "status": "ENVIO_INDETERMINADO",
+            "error": str(exc)[:300],
+            "profit": None,
+        }
+        state["message"] = str(exc)
+        logger.error("Envio indeterminado user=%s signal=%s asset=%s", user_id, doc.get("id"), doc.get("asset"))
+        return False
     except ConnectionError:
         raise
     except Exception as exc:  # noqa: BLE001
@@ -815,8 +830,8 @@ async def _process_delayed_entries(user_id: str, state: dict, session: BrokerSes
             {"id": doc["id"], "user_id": user_id, "approval_status": "EXECUTANDO_REAVALIACAO"},
             {"$set": {
                 "trade": doc.get("trade"),
-                "approval_status": "AUTOMATICO_ENVIADO" if sent else "FALHA",
-                "result": "PENDENTE" if sent else "FALHA",
+                "approval_status": ("AUTOMATICO_ENVIADO" if sent else "ENVIO_INDETERMINADO" if (doc.get("trade") or {}).get("status") == "ENVIO_INDETERMINADO" else "FALHA"),
+                "result": "PENDENTE" if sent or (doc.get("trade") or {}).get("status") == "ENVIO_INDETERMINADO" else "FALHA",
                 "entry_review": review,
                 "expires_at": doc["expires_at"],
                 "settled_at": None if sent else iso_now(),
@@ -925,7 +940,7 @@ async def _process_gale_pending(user_id: str, state: dict, session: BrokerSessio
         {"$set": {
             "trade": doc.get("trade"),
             "approval_status": "AUTOMATICO_ENVIADO" if sent else "FALHA",
-            "result": "PENDENTE" if sent else "FALHA",
+            "result": "PENDENTE" if sent or (doc.get("trade") or {}).get("status") == "ENVIO_INDETERMINADO" else "FALHA",
             "settled_at": None if sent else iso_now(),
             "entry_review": doc.get("entry_review"),
         }},
@@ -1400,7 +1415,9 @@ async def _scan_loop(user_id: str) -> None:
                                             (doc.get("trade") or {}).get("amount")
                                         ),
                                         "approval_status": (
-                                            "AUTOMATICO_ENVIADO" if sent else "FALHA"
+                                            "AUTOMATICO_ENVIADO" if sent else
+                                            "ENVIO_INDETERMINADO" if (doc.get("trade") or {}).get("status") == "ENVIO_INDETERMINADO" else
+                                            "FALHA"
                                         ),
                                         "entry_review": review,
                                         "result": "PENDENTE" if sent else "FALHA",
