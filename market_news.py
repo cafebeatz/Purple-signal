@@ -1,153 +1,172 @@
-"""Fontes externas de notícias Forex e calendário econômico do Purple Signal.
-Somente leitura: não acessa corretoras nem envia ordens.
-Configure FMP_API_KEY no ambiente do servidor. Respostas sem chave são
-marcadas como indisponíveis; nunca são substituídas por dados fictícios.
+"""Market News sem API key: calendário público Forex Factory + notícias RSS.
+Fontes externas somente para leitura. Sem dados inventados e sem dependência de FMP.
+O calendário público do Forex Factory é consultado no máximo uma vez por hora
+(respeitando o limite publicado pelo provedor) e notícias RSS são armazenadas em cache.
 """
 from __future__ import annotations
 
 import json
 import os
 import time
-from datetime import datetime, timedelta, timezone
-from urllib.parse import urlencode
+import xml.etree.ElementTree as ET
+from datetime import datetime, timezone
+from urllib.parse import quote_plus
 from urllib.request import Request, urlopen
 
-BASE_URL = "https://financialmodelingprep.com/stable"
-PAIR_CODES = {
-    "EURUSD": ("EURUSD", ["US", "DE"]),
-    "GBPUSD": ("GBPUSD", ["US", "GB"]),
-    "USDJPY": ("USDJPY", ["US", "JP"]),
-    "AUDUSD": ("AUDUSD", ["US", "AU"]),
-    "USDCAD": ("USDCAD", ["US", "CA"]),
-    "USDCHF": ("USDCHF", ["US", "CH"]),
-    "NZDUSD": ("NZDUSD", ["US", "NZ"]),
-    "EURJPY": ("EURJPY", ["DE", "JP"]),
-    "EURGBP": ("EURGBP", ["DE", "GB"]),
-    "GBPJPY": ("GBPJPY", ["GB", "JP"]),
+CALENDAR_URL = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
+NEWS_FEEDS = [
+    ("CNBC", "https://www.cnbc.com/id/100003114/device/rss/rss.html"),
+    ("MarketWatch", "https://feeds.marketwatch.com/marketwatch/topstories"),
+    ("Google News - Forex", "https://news.google.com/rss/search?q=forex+OR+foreign+exchange+OR+currency+markets&hl=en-US&gl=US&ceid=US:en"),
+    ("Google News - Economia", "https://news.google.com/rss/search?q=economic+data+OR+central+bank+OR+interest+rates+OR+inflation&hl=en-US&gl=US&ceid=US:en"),
+]
+PAIR_CURRENCIES = {
+    "EURUSD": {"EUR", "USD"}, "GBPUSD": {"GBP", "USD"},
+    "USDJPY": {"USD", "JPY"}, "AUDUSD": {"AUD", "USD"},
+    "USDCAD": {"USD", "CAD"}, "USDCHF": {"USD", "CHF"},
+    "NZDUSD": {"NZD", "USD"}, "EURJPY": {"EUR", "JPY"},
+    "EURGBP": {"EUR", "GBP"}, "GBPJPY": {"GBP", "JPY"},
 }
 _CACHE: dict[str, tuple[float, dict]] = {}
-CACHE_SECONDS = 300
+_CALENDAR_CACHE: tuple[float, list] | None = None
+NEWS_CACHE_SECONDS = 600
+CALENDAR_CACHE_SECONDS = 3600
 
 
-def _get_json(path: str, params: dict, api_key: str):
-    query = dict(params)
-    query["apikey"] = api_key
-    url = f"{BASE_URL}/{path}?{urlencode(query)}"
-    req = Request(url, headers={"Accept": "application/json", "User-Agent": "PurpleSignal/1.0"})
-    with urlopen(req, timeout=12) as response:
-        return json.loads(response.read().decode("utf-8"))
+def _fetch(url: str, timeout: int = 15):
+    req = Request(url, headers={
+        "Accept": "application/json, application/rss+xml, application/xml, text/xml, */*",
+        "User-Agent": "Mozilla/5.0 (compatible; PurpleSignal/1.0; +https://github.com/cafebeatz/Purple-signal)",
+    })
+    with urlopen(req, timeout=timeout) as response:
+        return response.read()
 
 
-def _date_text(value):
-    return str(value or "")
+def _text(value) -> str:
+    return str(value or "").strip()
 
 
-def _news(pair: str, key: str):
-    params = {"page": 0, "limit": 30}
-    if pair != "ALL":
-        params["symbols"] = PAIR_CODES[pair][0]
-        path = "news/forex"
-    else:
-        path = "news/forex-latest"
-    raw = _get_json(path, params, key)
-    if not isinstance(raw, list):
-        raise ValueError("Formato inesperado na resposta de notícias.")
-    items = []
-    for row in raw:
-        symbol = str(row.get("symbol") or "").upper()
-        if pair != "ALL" and symbol and symbol not in (pair, pair + "-OTC"):
+def _rss_items(url: str, source: str) -> list[dict]:
+    root = ET.fromstring(_fetch(url))
+    results = []
+    for node in root.findall(".//item"):
+        title = _text(node.findtext("title"))
+        if not title:
             continue
-        items.append({
-            "title": row.get("title") or "Sem título",
-            "summary": row.get("text") or row.get("snippet") or "",
-            "source": row.get("publisher") or row.get("site") or "FMP",
-            "published_at": _date_text(row.get("publishedDate")),
-            "url": row.get("url") or "",
-            "pair": symbol or pair,
+        description = _text(node.findtext("description"))
+        # RSS descriptions frequently contain HTML; the UI escapes all text.
+        link = _text(node.findtext("link"))
+        published = _text(node.findtext("pubDate"))
+        results.append({
+            "title": title, "summary": description, "source": source,
+            "published_at": published, "url": link, "pair": "Forex / Macro",
         })
-    return items
+    return results
 
 
-def _calendar(pair: str, key: str):
-    now = datetime.now(timezone.utc)
-    params = {
-        "from": now.date().isoformat(),
-        "to": (now + timedelta(days=7)).date().isoformat(),
-    }
-    # O calendário FMP filtra por país; para ALL consultamos os principais
-    # países das moedas cobertas pelo painel. Uma consulta por país evita
-    # depender de um filtro de moeda que o endpoint não documenta.
-    countries = sorted({c for p in PAIR_CODES.values() for c in p[1]}) if pair == "ALL" else PAIR_CODES[pair][1]
-    rows = []
-    for country in countries:
-        data = _get_json("economic-calendar", {**params, "country": country}, key)
-        if isinstance(data, list):
-            rows.extend(data)
-    events, seen = [], set()
-    for row in rows:
-        identity = (row.get("date"), row.get("country"), row.get("event"))
-        if identity in seen:
-            continue
-        seen.add(identity)
-        events.append({
-            "date": _date_text(row.get("date")),
-            "country": row.get("country") or "",
-            "currency": row.get("currency") or "",
-            "event": row.get("event") or "Evento econômico",
-            "impact": row.get("impact") or "Não informado",
-            "previous": row.get("previous"),
-            "estimate": row.get("estimate"),
-            "actual": row.get("actual"),
-            "source": "Financial Modeling Prep",
-        })
-    events.sort(key=lambda x: x["date"])
-    return events
+def _news(pair: str) -> tuple[list[dict], list[str]]:
+    items, errors = [], []
+    for source, url in NEWS_FEEDS:
+        try:
+            items.extend(_rss_items(url, source))
+        except Exception as exc:
+            errors.append(f"{source}: {str(exc)[:140]}")
+    # Remove duplicate headlines while retaining the first source encountered.
+    unique, seen = [], set()
+    for item in items:
+        key = item["title"].casefold()
+        if key not in seen:
+            seen.add(key)
+            unique.append(item)
+    return unique[:50], errors
+
+
+def _impact(value) -> str:
+    raw = _text(value).lower()
+    if "high" in raw or "alto" in raw:
+        return "Alto"
+    if "medium" in raw or "moderate" in raw or "médio" in raw:
+        return "Médio"
+    if "low" in raw or "baixo" in raw:
+        return "Baixo"
+    if "holiday" in raw:
+        return "Feriado"
+    return _text(value) or "Não informado"
+
+
+def _load_calendar() -> tuple[list[dict], str | None]:
+    global _CALENDAR_CACHE
+    now = time.time()
+    if _CALENDAR_CACHE and now - _CALENDAR_CACHE[0] < CALENDAR_CACHE_SECONDS:
+        return list(_CALENDAR_CACHE[1]), None
+    try:
+        raw = json.loads(_fetch(CALENDAR_URL).decode("utf-8-sig"))
+        if not isinstance(raw, list):
+            raise ValueError("Formato inesperado no calendário público.")
+        events = []
+        for row in raw:
+            if not isinstance(row, dict):
+                continue
+            title = _text(row.get("title") or row.get("event"))
+            date = _text(row.get("date") or row.get("datetime"))
+            currency = _text(row.get("currency"))
+            if not title or not date:
+                continue
+            events.append({
+                "date": date, "country": currency, "currency": currency,
+                "event": title, "impact": _impact(row.get("impact")),
+                "previous": row.get("previous"), "estimate": row.get("forecast") or row.get("estimate"),
+                "actual": row.get("actual"), "source": "Forex Factory (calendário público)",
+            })
+        events.sort(key=lambda event: event["date"])
+        _CALENDAR_CACHE = (now, events)
+        return events, None
+    except Exception as exc:
+        # Serve stale cache if the upstream temporarily fails; never invent events.
+        if _CALENDAR_CACHE:
+            return list(_CALENDAR_CACHE[1]), f"Calendário atualizado anteriormente; fonte temporariamente indisponível: {str(exc)[:140]}"
+        return [], f"Calendário público indisponível: {str(exc)[:180]}"
 
 
 def get_market_news(pair: str = "ALL", broker: str | None = None) -> dict:
     normalized = (pair or "ALL").upper().replace("/", "").replace("-OTC", "")
-    if normalized != "ALL" and normalized not in PAIR_CODES:
+    if normalized != "ALL" and normalized not in PAIR_CURRENCIES:
         return {"ok": False, "status": "invalid_pair", "message": "Par não suportado.", "pair": normalized, "items": [], "events": []}
-    cache_key = normalized
-    cached = _CACHE.get(cache_key)
-    if cached and time.time() - cached[0] < CACHE_SECONDS:
+    cached = _CACHE.get(normalized)
+    if cached and time.time() - cached[0] < NEWS_CACHE_SECONDS:
         result = dict(cached[1])
         result["cached"] = True
         result["checked_at"] = datetime.now(timezone.utc).isoformat()
         return result
 
-    key = os.getenv("FMP_API_KEY", "").strip()
-    checked = datetime.now(timezone.utc).isoformat()
-    if not key:
-        return {
-            "ok": False, "status": "configuration_required", "provider": "Financial Modeling Prep",
-            "message": "Configure FMP_API_KEY nas variáveis de ambiente do servidor para ativar notícias Forex e calendário econômico. Nenhum dado foi simulado.",
-            "pair": normalized, "items": [], "events": [], "checked_at": checked,
-            "read_only": True, "cached": False,
-        }
-
+    items, news_errors = _news(normalized)
+    events, calendar_error = _load_calendar()
+    if normalized != "ALL":
+        currencies = PAIR_CURRENCIES[normalized]
+        events = [event for event in events if event["currency"].upper() in currencies]
+    errors = news_errors + ([calendar_error] if calendar_error else [])
+    news_ok = bool(items)
+    calendar_ok = bool(events) or calendar_error is None
+    if news_ok and calendar_ok:
+        status = "available"
+    elif news_ok or events:
+        status = "partial"
+    else:
+        status = "unavailable"
     result = {
-        "ok": True, "status": "partial", "provider": "Financial Modeling Prep",
-        "message": "Fontes externas consultadas. Confira a origem e o horário de cada registro.",
-        "pair": normalized, "items": [], "events": [], "errors": [],
-        "checked_at": checked, "read_only": True, "cached": False,
+        "ok": status in ("available", "partial"),
+        "status": status,
+        "provider": "Fontes públicas (RSS + Forex Factory)",
+        "message": (
+            "Dados públicos carregados sem API key. Horários e impactos são os informados pelas fontes."
+            if status != "unavailable" else
+            "As fontes públicas não responderam nesta consulta. Tente novamente mais tarde."
+        ),
+        "pair": normalized, "items": items, "events": events,
+        "news_status": "available" if news_ok else "unavailable",
+        "calendar_status": "available" if calendar_ok and events else ("empty" if calendar_ok else "unavailable"),
+        "checked_at": datetime.now(timezone.utc).isoformat(),
+        "read_only": True, "cached": False, "errors": errors,
     }
-    try:
-        result["items"] = _news(normalized, key)
-        result["news_status"] = "available"
-    except Exception as exc:
-        result["news_status"] = "unavailable"
-        result["errors"].append("Notícias: " + str(exc)[:220])
-    try:
-        result["events"] = _calendar(normalized, key)
-        result["calendar_status"] = "available"
-    except Exception as exc:
-        result["calendar_status"] = "unavailable"
-        result["errors"].append("Calendário: " + str(exc)[:220])
-    if result.get("news_status") == "available" and result.get("calendar_status") == "available":
-        result["status"] = "available"
-    elif not result["items"] and not result["events"]:
-        result["status"] = "unavailable"
-        result["message"] = "As fontes externas não retornaram dados nesta consulta. Tente novamente mais tarde."
-    _CACHE[cache_key] = (time.time(), dict(result))
+    _CACHE[normalized] = (time.time(), dict(result))
     return result
