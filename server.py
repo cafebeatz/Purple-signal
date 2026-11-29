@@ -454,7 +454,7 @@ def _signal_doc(
         # O sinal automático ainda não é uma ordem. Reserva tempo para a
         # reavaliação pré-entrada; o vencimento real é redefinido ao enviar.
         "expires_at": (now + timedelta(
-            seconds=TIMEFRAME_SECONDS[tf] * (3 if state.get("auto_trade") else 1)
+            seconds=TIMEFRAME_SECONDS[tf]
         )).isoformat(),
         "result": "PENDENTE",
         "approval_status": "AGUARDANDO_REAVALIACAO" if state.get("auto_trade") else "AGUARDANDO_CONFIRMACAO",
@@ -701,11 +701,7 @@ async def _process_delayed_entries(user_id: str, state: dict, session: BrokerSes
 
     for doc in waiting:
         asset = doc.get("asset")
-        candles = (
-            state.get("live_candles", {}).get(asset)
-            or state.get("candles", {}).get(asset)
-            or []
-        )
+        candles = state.get("live_candles", {}).get(asset) or []
         if len(candles) < 102:
             continue
 
@@ -939,8 +935,17 @@ async def _settle_pending(user_id: str, session: BrokerSession) -> None:
     """Liquida sinais vencidos; ordens reais usam o resultado informado pela corretora."""
     now = utc_now()
     await db.signals.update_many(
-        {"user_id": user_id, "result": "PENDENTE", "approval_status": "AGUARDANDO_CONFIRMACAO", "expires_at": {"$lte": now.isoformat()}},
-        {"$set": {"result": "EXPIRADO", "approval_status": "EXPIRADO", "settled_at": now.isoformat()}},
+        {
+            "user_id": user_id,
+            "result": "PENDENTE",
+            "approval_status": {"$in": ["AGUARDANDO_CONFIRMACAO", "AGUARDANDO_REAVALIACAO"]},
+            "expires_at": {"$lte": now.isoformat()},
+        },
+        {"$set": {
+            "result": "EXPIRADO",
+            "approval_status": "EXPIRADO",
+            "settled_at": now.isoformat(),
+        }},
     )
     pending = await db.signals.find(
         {
@@ -1241,7 +1246,8 @@ async def _scan_loop(user_id: str) -> None:
                         final_status = str(indicators.get("final_entry_confirmation", "")).upper()
                         final_passed = bool(indicators.get("final_entry_confirmation_passed"))
                         is_confirmed = (
-                            is_ready
+                            live_candle_used
+                            and is_ready
                             and direction in {"CALL", "PUT"}
                             and final_passed
                             and final_status in {"APPROVED", "CONFIRMED_AFTER_OPPOSING_FORCE"}
@@ -1256,7 +1262,8 @@ async def _scan_loop(user_id: str) -> None:
                             ),
                             "signal_ready": is_confirmed,
                             "status": (
-                                "CONFIRMADO_INTRABAR" if is_confirmed and live_candle_used
+                                "CONFIRMADO_INTRABAR" if is_confirmed
+                                else "AGUARDANDO_VELA_EM_FORMACAO" if is_ready and not live_candle_used
                                 else "AGUARDANDO_CONFIRMACAO_FINAL" if is_ready
                                 else "AGUARDANDO_DADOS"
                             ),
