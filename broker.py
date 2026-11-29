@@ -15,6 +15,12 @@ from typing import Optional, Callable, Awaitable
 import numpy as np
 from broker_worker import worker_main
 logger = logging.getLogger(__name__)
+
+
+class OrderSubmissionUnknown(TimeoutError):
+    """Timeout após envio: a corretora pode ter aceitado a ordem sem resposta."""
+
+
 _CTX = mp.get_context("spawn")
 DEFAULT_ASSETS = [
     "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD",
@@ -278,8 +284,14 @@ async def place_trade(session: BrokerSession, asset: str, direction: str, amount
         session.balance = round(session.balance - amount, 2)
         return f"SIM-{uuid.uuid4().hex[:10]}"
     minutes = TIMEFRAME_SECONDS[timeframe] // 60
-    res = await _call(session, {"op": "buy", "asset": asset, "action": direction.lower(),
-                                "amount": amount, "minutes": minutes}, timeout=20.0)
+    try:
+        res = await _call(session, {"op": "buy", "asset": asset, "action": direction.lower(),
+                                    "amount": amount, "minutes": minutes}, timeout=20.0)
+    except TimeoutError as exc:
+        # Nunca tratar timeout de envio como rejeição: a corretora pode ter aceitado.
+        raise OrderSubmissionUnknown(
+            "ENVIO_INDETERMINADO: timeout após transmitir a ordem; verifique a corretora antes de tentar novamente."
+        ) from exc
     if not res.get("ok"):
         raise ValueError(res.get("error") or "Ordem recusada")
     return str(res["order_id"])
