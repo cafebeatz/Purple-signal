@@ -2002,21 +2002,18 @@ async def confirm_signal(signal_id: str, user=Depends(get_current_user)):
     )
     if not pending_doc:
         raise HTTPException(status_code=409, detail="Sinal não está mais aguardando confirmação ou já foi processado.")
-    manual_candles = state.get("candles", {}).get(pending_doc.get("asset")) or []
-    signal_ts = int((pending_doc.get("entry_review") or {}).get("signal_candle_ts") or pending_doc.get("candle_ts") or 0)
-    if len(manual_candles) < 102 or not any(int(c.get("ts", 0)) > signal_ts for c in manual_candles):
-        raise HTTPException(status_code=409, detail="A confirmação final ainda precisa de um novo candle fechado.")
-    manual_analysis = _analyze_last_three_closed(manual_candles)
-    manual_indicators = manual_analysis.get("indicators") or {}
+    # O sinal só chega a esta fila se a análise intrabar já o marcou como
+    # aprovado. Na confirmação semiautomática, validamos esse snapshot do sinal
+    # encontrado; não exigimos um candle futuro que poderia vencer a janela M1.
+    manual_indicators = pending_doc.get("indicators") or {}
     manual_status = str(manual_indicators.get("final_entry_confirmation", "NO_CANDIDATE")).upper()
-    manual_direction = str(manual_analysis.get("direction", "NEUTRO")).upper()
+    manual_direction = str(pending_doc.get("direction", "NEUTRO")).upper()
     if not (
-        manual_analysis.get("ready")
-        and manual_direction in {"CALL", "PUT"}
+        manual_direction in {"CALL", "PUT"}
         and bool(manual_indicators.get("final_entry_confirmation_passed"))
         and manual_status in {"APPROVED", "CONFIRMED_AFTER_OPPOSING_FORCE"}
     ):
-        raise HTTPException(status_code=409, detail="Confirmação final em WAIT ou sem consenso. Aguarde um novo candle fechado.")
+        raise HTTPException(status_code=409, detail="O sinal não possui confirmação técnica aprovada. Aguarde um novo sinal.");
 
     claimed = await db.signals.update_one(
         {"id": signal_id, "user_id": user_id, "result": "PENDENTE", "approval_status": "AGUARDANDO_CONFIRMACAO", "expires_at": {"$gt": iso_now()}},
@@ -2027,8 +2024,6 @@ async def confirm_signal(signal_id: str, user=Depends(get_current_user)):
 
     doc = await db.signals.find_one({"id": signal_id, "user_id": user_id}, {"_id": 0})
     doc["direction"] = manual_direction
-    latest_manual_candle = manual_candles[-1]
-    doc["price"] = float(latest_manual_candle.get("close", doc.get("price", 0)) or doc.get("price", 0))
     doc.setdefault("entry_review", {}).update({
         "status": "CONFIRMADO_MANUALMENTE",
         "final_direction": manual_direction,
@@ -2038,12 +2033,16 @@ async def confirm_signal(signal_id: str, user=Depends(get_current_user)):
     executed = await _auto_trade(user_id, state, session, doc, manual_confirmation=True)
     trade = doc.get("trade") or {"status": "BLOQUEADA", "order_id": None}
     approval_status = "CONFIRMADO" if executed and trade.get("order_id") else _order_approval_status(False, trade)
+    # A duração M1 da operação começa quando a corretora aceita a ordem,
+    # não quando o sinal foi inicialmente exibido para aprovação.
+    if executed and trade.get("order_id"):
+        doc["expires_at"] = (utc_now() + timedelta(seconds=TIMEFRAME_SECONDS["M1"])).isoformat()
     await db.signals.update_one(
         {"id": signal_id, "user_id": user_id, "approval_status": "EXECUTANDO"},
         {"$set": {"trade": trade, "direction": doc.get("direction"), "price": doc.get("price"),
                   "entry_review": doc.get("entry_review"), "approval_status": approval_status,
                   "result": "PENDENTE" if approval_status == "CONFIRMADO" else "FALHA",
-                  "approved_at": iso_now()}},
+                  "expires_at": doc.get("expires_at"), "approved_at": iso_now()}},
     )
     if not executed:
         raise HTTPException(status_code=409, detail=state.get("message", "A ordem não foi enviada."))
