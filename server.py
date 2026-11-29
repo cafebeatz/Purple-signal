@@ -459,7 +459,13 @@ def _signal_doc(
         "result": "PENDENTE",
         "approval_status": "AGUARDANDO_REAVALIACAO" if state.get("auto_trade") else "AGUARDANDO_CONFIRMACAO",
         "entry_review": {
-            "status": "AGUARDANDO_CONFIRMACAO_FINAL" if best.get("pending_final_confirmation") else ("AGUARDANDO_CANDLE_1" if state.get("auto_trade") else "NAO_APLICAVEL"),
+            "status": (
+                "CONFIRMADO_INTRABAR"
+                if (best.get("indicators") or {}).get("entry_mode") == "INTRABAR"
+                else "AGUARDANDO_CONFIRMACAO_FINAL"
+                if best.get("pending_final_confirmation")
+                else "NAO_APLICAVEL"
+            ),
             "original_direction": best["direction"],
             "signal_candle_ts": int(best.get("candle_ts") or 0),
             "checked_candles": [],
@@ -1136,7 +1142,6 @@ async def _scan_loop(user_id: str) -> None:
             tf = "M1"
             state["timeframe"] = "M1"
             tf_seconds = TIMEFRAME_SECONDS["M1"]
-            now_ts = int(utc_now().timestamp())
             assets = list(session.assets)
             progress = {
                 "total": len(assets), "fetched": 0, "analyzed": 0,
@@ -1178,14 +1183,16 @@ async def _scan_loop(user_id: str) -> None:
                         progress["errors"] += 1
                     else:
                         fetch_times[asset] = fetched_at
+                        asset_now_ts = int(utc_now().timestamp())
                         incoming_closed = [
                             c for c in incoming
-                            if int(c.get("ts", 0)) + tf_seconds <= now_ts
+                            if int(c.get("ts", 0)) + tf_seconds <= asset_now_ts
                         ]
                         forming_candles = [
                             c for c in incoming
                             if int(c.get("ts", 0)) > 0
-                            and int(c.get("ts", 0)) + tf_seconds > now_ts
+                            and int(c.get("ts", 0)) <= asset_now_ts
+                            and int(c.get("ts", 0)) + tf_seconds > asset_now_ts
                         ]
                         candle_cache[asset] = _merge_candles(
                             candle_cache.get(asset, []), incoming_closed, 120
