@@ -140,7 +140,6 @@ class ScanConfigIn(BaseModel):
     amount: float = Field(default=2.0, ge=1, le=10000)
     target_gain: float = Field(default=0.0, ge=0, le=100000000)
     max_loss: float = Field(default=0.0, ge=0, le=100000000)
-    max_gales: int = Field(default=1, ge=1, le=1)
 
 
 class RobotConfigIn(BaseModel):
@@ -149,7 +148,6 @@ class RobotConfigIn(BaseModel):
     amount: float = Field(default=2.0, ge=1, le=10000)
     target_gain: float = Field(default=0.0, ge=0, le=100000000)
     max_loss: float = Field(default=0.0, ge=0, le=100000000)
-    max_gales: int = Field(default=1, ge=1, le=1)
 
 
 class SignalDecisionIn(BaseModel):
@@ -249,10 +247,6 @@ def _state(user_id: str) -> dict:
             "amount": 2.0,
             "target_gain": 0.0,
             "max_loss": 0.0,
-            "max_gales": 1,
-            "gale_count": 0,
-            "gale_pending": None,
-            "gale_chain_id": None,
             "risk_halted": False,
             "risk_reason": "",
             "daily_profit": 0.0,
@@ -323,9 +317,6 @@ def _start_new_session(state: dict, reason: str) -> None:
     state["session_started_at"] = iso_now()
     state["session_reason"] = reason
     state["last_signal_candle"] = {}
-    state["gale_count"] = 0
-    state["gale_pending"] = None
-    state["gale_chain_id"] = None
     state["best"] = None
     state["ranking"] = []
     state["message"] = reason
@@ -476,8 +467,6 @@ def _signal_doc(
             "strategy_wait_at_signal": bool(best.get("pending_final_confirmation")),
         },
         "auto_trade": bool(state.get("auto_trade")),
-        "gale_level": 0,
-        "gale_chain_id": None,
         "trade_amount": None,
         "trade": None,
         "profit": None,
@@ -747,9 +736,7 @@ def _entry_confirmation_metrics(candles: list[dict], direction: str) -> dict:
 
 
 async def _process_delayed_entries(user_id: str, state: dict, session: BrokerSession) -> None:
-    """Reavalia entradas normais; durante recuperação, prioriza exclusivamente o Gale."""
-    if state.get("auto_trade") and state.get("gale_pending"):
-        return
+    """Reavalia entradas normais aguardando confirmação técnica."""
     waiting = await db.signals.find(
         {
             "user_id": user_id,
@@ -883,121 +870,6 @@ async def _process_delayed_entries(user_id: str, state: dict, session: BrokerSes
         )
 
 
-async def _process_gale_pending(user_id: str, state: dict, session: BrokerSession) -> None:
-    """Executa Gale após LOSS, usando nova vela em formação e filtros atualizados."""
-    pending = state.get("gale_pending")
-    if not pending or not state.get("auto_trade") or state.get("paused"):
-        return
-    if not session.connected or state.get("risk_halted"):
-        return
-
-    asset = str(pending.get("asset") or "")
-    # Gale também usa a vela M1 em formação: só exige que ela tenha começado
-    # depois da liquidação do LOSS, não que termine de fechar.
-    candles = state.get("live_candles", {}).get(asset) or []
-    if len(candles) < 102:
-        return
-
-    after_ts = int(pending.get("after_candle_ts") or 0)
-    new_live = [c for c in candles if int(c.get("ts", 0)) > after_ts]
-    if not new_live:
-        return
-    latest = new_live[-1]
-    latest_ts = int(latest.get("ts", 0))
-
-    # Reanalisa a mesma vela em formação a cada atualização até confirmar.
-    analysis = analyze_candles(candles)
-    indicators = analysis.get("indicators") or {}
-    status = str(indicators.get("final_entry_confirmation", "NO_CANDIDATE")).upper()
-    direction = str(analysis.get("direction", "NEUTRO")).upper()
-    confidence = int(analysis.get("confidence") or 0)
-    passed = bool(indicators.get("final_entry_confirmation_passed"))
-    confirmed = (
-        bool(analysis.get("ready"))
-        and direction in {"CALL", "PUT"}
-        and confidence >= int(state.get("min_confidence", 70))
-        and passed
-        and status in {"APPROVED", "CONFIRMED_AFTER_OPPOSING_FORCE"}
-    )
-    if not confirmed:
-        pending["last_checked_ts"] = latest_ts
-        pending["last_status"] = status
-        state["message"] = (
-            f"Gale {pending.get('level')}/{state.get('max_gales', 1)} "
-            "reavaliando a vela M1 em formação até a confirmação técnica."
-        )
-        return
-
-    level = int(pending.get("level") or 1)
-    if level != 1:
-        state["gale_pending"] = None
-        state["gale_count"] = 0
-        state["gale_chain_id"] = None
-        state["message"] = "Limite de 1 Gale por sessão: recuperação adicional bloqueada."
-        return
-    base_amount = float(state.get("amount") or 0)
-    # Progressão clássica 2x, sem campo de multiplicador no painel.
-    gale_amount = round(base_amount * (2 ** level), 2)
-    if gale_amount < 1 or gale_amount > 10000 or gale_amount > float(session.balance or 0):
-        state["gale_pending"] = None
-        state["gale_count"] = 0
-        state["message"] = (
-            f"Gale {level} bloqueado: valor calculado ({gale_amount:.2f}) "
-            "fora do limite ou acima do saldo confirmado. Retornando à entrada base."
-        )
-        return
-
-    best = {
-        "asset": asset,
-        "market_type": market_type_for_asset(asset),
-        "direction": direction,
-        "confidence": confidence,
-        "price": float(latest.get("close", analysis.get("price", 0)) or 0),
-        "candle_ts": latest_ts,
-        "indicators": {**indicators, "entry_mode": "INTRABAR"},
-        "pending_final_confirmation": False,
-    }
-    doc = _signal_doc(user_id, best, "M1", session, state)
-    chain_id = str(pending.get("chain_id") or uuid.uuid4())
-    doc.update({
-        "gale_level": level,
-        "gale_chain_id": chain_id,
-        "trade_amount": gale_amount,
-        "entry_review": {
-            "status": "GALE_CONFIRMADO_NOVA_VELA",
-            "original_direction": pending.get("original_direction"),
-            "final_direction": direction,
-            "signal_candle_ts": latest_ts,
-            "last_checked_candle_ts": latest_ts,
-            "final_entry_confirmation": status,
-            "final_entry_confirmation_passed": True,
-            "gale_level": level,
-        },
-        "approval_status": "EXECUTANDO_REAVALIACAO",
-    })
-    state["gale_pending"] = None
-    state["gale_count"] = level
-    await db.signals.insert_one(doc)
-    sent = await _auto_trade(user_id, state, session, doc)
-    await db.signals.update_one(
-        {"id": doc["id"], "user_id": user_id},
-        {"$set": {
-            "trade": doc.get("trade"),
-            "approval_status": _order_approval_status(sent, doc.get("trade")),
-            "result": "PENDENTE" if sent or (doc.get("trade") or {}).get("status") == "ENVIO_INDETERMINADO" else "FALHA",
-            "settled_at": None if sent else iso_now(),
-            "entry_review": doc.get("entry_review"),
-        }},
-    )
-    if not sent:
-        state["gale_pending"] = None
-        state["gale_count"] = 0
-        state["gale_chain_id"] = None
-        state["message"] = "Gale não enviado; sequência de recuperação encerrada."
-    else:
-        state["message"] = f"Gale {level}/{state.get('max_gales', 1)} enviado após confirmação intrabar."
-
-
 async def _settle_pending(user_id: str, session: BrokerSession) -> None:
     """Liquida sinais vencidos; ordens reais usam o resultado informado pela corretora."""
     now = utc_now()
@@ -1100,52 +972,7 @@ async def _settle_pending(user_id: str, session: BrokerSession) -> None:
         )
         if saved.modified_count == 1:
             state = _state(user_id)
-            # Somente perdas de ordens automáticas efetivamente enviadas podem
-            # iniciar/continuar uma sequência. Resultados de sinais manuais ou
-            # de ordens paralelas antigas não devem cancelar outra sequência.
-            is_auto_order = bool(sig.get("auto_trade")) and bool(trade.get("order_id"))
-            current_level = int(sig.get("gale_level") or 0)
-            signal_chain_id = sig.get("gale_chain_id")
-            active_chain_id = state.get("gale_chain_id")
-            belongs_to_active_chain = bool(
-                current_level > 0 and signal_chain_id and signal_chain_id == active_chain_id
-            )
-
-            if result == "LOSS" and is_auto_order and state.get("auto_trade"):
-                # Uma perda base arma uma cadeia apenas se não houver outra em curso.
-                # Perdas paralelas de ordens base não substituem o Gale já armado.
-                can_start_chain = current_level == 0 and not active_chain_id
-                can_continue_chain = current_level > 0 and belongs_to_active_chain
-                if can_start_chain or can_continue_chain:
-                    next_level = current_level + 1
-                    max_gales = 1
-                    if next_level <= 1:
-                        chain_id = signal_chain_id or str(uuid.uuid4())
-                        cached = state.get("candles", {}).get(sig.get("asset")) or []
-                        last_closed_ts = max(
-                            (int(c.get("ts", 0)) for c in cached),
-                            default=int(sig.get("candle_ts") or 0),
-                        )
-                        state["gale_chain_id"] = chain_id
-                        state["gale_pending"] = {
-                            "asset": sig.get("asset"),
-                            "level": next_level,
-                            "chain_id": chain_id,
-                            "after_candle_ts": last_closed_ts,
-                            "last_checked_ts": last_closed_ts,
-                            "original_direction": sig.get("direction"),
-                        }
-                        state["gale_count"] = current_level
-                        state["message"] = f"LOSS confirmado. Aguardando a próxima vela M1 em formação para reavaliar o Gale {next_level}/{max_gales}."
-                    else:
-                        state["gale_pending"] = None
-                        state["gale_count"] = 0
-                        state["gale_chain_id"] = None
-                        state["message"] = "Limite de Gales atingido. Próxima entrada volta ao valor base."
-            elif result in {"WIN", "EMPATE"} and belongs_to_active_chain:
-                state["gale_pending"] = None
-                state["gale_count"] = 0
-                state["gale_chain_id"] = None
+            state["message"] = f"Ordem finalizada: {result}."
             try:
                 await _record_quantum_brain_outcome(sig, result)
             except Exception:  # noqa: BLE001
@@ -1374,9 +1201,7 @@ async def _scan_loop(user_id: str) -> None:
             state["best"] = signal_results[0] if signal_results else None
 
             best = state["best"]
-            if best and float(best.get("confidence") or 0) >= state["min_confidence"] and not (
-                state.get("auto_trade") and state.get("gale_pending")
-            ):
+            if best and float(best.get("confidence") or 0) >= state["min_confidence"]:
                 last_candle = state["last_signal_candle"].get(best["asset"])
                 same = await db.signals.find_one(
                     {
@@ -1494,11 +1319,9 @@ async def _scan_loop(user_id: str) -> None:
                     if ranking_results else "Aguardando candles confirmados da corretora..."
                 )
 
-            # Liquida primeiro: uma perda confirmada arma o Gale e bloqueia
-            # qualquer nova entrada normal antes da próxima vela.
+            # Liquida resultados e processa entradas normais aguardando confirmação.
             await _settle_pending(user_id, session)
             await _process_delayed_entries(user_id, state, session)
-            await _process_gale_pending(user_id, state, session)
             await asyncio.sleep(1.0)
 
         except asyncio.CancelledError:
@@ -1547,7 +1370,6 @@ async def _start_scan_with_config(
     target_gain: float,
     max_loss: float,
     new_session: bool,
-    max_gales: int = 1,
     auto_authorized: bool = False,
 ) -> dict:
     if timeframe != "M1":
@@ -1595,10 +1417,6 @@ async def _start_scan_with_config(
             "amount": amount,
             "target_gain": target_gain,
             "max_loss": max_loss,
-            "max_gales": 1,
-            "gale_count": 0,
-            "gale_pending": None,
-            "gale_chain_id": None,
             "message": "Iniciando varredura do mercado...",
         }
     )
@@ -1818,8 +1636,6 @@ async def scan_config(payload: ScanConfigIn, user=Depends(get_current_user)):
         "amount": payload.amount,
         "target_gain": payload.target_gain,
         "max_loss": payload.max_loss,
-        # A quantidade de Gales fica travada durante a sessão; altera na próxima.
-        "max_gales": 1,
     })
     await _refresh_risk_state(user["id"])
     return {"ok": True, "message": "Configurações salvas no servidor."}
@@ -1894,9 +1710,6 @@ async def scan_state(user=Depends(get_current_user)):
         "amount": state["amount"],
         "target_gain": state["target_gain"],
         "max_loss": state["max_loss"],
-        "max_gales": state.get("max_gales", 1),
-        "gale_count": state.get("gale_count", 0),
-        "gale_pending": bool(state.get("gale_pending")),
         "last_scan_ts": state["last_scan_ts"],
         "candle_close_ts": candle_close_ts,
         "server_time": now_ts,
@@ -1943,15 +1756,13 @@ async def robot_start(
             raise HTTPException(status_code=423, detail="Robô bloqueado pela proteção diária: " + state["risk_reason"])
         state.update({"auto_trade": True, "paused": False, "amount": payload.amount,
                       "target_gain": payload.target_gain, "max_loss": payload.max_loss,
-                      "max_gales": 1,
-                      "gale_count": 0, "gale_pending": None, "gale_chain_id": None,
                       "timeframe": "M1"})
         return {"ok": True, "message": "Robô automático autorizado e ativado", "running": True}
 
     return await _start_scan_with_config(
         user_id, timeframe="M1", min_confidence=state["min_confidence"],
         auto_trade=True, amount=payload.amount, target_gain=payload.target_gain,
-        max_loss=payload.max_loss, new_session=True, max_gales=1,
+        max_loss=payload.max_loss, new_session=True,
         auto_authorized=True,
     )
 
