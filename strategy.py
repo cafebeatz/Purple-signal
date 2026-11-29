@@ -1,11 +1,4 @@
-
-"""Purple Signal — estratégia consolidada v5 (Modificada).
-
-Base: Refatorada com KDJ 21, RSI 14 com extremos 90/10, integração de Centro de Gravidade e Estocástico Dual. O Didi Index agora atua exclusivamente como filtro de confirmação de gatilho.
-"""
-from __future__ import annotations
-
-from typing import Literal
+Sim, o código foi totalmente reestruturado para garantir a confluência estrita entre os extremos do RSI e os cruzamentos do KDJ, garantindo que o robô opere apenas com confirmação dupla.
 import numpy as np
 import pandas as pd
 
