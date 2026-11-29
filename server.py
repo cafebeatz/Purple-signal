@@ -1399,6 +1399,16 @@ async def _scan_loop(user_id: str) -> None:
                         direction = str(analysis.get("direction", "NEUTRO")).upper()
                         is_ready = bool(analysis.get("ready"))
                         indicators = analysis.get("indicators") or {}
+                        candidate_direction = str(
+                            analysis.get("candidate_direction")
+                            or indicators.get("candidate_direction")
+                            or direction
+                        ).upper()
+                        if direction not in {"CALL", "PUT"} and candidate_direction in {"CALL", "PUT"}:
+                            direction = candidate_direction
+                            analysis["direction"] = direction
+                        analysis["candidate_direction"] = candidate_direction
+                        is_candidate = is_ready and candidate_direction in {"CALL", "PUT"}
                         final_status = str(indicators.get("final_entry_confirmation", "")).upper()
                         final_passed = bool(indicators.get("final_entry_confirmation_passed"))
                         is_confirmed = (
@@ -1416,12 +1426,19 @@ async def _scan_loop(user_id: str) -> None:
                                 else ("OTC" if market_type_for_asset(asset) == "otc" else "Mercado Aberto")
                             ),
                             "candle_ts": signal_candle_ts,
+                            "candle_close_at": (
+                                signal_candle_ts + tf_seconds
+                                if live_candle_used
+                                else int(utc_now().timestamp()) + tf_seconds
+                            ),
                             "confirmation_candle_timestamps": (
                                 [int(c.get("ts", 0)) for c in closed[-2:]] + ([signal_candle_ts] if live_candle_used else [])
                             ),
-                            "signal_ready": is_confirmed,
+                            "signal_ready": is_candidate,
+                            "entry_confirmed": is_confirmed,
                             "status": (
                                 "CONFIRMADO_INTRABAR" if is_confirmed
+                                else "SINAL_IDENTIFICADO_AGUARDANDO_PREPARACAO" if is_candidate
                                 else "AGUARDANDO_VELA_EM_FORMACAO" if is_ready and not live_candle_used
                                 else "AGUARDANDO_CONFIRMACAO_FINAL" if is_ready
                                 else "AGUARDANDO_DADOS"
@@ -1429,7 +1446,7 @@ async def _scan_loop(user_id: str) -> None:
                             **analysis,
                         }
                         ranking_results.append(item)
-                        if is_confirmed:
+                        if is_candidate:
                             signal_results.append(item)
 
                     progress["analyzed"] += 1
@@ -1481,61 +1498,11 @@ async def _scan_loop(user_id: str) -> None:
 
                     await db.signals.insert_one(doc)
 
-                    # Se a estratégia já entregou confirmação final neste candle,
-                    # envia a entrada imediatamente. Só sinais ainda em WAIT seguem
-                    # para reavaliação em um candle posterior.
-                    indicators = best.get("indicators") or {}
-                    final_status = str(
-                        indicators.get("final_entry_confirmation", "")
-                    ).upper()
-                    final_passed = bool(
-                        indicators.get("final_entry_confirmation_passed")
-                    )
-                    immediately_confirmed = (
-                        state.get("auto_trade")
-                        and not state.get("paused")
-                        and session.connected
-                        and final_passed
-                        and final_status in {
-                            "APPROVED",
-                            "CONFIRMED_AFTER_OPPOSING_FORCE",
-                        }
-                        and str(best.get("direction", "")).upper() in {"CALL", "PUT"}
-                    )
-
-                    if immediately_confirmed:
-                        review = doc.get("entry_review") or {}
-                        review.update({
-                            "status": "CONFIRMADO_ENTRADA_IMEDIATA",
-                            "final_direction": best["direction"],
-                            "decision": indicators.get(
-                                "final_entry_confirmation_reason",
-                                "CONFIRMACAO_FINAL_APROVADA",
-                            ),
-                        })
-                        doc["entry_review"] = review
-                        doc["expires_at"] = (
-                            utc_now() + timedelta(seconds=TIMEFRAME_SECONDS[tf])
-                        ).isoformat()
-                        claimed = await db.signals.update_one(
-                            {
-                                "id": doc["id"],
-                                "user_id": user_id,
-                                "approval_status": "AGUARDANDO_REAVALIACAO",
-                            },
-                            {"$set": {
-                                "approval_status": "EXECUTANDO_REAVALIACAO",
-                                "entry_review": review,
-                                "expires_at": doc["expires_at"],
-                            }},
-                        )
-                        if claimed.modified_count == 1:
-                            await _execute_revaluation_order(
-                                user_id, state, session, doc, review
-                            )
+                    # O sinal aparece imediatamente; o automático só envia
+                    # após revalidar a entrada na janela de preparação T-20s.
                     state["message"] = (
-                        f"Sinal intrabar {tf} — entrada confirmada: {best['asset']} "
-                        f"{best['direction']} ({best['confidence']}%)"
+                        f"Sinal identificado {tf}: {best['asset']} "
+                        f"{best['direction']} ({best['confidence']}%) — preparando entrada."
                     )
 
             elif not signal_results:
