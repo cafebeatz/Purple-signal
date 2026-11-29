@@ -2098,9 +2098,16 @@ async def signals_history(
     stats_cursor = db.signals.find(query, {"_id": 0}).sort("ts", DESCENDING)
     all_session_items = await stats_cursor.to_list(length=5000)
 
+    opened_session_items = [
+        item for item in all_session_items
+        if (item.get("trade") or {}).get("order_id") not in (None, "")
+    ]
+
     return {
+        # Mantém sinais pendentes no payload para o modal semiautomático.
+        # O placar considera somente operações que receberam ID de ordem da corretora.
         "items": items,
-        "stats": _history_stats(all_session_items),
+        "stats": _history_stats(opened_session_items),
         "session_id": state["session_id"],
         "session_started_at": state["session_started_at"],
     }
