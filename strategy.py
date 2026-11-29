@@ -1187,7 +1187,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         and bullish_reversal_candle
     ):
         mean_reversion_confirmations = sum(
-            [macd_bull, rsi_value < 50, kdj_bull]
+            [macd_bull, rsi_value < 50, kdj_bull, ma_bull]
         )
         if mean_reversion_confirmations >= 2:
             mean_reversion_direction = "CALL"
@@ -1198,7 +1198,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         and bearish_reversal_candle
     ):
         mean_reversion_confirmations = sum(
-            [macd_bear, rsi_value > 50, kdj_bear]
+            [macd_bear, rsi_value > 50, kdj_bear, ma_bear]
         )
         if mean_reversion_confirmations >= 2:
             mean_reversion_direction = "PUT"
@@ -1488,6 +1488,28 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         "ema21": round(ma21_value, 6),
         "ema100": round(ma100_value, 6),
         "ema_confirmation": ema_direction,
+        "ema_confirmation_passed": bool(
+            ma_bull if candidate_direction == "CALL"
+            else ma_bear if candidate_direction == "PUT"
+            else False
+        ),
+        "macd_confirmation_passed": bool(
+            macd_bull if candidate_direction == "CALL"
+            else macd_bear if candidate_direction == "PUT"
+            else False
+        ),
+        "ema_macd_confirmation": {
+            "ema": bool(
+                ma_bull if candidate_direction == "CALL"
+                else ma_bear if candidate_direction == "PUT"
+                else False
+            ),
+            "macd": bool(
+                macd_bull if candidate_direction == "CALL"
+                else macd_bear if candidate_direction == "PUT"
+                else False
+            ),
+        },
         "ema100_direction": ema100_direction,
         "ema100_filter": ema100_direction,
         "kdj_k": round(k_now, 2),
@@ -1573,85 +1595,27 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
 
 
 
+
 def analyze_candles(candles: list[dict]) -> dict:
-    """Combina a estratégia principal de rompimento com os filtros clássicos.
+    """Estratégia principal: rompimento, pullback e retorno à EMA 21.
 
-    O rompimento + EMA 9/21/100 + RSI seleciona o lado e o contexto.
-    MACD, Didi/DI, fluxo, estrutura, candles e demais filtros legados
-    continuam ativos e precisam confirmar a entrada antes de liberar sinal.
-    Mantém o contrato de retorno consumido pelo server.py.
+    As EMAs e o MACD são confirmações, não filtros obrigatórios de tendência
+    para definir o lado. A análise legada consolidada identifica o contexto,
+    inclui fluxo/estrutura/rompimentos e os setups de pullback e reversão à
+    média; os filtros clássicos continuam validando a entrada.
     """
-    primary = _analyze_breakout_ma_rsi(candles)
-    if not primary.get("ready"):
-        return primary
+    result = _analyze_legacy_filters(candles)
+    if not result.get("ready"):
+        return result
 
-    candidate = primary.get("candidate_direction", "NEUTRO")
-    if candidate not in ("CALL", "PUT"):
-        return primary
-
-    legacy = _analyze_legacy_filters(candles)
-    legacy_ind = legacy.get("indicators") or {}
-    primary_ind = primary.get("indicators") or {}
-    # Mantém os indicadores de confirmação legados (MACD, Didi e fluxo)
-    # sem permitir que os campos-placeholder da estratégia principal os apaguem.
-    primary_ind = dict(primary_ind)
-    for legacy_key in ("macd_status", "didi_status", "flow_direction"):
-        primary_ind.pop(legacy_key, None)
-    merged = dict(legacy_ind)
-    merged.update(primary_ind)
-
-    legacy_direction = legacy.get("direction", "NEUTRO")
-    legacy_candidate = legacy.get("candidate_direction", legacy_direction)
-    legacy_passed = bool(
-        legacy.get("ready")
-        and legacy_direction == candidate
-        and legacy_ind.get("entry_filter_passed", False)
-        and legacy_ind.get("final_entry_confirmation_passed", False)
+    indicators = dict(result.get("indicators") or {})
+    indicators["strategy_version"] = "BREAKOUT_PULLBACK_MEAN_REVERSION_EMA_MACD_CONFIRM_V3"
+    indicators["primary_strategy"] = "BREAKOUT_PULLBACK_EMA21_MEAN_REVERSION"
+    indicators["ema_is_confirmation_not_direction_gate"] = True
+    indicators["macd_is_entry_confirmation"] = True
+    indicators["legacy_filters_active"] = True
+    indicators["entry_filter_reasons"] = list(
+        indicators.get("entry_filter_reasons") or []
     )
-
-    reasons = list(legacy_ind.get("entry_filter_reasons") or [])
-    if legacy_direction != candidate:
-        reasons.append("FILTROS_LEGADOS_NAO_CONFIRMARAM_DIRECAO_DO_ROMPIMENTO")
-    elif not legacy_passed:
-        reasons.append("FILTROS_LEGADOS_AINDA_NAO_CONFIRMARAM_ENTRADA")
-
-    merged["strategy_version"] = "BREAKOUT_MA_RSI_WITH_LEGACY_CONFIRMATION_V2"
-    merged["primary_strategy"] = "BREAKOUT_EMA_9_21_100_RSI14"
-    merged["legacy_filters_active"] = True
-    merged["legacy_candidate_direction"] = legacy_candidate
-    merged["legacy_confirmed_direction"] = legacy_direction
-    merged["legacy_confirmation_passed"] = legacy_passed
-    merged["entry_filter_passed"] = legacy_passed
-    merged["candidate_direction"] = candidate
-    merged["final_entry_confirmation_passed"] = legacy_passed
-    merged["final_entry_confirmation"] = (
-        legacy_ind.get("final_entry_confirmation", "WAIT")
-        if legacy_passed else "WAIT"
-    )
-    merged["final_entry_confirmation_reason"] = (
-        "ROMPIMENTO_MA_RSI_E_FILTROS_LEGADOS_CONFIRMADOS"
-        if legacy_passed else ";".join(reasons) or "AGUARDANDO_CONFIRMACAO_DOS_FILTROS_LEGADOS"
-    )
-    merged["entry_filter_reasons"] = reasons
-
-    if legacy_passed:
-        direction = candidate
-        confidence = min(
-            int(primary.get("confidence", 0)),
-            int(legacy.get("confidence", 0)),
-        )
-    else:
-        # Mantém a força do candidato principal para o scanner poder exibir
-        # a oportunidade enquanto os filtros clássicos aguardam confirmação.
-        # A direção executável continua NEUTRO e a autorização final fica falsa.
-        direction = "NEUTRO"
-        confidence = int(primary.get("confidence", 0))
-
-    return {
-        "ready": bool(primary.get("ready") and legacy.get("ready")),
-        "direction": direction,
-        "candidate_direction": candidate,
-        "confidence": confidence,
-        "price": primary.get("price", legacy.get("price", 0.0)),
-        "indicators": merged,
-    }
+    result["indicators"] = indicators
+    return result
