@@ -1154,6 +1154,7 @@ async def _scan_loop(user_id: str) -> None:
 
                 for asset in batch:
                     incoming = batch_data.get(asset) or []
+                    forming_candles = []
                     if not incoming:
                         progress["errors"] += 1
                     else:
