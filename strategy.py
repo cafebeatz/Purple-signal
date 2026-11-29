@@ -823,10 +823,15 @@ def analyze_candles(candles: list[dict]) -> dict:
     # A janela de referência termina na vela anterior: evita usar a própria
     # vela de rompimento para definir a resistência/suporte.
     lookback = 20
-    prior_high = float(high.iloc[i - lookback:i].max())
-    prior_low = float(low.iloc[i - lookback:i].min())
-    bullish_breakout = price > prior_high and previous_close <= prior_high
-    bearish_breakout = price < prior_low and previous_close >= prior_low
+    # Exclui as três velas mais recentes da faixa de referência. Assim,
+    # a confirmação permanece estável durante a janela de consenso 2-de-3
+    # do scanner, sem contar a vela avaliada como resistência/suporte.
+    reference_end = i - 2
+    reference_start = reference_end - lookback
+    prior_high = float(high.iloc[reference_start:reference_end].max())
+    prior_low = float(low.iloc[reference_start:reference_end].min())
+    bullish_breakout = price > prior_high
+    bearish_breakout = price < prior_low
 
     ma_bull = e9 > e21 and e21 > e100 and e9 > e9_prev and e21 > e21_prev
     ma_bear = e9 < e21 and e21 < e100 and e9 < e9_prev and e21 < e21_prev
