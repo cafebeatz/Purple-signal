@@ -1458,11 +1458,7 @@ async def _scan_loop(user_id: str) -> None:
                                         "trade_amount": (
                                             (doc.get("trade") or {}).get("amount")
                                         ),
-                                        "approval_status": (
-                                            "AUTOMATICO_ENVIADO" if sent else
-                                            "ENVIO_INDETERMINADO" if (doc.get("trade") or {}).get("status") == "ENVIO_INDETERMINADO" else
-                                            "FALHA"
-                                        ),
+                                        "approval_status": _order_approval_status(sent, doc.get("trade")),
                                         "entry_review": review,
                                         "result": "PENDENTE" if sent or (doc.get("trade") or {}).get("status") == "ENVIO_INDETERMINADO" else "FALHA",
                                         "settled_at": None if sent else iso_now(),
