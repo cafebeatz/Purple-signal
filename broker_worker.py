@@ -237,15 +237,44 @@ def worker_main(conn, broker: str, email: str, password: str, account_type: str)
             elif op == "balance":
                 conn.send({"ok": True, "balance": float(client.get_balance())})
             elif op == "buy":
-                if cmd.get("asset") not in active_asset_names:
-                    conn.send({"ok": False, "error": "Ativo não confirmado na lista atual da corretora"})
+                started = time.monotonic()
+                asset = str(cmd.get("asset") or "")
+                action = str(cmd.get("action") or "").strip().lower()
+                amount = float(cmd.get("amount") or 0)
+                minutes = int(cmd.get("minutes") or 0)
+                logger.info(
+                    "BUY recebido broker=%s conta=%s ativo=%s direcao=%s valor=%.2f expiração=%s ativo_confirmado=%s",
+                    broker, account_type, asset, action, amount, minutes, asset in active_asset_names,
+                )
+                if asset not in active_asset_names:
+                    conn.send({"ok": False, "error": f"Ativo '{asset}' não está na lista ativa recebida da corretora."})
                     continue
-                minutes = cmd["minutes"]
-                ok, order_id = client.buy(float(cmd["amount"]), cmd["asset"], cmd["action"], int(minutes))
-                if ok:
-                    conn.send({"ok": True, "order_id": order_id})
-                else:
-                    conn.send({"ok": False, "error": str(order_id or "Ordem recusada pela corretora")})
+                if action not in {"call", "put"}:
+                    conn.send({"ok": False, "error": f"Direção inválida para IQ Option API: '{action}'. Use call/put."})
+                    continue
+                if amount < 1 or amount > 10000:
+                    conn.send({"ok": False, "error": f"Valor da ordem fora do limite: {amount}."})
+                    continue
+                if minutes not in {1, 5, 15}:
+                    conn.send({"ok": False, "error": f"Expiração não suportada pela integração: {minutes} minuto(s)."})
+                    continue
+                try:
+                    ok, order_id = client.buy(amount, asset, action, minutes)
+                    elapsed = time.monotonic() - started
+                    if ok and order_id not in (None, "", False):
+                        logger.info("BUY aceito pela corretora ativo=%s order_id=%s tempo=%.2fs", asset, order_id, elapsed)
+                        conn.send({"ok": True, "order_id": order_id})
+                    else:
+                        reason = str(order_id or "A API retornou recusa sem motivo.")
+                        logger.error("BUY recusado pela corretora ativo=%s motivo=%s tempo=%.2fs", asset, reason[:300], elapsed)
+                        conn.send({"ok": False, "error": reason})
+                except Exception as buy_exc:
+                    logger.exception("Exceção dentro de client.buy ativo=%s direcao=%s", asset, action)
+                    conn.send({
+                        "ok": False,
+                        "error": f"{type(buy_exc).__name__}: {buy_exc}",
+                        "trace": traceback.format_exc()[-1200:],
+                    })
             elif op == "check":
                 closed = client.api.socket_option_closed.get(cmd["order_id"])
                 if not closed:

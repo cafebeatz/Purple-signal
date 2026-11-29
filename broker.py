@@ -60,8 +60,17 @@ async def _call(
     """Executa um comando; consome mensagens parciais até a resposta final."""
     async with session.lock:
         if session.conn is None or session.proc is None or not session.proc.is_alive():
-            raise ConnectionError("Conexão com a corretora perdida")
-        session.conn.send(cmd)
+            session.connected = False
+            raise ConnectionError("Conexão com a corretora perdida; reconecte a sessão.")
+        operation = str(cmd.get("op") or "desconhecida")
+        try:
+            session.conn.send(cmd)
+        except (EOFError, OSError, BrokenPipeError) as exc:
+            logger.exception("Falha ao transmitir comando %s pelo canal da corretora", operation)
+            _kill(session)
+            session.message = "Canal com a corretora encerrado. Reconecte."
+            raise ConnectionError(f"Falha no canal ao enviar {operation}: {exc}") from exc
+
         deadline = asyncio.get_running_loop().time() + timeout
         try:
             while True:
@@ -69,6 +78,8 @@ async def _call(
                 if remaining <= 0:
                     raise TimeoutError("Corretora não respondeu a tempo")
                 response = await _recv(session.conn, remaining)
+                if not isinstance(response, dict):
+                    raise ConnectionError(f"Resposta inválida da corretora no comando {operation}.")
                 if response.get("partial"):
                     if on_partial is not None:
                         try:
@@ -78,11 +89,23 @@ async def _call(
                             # respostas antigas no Pipe e dessincronizaria comandos.
                             logger.exception("Falha ao processar candle parcial do ativo %s", response.get("asset"))
                     continue
+                if not response.get("ok", False):
+                    logger.error(
+                        "Corretora recusou comando=%s erro=%s trace=%s",
+                        operation, str(response.get("error") or "sem detalhe")[:300],
+                        str(response.get("trace") or "")[-700:],
+                    )
                 return response
         except TimeoutError:
+            logger.exception("Timeout aguardando resposta do comando %s (%.1fs)", operation, timeout)
             _kill(session)
             session.message = "A corretora parou de responder. Reconecte."
             raise
+        except (EOFError, OSError, BrokenPipeError, ConnectionError) as exc:
+            logger.exception("Canal/worker falhou durante comando %s", operation)
+            _kill(session)
+            session.message = "Conexão com a corretora perdida. Reconecte."
+            raise ConnectionError(f"Worker da corretora falhou durante {operation}: {exc}") from exc
 def _kill(session: BrokerSession) -> None:
     if session.proc is not None:
         try:
@@ -94,6 +117,7 @@ def _kill(session: BrokerSession) -> None:
             pass
     session.proc = None
     session.conn = None
+    session.connected = False
 def _broker_name(broker: str) -> str:
     return "Polarium Broker" if broker == "polarium" else "IQ Option"
 def market_type_for_asset(asset: str) -> str:
@@ -276,25 +300,57 @@ async def get_candles_many(
 async def get_candles(session: BrokerSession, asset: str, timeframe: str, count: int = 120) -> list[dict]:
     return (await get_candles_many(session, [asset], timeframe, count)).get(asset, [])
 async def place_trade(session: BrokerSession, asset: str, direction: str, amount: float, timeframe: str) -> str:
+    """Valida o payload e envia uma ordem sem repetir automaticamente em caso ambíguo."""
+    if not session.connected:
+        raise ConnectionError("Sessão da corretora não está conectada. Reconecte antes de enviar.")
     if asset not in session.assets:
-        raise ValueError(f"Ativo {asset} não foi confirmado na lista da corretora.")
+        raise ValueError(f"Ativo {asset} não foi confirmado na lista atual da corretora.")
+    action = str(direction or "").strip().upper()
+    action_map = {"CALL": "call", "PUT": "put", "UP": "call", "DOWN": "put"}
+    if action not in action_map:
+        raise ValueError(f"Direção inválida para a corretora: {direction!r}. Esperado CALL ou PUT.")
+    try:
+        amount = float(amount)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Valor da ordem inválido.") from exc
+    if not np.isfinite(amount) or amount < 1 or amount > 10000:
+        raise ValueError(f"Valor da ordem fora do limite aceito: {amount!r}.")
+    if timeframe not in TIMEFRAME_SECONDS:
+        raise ValueError(f"Expiração/timeframe não suportado: {timeframe!r}.")
+    if amount > float(session.balance or 0):
+        raise ValueError("Saldo informado na sessão é insuficiente para esta ordem.")
+
     if session.simulated:
-        if amount > session.balance:
-            raise ValueError("Saldo simulado insuficiente")
         session.balance = round(session.balance - amount, 2)
         return f"SIM-{uuid.uuid4().hex[:10]}"
+
     minutes = TIMEFRAME_SECONDS[timeframe] // 60
+    logger.info(
+        "Enviando ordem à corretora broker=%s conta=%s ativo=%s direcao=%s valor=%.2f expiração=%sm",
+        session.broker, session.account_type, asset, action_map[action], amount, minutes,
+    )
     try:
-        res = await _call(session, {"op": "buy", "asset": asset, "action": direction.lower(),
-                                    "amount": amount, "minutes": minutes}, timeout=20.0)
+        res = await _call(session, {
+            "op": "buy", "asset": asset, "action": action_map[action],
+            "amount": amount, "minutes": minutes,
+        }, timeout=30.0)
     except TimeoutError as exc:
         # Nunca tratar timeout de envio como rejeição: a corretora pode ter aceitado.
         raise OrderSubmissionUnknown(
-            "ENVIO_INDETERMINADO: timeout após transmitir a ordem; verifique a corretora antes de tentar novamente."
+            "ENVIO_INDETERMINADO: a ordem foi transmitida, mas a corretora não confirmou a resposta. "
+            "Confira o histórico da corretora antes de qualquer nova tentativa."
         ) from exc
     if not res.get("ok"):
-        raise ValueError(res.get("error") or "Ordem recusada")
-    return str(res["order_id"])
+        reason = str(res.get("error") or "A corretora recusou a ordem sem informar o motivo.")
+        raise ValueError(f"RECUSA_DA_CORRETORA: {reason}")
+    order_id = res.get("order_id")
+    if order_id in (None, "", False):
+        raise OrderSubmissionUnknown(
+            "ENVIO_INDETERMINADO: a corretora respondeu sem identificador da ordem; "
+            "confira o histórico antes de tentar novamente."
+        )
+    logger.info("Ordem confirmada pela corretora broker=%s ativo=%s order_id=%s", session.broker, asset, order_id)
+    return str(order_id)
 async def check_trade(session: BrokerSession, order_id: str) -> dict:
     if session.simulated or str(order_id).startswith("SIM-"):
         return {"ok": True, "done": False}
