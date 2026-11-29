@@ -620,10 +620,9 @@ async def _auto_trade_locked(
         state["message"] = "Ordem bloqueada: valor fora do limite permitido."
         _mark_order_blocked(doc, "VALOR_FORA_LIMITE", state["message"], amount)
         return False
-    if amount > float(session.balance or 0):
-        state["message"] = "Ordem bloqueada: saldo insuficiente."
-        _mark_order_blocked(doc, "SALDO_INSUFICIENTE", state["message"], amount)
-        return False
+    # Em conta real/demo, session.balance é apenas um snapshot e pode estar
+    # desatualizado. A corretora valida o saldo no envio. No modo simulado,
+    # place_trade mantém a validação local do saldo.
 
     try:
         order_id = await place_trade(
@@ -1389,11 +1388,8 @@ async def _start_scan_with_config(
             detail="A corretora conectou, mas não confirmou ativos de Mercado Aberto nem OTC. Atualize a conexão; nenhuma lista fictícia será usada.",
         )
 
-    if auto_trade and amount > float(session.balance or 0):
-        raise HTTPException(
-            status_code=400,
-            detail="Valor da entrada maior que o saldo confirmado",
-        )
+    # Não bloquear conta real/demo com saldo em cache: a corretora é a
+    # autoridade final no envio. O modo simulado valida o saldo em place_trade.
 
     state = _state(user_id)
     if state["running"]:
