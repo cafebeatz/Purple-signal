@@ -282,7 +282,7 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
         <div class="ps-action-grid" style="display:flex;gap:8px;flex-wrap:wrap;margin:10px 0"><button id="news-tab-headlines" class="btn btn-secondary" type="button">Notícias Forex</button><button id="news-tab-calendar" class="btn btn-secondary" type="button">Calendário econômico</button><button id="news-refresh" class="btn btn-secondary" type="button"><i data-lucide="refresh-cw"></i> Atualizar fontes</button></div>
         <div id="market-news-feed" class="ps-help" aria-live="polite">Aguardando consulta às fontes externas…</div>
         <div id="market-calendar-feed" class="ps-help" aria-live="polite" hidden></div>
-        <p id="market-news-meta" class="ps-help">As notícias e os eventos serão exibidos com fonte e horário informados pela API.</p>
+        <p id="market-news-meta" class="ps-help">As notícias vêm de feeds públicos e o calendário de uma fonte pública, sem exigir API key.</p>
       </section>
 
       <section class="ps-card ps-chart-card" id="chart-panel">
@@ -722,10 +722,10 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
     try{
       marketNewsData=await api('/market-news?pair='+encodeURIComponent(pair));
       const result=marketNewsData;
-      chip.textContent=result.status==='available'?'Fontes conectadas':result.status==='partial'?'Fonte parcial':result.status==='configuration_required'?'Configuração necessária':'Fontes indisponíveis';
+      chip.textContent=result.status==='available'?'Fontes públicas ativas':result.status==='partial'?'Dados parciais':result.status==='configuration_required'?'Configuração necessária':'Fontes indisponíveis';
       chip.classList.toggle('ps-chip-error',result.status!=='available');
       renderMarketNews();
-      $('market-news-meta').textContent=`Fonte: ${result.provider||'Fontes externas'} · Par: ${pair==='ALL'?'Todos':pair} · Notícias: ${result.news_status||'—'} · Calendário: ${result.calendar_status||'—'} · Atualizado: ${dateFmt(result.checked_at)} · Somente leitura`+(result.errors?.length?' · '+result.errors.join(' | '):'');
+      $('market-news-meta').textContent=`Fonte: ${result.provider||'Fontes externas'} · Par: ${pair==='ALL'?'Todos':pair} · Notícias: ${result.news_status||'—'} · Calendário: ${result.calendar_status||'—'} · Atualizado: ${dateFmt(result.checked_at)} · Sem API key · Somente leitura`+(result.errors?.length?' · '+result.errors.join(' | '):'');
     }catch(err){chip.textContent='Erro de consulta';marketNewsData={message:'Não foi possível consultar as fontes: '+err.message,items:[],events:[]};renderMarketNews();$('market-news-meta').textContent='A consulta de notícias não interfere na conexão nem nas operações.';}
   }
   $('news-tab-headlines').addEventListener('click',()=>{marketNewsView='news';renderMarketNews()});
