@@ -2088,26 +2088,31 @@ async def signals_history(
         "user_id": user["id"],
         "session_id": state["session_id"],
     }
-    cursor = (
-        db.signals.find(query, {"_id": 0})
-        .sort("ts", DESCENDING)
-        .limit(limit)
-    )
-    items = await cursor.to_list(length=limit)
-
     stats_cursor = db.signals.find(query, {"_id": 0}).sort("ts", DESCENDING)
     all_session_items = await stats_cursor.to_list(length=5000)
 
-    opened_session_items = [
+    # O histórico operacional mostra exclusivamente ordens efetivamente abertas
+    # ou já fechadas. Sinais sem ordem, recusados e envios não conciliados ficam fora.
+    operational_items = []
+    for item in all_session_items:
+        trade = item.get("trade") or {}
+        order_id = trade.get("order_id")
+        trade_status = str(trade.get("status") or "").strip().upper()
+        if order_id not in (None, "", False) and trade_status in {"ABERTA", "FECHADA"}:
+            operational_items.append(item)
+
+    # A fila de aprovação é separada do histórico para o modo semiautomático
+    # continuar recebendo sinais que ainda aguardam decisão do usuário.
+    pending_approvals = [
         item for item in all_session_items
-        if (item.get("trade") or {}).get("order_id") not in (None, "")
+        if item.get("result") == "PENDENTE"
+        and item.get("approval_status") == "AGUARDANDO_CONFIRMACAO"
     ]
 
     return {
-        # Mantém sinais pendentes no payload para o modal semiautomático.
-        # O placar considera somente operações que receberam ID de ordem da corretora.
-        "items": items,
-        "stats": _history_stats(opened_session_items),
+        "items": operational_items[:limit],
+        "pending_approvals": pending_approvals,
+        "stats": _history_stats(operational_items),
         "session_id": state["session_id"],
         "session_started_at": state["session_started_at"],
     }
