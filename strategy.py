@@ -1636,8 +1636,11 @@ def analyze_candles(candles: list[dict]) -> dict:
             int(legacy.get("confidence", 0)),
         )
     else:
+        # Mantém a força do candidato principal para o scanner poder exibir
+        # a oportunidade enquanto os filtros clássicos aguardam confirmação.
+        # A direção executável continua NEUTRO e a autorização final fica falsa.
         direction = "NEUTRO"
-        confidence = 0
+        confidence = int(primary.get("confidence", 0))
 
     return {
         "ready": bool(primary.get("ready") and legacy.get("ready")),
