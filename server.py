@@ -1214,9 +1214,95 @@ async def _scan_loop(user_id: str) -> None:
                     doc = _signal_doc(user_id, best, tf, session, state)
                     state["last_signal_candle"][best["asset"]] = best["candle_ts"]
 
-                    # No automático, a ordem fica em espera até a reavaliação
-                    # de um candle fechado (e um segundo se o primeiro contrariar).
                     await db.signals.insert_one(doc)
+
+                    # Se a estratégia já entregou confirmação final neste candle,
+                    # envia a entrada imediatamente. Só sinais ainda em WAIT seguem
+                    # para reavaliação em um candle posterior.
+                    indicators = best.get("indicators") or {}
+                    final_status = str(
+                        indicators.get("final_entry_confirmation", "")
+                    ).upper()
+                    final_passed = bool(
+                        indicators.get("final_entry_confirmation_passed")
+                    )
+                    immediately_confirmed = (
+                        state.get("auto_trade")
+                        and not state.get("paused")
+                        and session.connected
+                        and final_passed
+                        and final_status in {
+                            "APPROVED",
+                            "CONFIRMED_AFTER_OPPOSING_FORCE",
+                        }
+                        and str(best.get("direction", "")).upper() in {"CALL", "PUT"}
+                    )
+
+                    if immediately_confirmed:
+                        review = doc.get("entry_review") or {}
+                        review.update({
+                            "status": "CONFIRMADO_ENTRADA_IMEDIATA",
+                            "final_direction": best["direction"],
+                            "decision": indicators.get(
+                                "final_entry_confirmation_reason",
+                                "CONFIRMACAO_FINAL_APROVADA",
+                            ),
+                        })
+                        doc["entry_review"] = review
+                        doc["expires_at"] = (
+                            utc_now() + timedelta(seconds=TIMEFRAME_SECONDS[tf])
+                        ).isoformat()
+                        claimed = await db.signals.update_one(
+                            {
+                                "id": doc["id"],
+                                "user_id": user_id,
+                                "approval_status": "AGUARDANDO_REAVALIACAO",
+                            },
+                            {"$set": {
+                                "approval_status": "EXECUTANDO_REAVALIACAO",
+                                "entry_review": review,
+                                "expires_at": doc["expires_at"],
+                            }},
+                        )
+                        if claimed.modified_count == 1:
+                            try:
+                                sent = await _auto_trade(
+                                    user_id, state, session, doc
+                                )
+                                await db.signals.update_one(
+                                    {
+                                        "id": doc["id"],
+                                        "user_id": user_id,
+                                        "approval_status": "EXECUTANDO_REAVALIACAO",
+                                    },
+                                    {"$set": {
+                                        "trade": doc.get("trade"),
+                                        "trade_amount": (
+                                            (doc.get("trade") or {}).get("amount")
+                                        ),
+                                        "approval_status": (
+                                            "AUTOMATICO_ENVIADO" if sent else "FALHA"
+                                        ),
+                                        "entry_review": review,
+                                        "result": "PENDENTE" if sent else "FALHA",
+                                        "settled_at": None if sent else iso_now(),
+                                    }},
+                                )
+                            except Exception as exc:  # noqa: BLE001
+                                await db.signals.update_one(
+                                    {
+                                        "id": doc["id"],
+                                        "user_id": user_id,
+                                        "approval_status": "EXECUTANDO_REAVALIACAO",
+                                    },
+                                    {"$set": {
+                                        "approval_status": "FALHA",
+                                        "result": "FALHA",
+                                        "entry_review.error": str(exc)[:200],
+                                        "settled_at": iso_now(),
+                                    }},
+                                )
+                                raise
                     state["message"] = (
                         f"Vela {tf} fechada — sinal: {best['asset']} "
                         f"{best['direction']} ({best['confidence']}%)"
