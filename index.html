@@ -477,7 +477,7 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
       const result=await api('/scan/start',{method:'POST',body:JSON.stringify({
         timeframe:$('timeframe').value,min_confidence:Number($('confidence').value),auto_trade:false,amount:Number($('robot-amount').value),target_gain:Number($('target-gain').value),max_loss:Number($('max-loss').value)
       })});
-      scanning=true;activeRobotMode='semi';updateScanUI();updateRobotUI();$('scan-message').textContent=result.message||'Scanner iniciado pelo servidor.';toast('Scanner iniciado em modo de análise/confirmação.');
+      scanning=true;activeRobotMode='semi';$('robot-mode').value='semi';updateScanUI();updateRobotUI();$('scan-message').textContent=result.message||'Scanner iniciado pelo servidor.';toast('Scanner iniciado em modo semiautomático.');
       await refreshScan();
     }catch(err){$('scan-message').textContent=err.message;toast('Não foi possível iniciar: '+err.message)}
   });
