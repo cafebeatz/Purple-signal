@@ -3,7 +3,6 @@ import pandas as pd
 
 
 def calculate_wilder_atr(df: pd.DataFrame, period: int = 14) -> pd.Series:
-    """Calculates Wilder's Smoothing Average True Range (ATR)."""
     high = df["high"]
     low = df["low"]
     close = df["close"]
@@ -14,13 +13,11 @@ def calculate_wilder_atr(df: pd.DataFrame, period: int = 14) -> pd.Series:
     tr3 = (low - prev_close).abs()
     tr = pd.concat([tr1, tr2, tr3], axis=1).max(axis=1)
 
-    # Wilder's RMA (alpha = 1 / period)
-    atr = tr.ewm( alpha=1.0 / period, min_periods=period, adjust=False).mean()
+    atr = tr.ewm(alpha=1.0 / period, min_periods=period, adjust=False).mean()
     return atr
 
 
 def calculate_rsi(series: pd.Series, period: int = 2) -> pd.Series:
-    """Calculates Wilder's RSI (default period 2 for extreme sensitivity)."""
     delta = series.diff()
     gain = delta.clip(lower=0)
     loss = -delta.clip(upper=0)
@@ -40,7 +37,6 @@ def calculate_rsi(series: pd.Series, period: int = 2) -> pd.Series:
 def calculate_kdj(
     df: pd.DataFrame, k_period: int = 21, d_period: int = 3, j_smooth: int = 3
 ) -> pd.DataFrame:
-    """Calculates KDJ indicator matching IQ Option / Polarium configuration (21, 3, 3)."""
     low_min = df["low"].rolling(window=k_period, min_periods=k_period).min()
     high_max = df["high"].rolling(window=k_period, min_periods=k_period).max()
 
@@ -58,7 +54,6 @@ def calculate_kdj(
 def calculate_didi_index(
     series: pd.Series, short: int = 3, mid: int = 8, long: int = 20
 ) -> pd.DataFrame:
-    """Calculates Didi Index (Agulhada) normalized by the 8-period moving average."""
     ma_short = series.rolling(window=short, min_periods=short).mean()
     ma_mid = series.rolling(window=mid, min_periods=mid).mean()
     ma_long = series.rolling(window=long, min_periods=long).mean()
@@ -71,14 +66,12 @@ def calculate_didi_index(
 
 
 def calculate_cog(series: pd.Series, period: int = 10) -> pd.Series:
-    """Calculates Ehlers' Center of Gravity (CoG) oscillator."""
     weights = np.arange(1, period + 1)
 
     def _cog(window: np.ndarray) -> float:
         denom = np.sum(window)
         if denom == 0:
             return 0.0
-        # Reverse window so most recent price has weight 1
         num = np.sum(weights * window[::-1])
         return -num / denom
 
@@ -88,7 +81,6 @@ def calculate_cog(series: pd.Series, period: int = 10) -> pd.Series:
 
 
 def calculate_adx(df: pd.DataFrame, period: int = 14) -> pd.Series:
-    """Calculates Wilder's ADX to filter counter-trend entries."""
     high = df["high"]
     low = df["low"]
     up_move = high.diff()
@@ -127,11 +119,6 @@ def calculate_adx(df: pd.DataFrame, period: int = 14) -> pd.Series:
 
 
 def analyze_signal_v5(df: pd.DataFrame) -> dict:
-    """Purple Signal v5 Core Strategy Engine.
-
-    Enforces strict confluence between RSI extremes and KDJ J/D crossovers
-    to prevent counter-momentum entries during overbought/oversold conditions.
-    """
     if len(df) < 30:
         return {"signal": "WAIT", "mode": "INSUFFICIENT_DATA", "confidence": 0.0}
 
@@ -152,7 +139,6 @@ def analyze_signal_v5(df: pd.DataFrame) -> dict:
     curr = df.iloc[-1]
     prev = df.iloc[-2]
 
-    # Volatility check via Wilder ATR
     candle_range = curr["high"] - curr["low"]
     if (
         pd.isna(curr["atr"])
@@ -166,7 +152,6 @@ def analyze_signal_v5(df: pd.DataFrame) -> dict:
             "indicators": _format_metrics(curr),
         }
 
-    # KDJ Crossover states (J line crossing D line; verified against K line alignment)
     kdj_cross_down = (
         (prev["J"] >= prev["D"])
         and (curr["J"] < curr["D"])
@@ -178,7 +163,6 @@ def analyze_signal_v5(df: pd.DataFrame) -> dict:
         and (curr["J"] > curr["K"])
     )
 
-    # Didi Index Agulhada Triggers (Fast DI crossing 1.0 needle axis & Slow DI)
     didi_bull_trigger = (
         (prev["DI_FAST"] <= 1.0)
         and (curr["DI_FAST"] > 1.0)
@@ -190,12 +174,9 @@ def analyze_signal_v5(df: pd.DataFrame) -> dict:
         and (curr["DI_SLOW"] > 1.0)
     )
 
-    # Center of Gravity (CoG) Turn Confirmation
     cog_bull = curr["cog"] > curr["cog_signal"]
     cog_bear = curr["cog"] < curr["cog_signal"]
 
-    # 1. STRICT MEAN REVERSION CONFLUENCE (Overrides trend flow at extreme exhaustion)
-    # Prevents buying into overbought exhaustion when KDJ turns down
     if curr["rsi"] >= 90.0 and kdj_cross_down:
         confidence = 85.0 + (5.0 if cog_bear else 0.0) + (
             5.0 if curr["close"] > curr["ema_21"] else 0.0
@@ -218,7 +199,6 @@ def analyze_signal_v5(df: pd.DataFrame) -> dict:
             "indicators": _format_metrics(curr),
         }
 
-    # Hard block against executing in the direction of an unconfirmed extreme
     if curr["rsi"] >= 90.0 or curr["rsi"] <= 10.0:
         return {
             "signal": "WAIT",
@@ -227,8 +207,6 @@ def analyze_signal_v5(df: pd.DataFrame) -> dict:
             "indicators": _format_metrics(curr),
         }
 
-    # 2. FLOW / TREND CONTINUATION (Didi Index + CoG + KDJ Directional Alignment)
-    # Requires minimum trend strength (ADX >= 20) and blocks counter-KDJ entries
     if curr["adx"] >= 20.0:
         if (
             didi_bull_trigger
