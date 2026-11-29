@@ -1592,6 +1592,11 @@ def analyze_candles(candles: list[dict]) -> dict:
     legacy = _analyze_legacy_filters(candles)
     legacy_ind = legacy.get("indicators") or {}
     primary_ind = primary.get("indicators") or {}
+    # Mantém os indicadores de confirmação legados (MACD, Didi e fluxo)
+    # sem permitir que os campos-placeholder da estratégia principal os apaguem.
+    primary_ind = dict(primary_ind)
+    for legacy_key in ("macd_status", "didi_status", "flow_direction"):
+        primary_ind.pop(legacy_key, None)
     merged = dict(legacy_ind)
     merged.update(primary_ind)
 
