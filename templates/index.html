@@ -239,10 +239,7 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
           <label class="ps-span-2">Limite de perda diária<input id="max-loss" class="field mt-1" type="number" min="0" step="0.01" value="0"></label>
           <label class="ps-span-2">Quantidade máxima de Gales por sessão
             <select id="max-gales" class="field mt-1">
-              <option value="1">1 Gale</option>
-              <option value="2">2 Gales</option>
-              <option value="3">3 Gales</option>
-              <option value="4">4 Gales</option>
+              <option value="1" selected>1 Gale (máximo)</option>
             </select>
           </label>
         </div>
@@ -684,7 +681,7 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
     e.preventDefault();const password=$('robot-password').value;if(!password){$('robot-auth-message').textContent='Digite a senha geral para continuar.';return}
     const btn=$('robot-auth-submit');btn.disabled=true;btn.textContent='Validando…';$('robot-auth-message').textContent='Validando autorização com o servidor…';
     try{
-      const cfg={auto_trade:true,password,amount:Number($('robot-amount').value),target_gain:Number($('target-gain').value),max_loss:Number($('max-loss').value),max_gales:Number($('max-gales').value)};
+      const cfg={auto_trade:true,password,amount:Number($('robot-amount').value),target_gain:Number($('target-gain').value),max_loss:Number($('max-loss').value),max_gales:1};
       const r=await api('/robot/start',{method:'POST',body:JSON.stringify(cfg)});
       robotActive=true;robotPaused=false;$('robot-auth-modal').classList.add('hidden');$('robot-password').value='';$('scan-message').textContent=r.message||'Auto-trade autorizado pelo servidor.';toast(r.message||'Auto-trade ativado.');await refreshScan();
     }catch(err){$('robot-auth-message').textContent=err.message;$('scan-message').textContent=err.message;toast(err.message)}
