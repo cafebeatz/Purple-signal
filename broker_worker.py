@@ -89,10 +89,17 @@ def _open_assets(client) -> list[str]:
     result = sorted(names)
     open_count = sum("OTC" not in name.upper() for name in result)
     otc_count = len(result) - open_count
+    crypto_bases = ("BTC", "ETH", "LTC", "XRP", "BCH", "ETC", "DASH", "EOS",
+                    "ADA", "SOL", "DOGE", "DOT", "LINK", "TRX", "XLM", "NEO",
+                    "ZEC", "BNB")
+    crypto_count = sum(
+        str(name).upper().replace("-OTC", "").replace("_", "").replace("/", "").replace("-", "").startswith(crypto_bases)
+        for name in result
+    )
     logger.info(
         "Ativos retornados pela API: total=%d, mercado_aberto=%d, otc=%d, "
-        "nomes_nao_reconhecidos=%d",
-        len(result), open_count, otc_count, rejected
+        "cripto=%d (incluídos nos grupos originais), nomes_nao_reconhecidos=%d",
+        len(result), open_count, otc_count, crypto_count, rejected
     )
     return result
 
@@ -166,9 +173,14 @@ def worker_main(conn, broker: str, email: str, password: str, account_type: str)
             logger.info("Iniciando carregamento dos ativos")
             info["assets"] = _open_assets(client)
             active_asset_names = list(info["assets"])
+            crypto_bases = ("BTC", "ETH", "LTC", "XRP", "BCH", "ETC", "DASH", "EOS",
+                            "ADA", "SOL", "DOGE", "DOT", "LINK", "TRX", "XLM", "NEO",
+                            "ZEC", "BNB")
+            is_crypto = lambda a: str(a).upper().replace("-OTC", "").replace("_", "").replace("/", "").replace("-", "").startswith(crypto_bases)
             info["assets_by_market"] = {
                 "open": [a for a in info["assets"] if "OTC" not in a.upper()],
                 "otc": [a for a in info["assets"] if "OTC" in a.upper()],
+                "crypto": [a for a in info["assets"] if is_crypto(a)],
             }
             _log_stage(
                 "Carregamento dos ativos concluído; "
