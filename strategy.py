@@ -2913,8 +2913,9 @@ def analyze_candles(candles: list[dict]) -> dict:
         return result
 
     indicators = dict(result.get("indicators") or {})
-    indicators["strategy_version"] = "FLOW_REVERSAL_FOUR_CONDITIONS_V1"
-    indicators["primary_strategy"] = "FLOW_AND_REVERSAL_EMA_KDJ_RSI_STRUCTURE"
+    indicators["strategy_version"] = "V6_SOFT_STRENGTH_SCORING"
+    indicators["primary_strategy"] = "FLOW_CONTEXT_WITH_EMA_SPREAD_AND_CANDLE_STRENGTH"
+    indicators["soft_strength_scoring_active"] = True
     indicators["ema_is_confirmation_not_direction_gate"] = False
     indicators["macd_is_entry_confirmation"] = False
     indicators["legacy_filters_active"] = True
