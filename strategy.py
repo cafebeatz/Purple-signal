@@ -1592,8 +1592,8 @@ def analyze_candles(candles: list[dict]) -> dict:
     legacy = _analyze_legacy_filters(candles)
     legacy_ind = legacy.get("indicators") or {}
     primary_ind = primary.get("indicators") or {}
-    merged = dict(legacy_ind)
-    merged.update(primary_ind)
+    merged = dict(primary_ind)
+    merged.update(legacy_ind)
 
     legacy_direction = legacy.get("direction", "NEUTRO")
     legacy_candidate = legacy.get("candidate_direction", legacy_direction)
@@ -1625,7 +1625,7 @@ def analyze_candles(candles: list[dict]) -> dict:
     )
     merged["final_entry_confirmation_reason"] = (
         "ROMPIMENTO_MA_RSI_E_FILTROS_LEGADOS_CONFIRMADOS"
-        if legacy_passed else ";".join(reasons) or "AGUARDANDO_CONFIRMacao_DOS_FILTROS_LEGADOS"
+        if legacy_passed else ";".join(reasons) or "AGUARDANDO_CONFIRMACAO_DOS_FILTROS_LEGADOS"
     )
     merged["entry_filter_reasons"] = reasons
 
