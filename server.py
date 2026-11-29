@@ -518,6 +518,19 @@ async def _record_quantum_brain_outcome(sig: dict, result: str) -> None:
         return
 
 
+def _order_approval_status(sent: bool, trade: dict | None) -> str:
+    if sent:
+        return "AUTOMATICO_ENVIADO"
+    status = str((trade or {}).get("status") or "").upper()
+    if status == "ENVIO_INDETERMINADO":
+        return "ENVIO_INDETERMINADO"
+    if status == "BLOQUEADA":
+        return "BLOQUEADA"
+    if status == "ERRO_CONEXAO":
+        return "ERRO_CONEXAO"
+    return "FALHA"
+
+
 def _mark_order_blocked(doc: dict, code: str, message: str, amount: float | None = None) -> None:
     """Preserva no sinal a causa exata de um bloqueio antes do envio."""
     trade = {
@@ -861,7 +874,7 @@ async def _process_delayed_entries(user_id: str, state: dict, session: BrokerSes
             {"id": doc["id"], "user_id": user_id, "approval_status": "EXECUTANDO_REAVALIACAO"},
             {"$set": {
                 "trade": doc.get("trade"),
-                "approval_status": ("AUTOMATICO_ENVIADO" if sent else "ENVIO_INDETERMINADO" if (doc.get("trade") or {}).get("status") == "ENVIO_INDETERMINADO" else "FALHA"),
+                "approval_status": _order_approval_status(sent, doc.get("trade")),
                 "result": "PENDENTE" if sent or (doc.get("trade") or {}).get("status") == "ENVIO_INDETERMINADO" else "FALHA",
                 "entry_review": review,
                 "expires_at": doc["expires_at"],
@@ -970,7 +983,7 @@ async def _process_gale_pending(user_id: str, state: dict, session: BrokerSessio
         {"id": doc["id"], "user_id": user_id},
         {"$set": {
             "trade": doc.get("trade"),
-            "approval_status": ("AUTOMATICO_ENVIADO" if sent else "ENVIO_INDETERMINADO" if (doc.get("trade") or {}).get("status") == "ENVIO_INDETERMINADO" else "FALHA"),
+            "approval_status": _order_approval_status(sent, doc.get("trade")),
             "result": "PENDENTE" if sent or (doc.get("trade") or {}).get("status") == "ENVIO_INDETERMINADO" else "FALHA",
             "settled_at": None if sent else iso_now(),
             "entry_review": doc.get("entry_review"),
@@ -2090,7 +2103,7 @@ async def confirm_signal(signal_id: str, user=Depends(get_current_user)):
     })
     executed = await _auto_trade(user_id, state, session, doc, manual_confirmation=True)
     trade = doc.get("trade") or {"status": "BLOQUEADA", "order_id": None}
-    approval_status = "CONFIRMADO" if executed and trade.get("order_id") else "FALHA"
+    approval_status = "CONFIRMADO" if executed and trade.get("order_id") else _order_approval_status(False, trade)
     await db.signals.update_one(
         {"id": signal_id, "user_id": user_id, "approval_status": "EXECUTANDO"},
         {"$set": {"trade": trade, "direction": doc.get("direction"), "price": doc.get("price"),
