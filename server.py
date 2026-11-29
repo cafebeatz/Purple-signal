@@ -932,7 +932,7 @@ async def _process_gale_pending(user_id: str, state: dict, session: BrokerSessio
         state["gale_chain_id"] = None
         state["message"] = "Gale não enviado; sequência de recuperação encerrada."
     else:
-        state["message"] = f"Gale {level}/{state.get('max_gales', 1)} enviado após confirmação de nova vela."
+        state["message"] = f"Gale {level}/{state.get('max_gales', 1)} enviado após confirmação intrabar."
 
 
 async def _settle_pending(user_id: str, session: BrokerSession) -> None:
@@ -1064,7 +1064,7 @@ async def _settle_pending(user_id: str, session: BrokerSession) -> None:
                             "original_direction": sig.get("direction"),
                         }
                         state["gale_count"] = current_level
-                        state["message"] = f"LOSS confirmado. Aguardando nova vela para Gale {next_level}/{max_gales}."
+                        state["message"] = f"LOSS confirmado. Aguardando a próxima vela M1 em formação para reavaliar o Gale {next_level}/{max_gales}."
                     else:
                         state["gale_pending"] = None
                         state["gale_count"] = 0
