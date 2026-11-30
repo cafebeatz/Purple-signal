@@ -2800,7 +2800,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         side: sum(candidate_weights[key] for key, active in conditions.items() if active)
         for side, conditions in candidate_conditions.items()
     }
-    if direction == "NEUTRO":
+    if direction == "NEUTRO" and not reversal_alert_waiting_next_candle:
         call_score, put_score = candidate_scores["CALL"], candidate_scores["PUT"]
         if max(call_score, put_score) >= 4 and abs(call_score - put_score) >= 2:
             direction = "CALL" if call_score > put_score else "PUT"
