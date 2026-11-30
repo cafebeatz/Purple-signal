@@ -2593,6 +2593,33 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
             mean_reversion_direction = "PUT"
             mean_reversion_confirmations = 2
 
+    # Sobrecompra: 82–<90 é zona de atenção; >=90 é extremo.
+    # Acima de 82, nunca aceitar CALL por cruzamento de médias/continuação.
+    # PUT só é liberado quando RSI perde força, KDJ vira para baixo e o candle confirma.
+    rsi_overbought_zone = bool(82 <= rsi_value < 90)
+    rsi_overbought_extreme = bool(rsi_value >= 90)
+    rsi_overbought_active = rsi_overbought_zone or rsi_overbought_extreme
+    rsi_overbought_reversal_put = bool(
+        rsi_overbought_active
+        and rsi_falling
+        and kdj_fast_falling
+        and (j_now < d_now or k_now < d_now)
+        and bearish_reversal_candle
+    )
+    if rsi_overbought_active:
+        if rsi_overbought_reversal_put:
+            direction = "PUT"
+            signal_mode = "RSI_KDJ_OVERBOUGHT_REVERSAL"
+            confirm_count = max(confirm_count, 2)
+            mean_reversion_direction = "PUT"
+            mean_reversion_confirmations = 2
+            entry_conflict = False
+        else:
+            direction = "NEUTRO"
+            signal_mode = "NONE"
+            confirm_count = 0
+            entry_conflict = False
+
     diagnostics = _flow_diagnostics(df, atr_value)
     last_candle_direction = (
         "CALL"
@@ -2934,8 +2961,10 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         ),
         "rsi": round(rsi_value, 2),
         "rsi_status": (
-            "SOBRECOMPRA"
-            if rsi_value >= 90
+            "SOBRECOMPRA_EXTREMA"
+            if rsi_overbought_extreme
+            else "ZONA_DE_SOBRECOMPRA"
+            if rsi_overbought_zone
             else "SOBREVENDA"
             if rsi_value <= 10
             else "COMPRA"
@@ -2945,10 +2974,14 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
             else "NEUTRO"
         ),
         "rsi_period": 14,
-        "rsi_overbought": 93,
-        "rsi_oversold": 11,
-        "rsi_overbought_range": [90, 93],
-        "rsi_oversold_range": [9, 11],
+        "rsi_overbought": 90,
+        "rsi_oversold": 10,
+        "rsi_overbought_range": [82, 90],
+        "rsi_overbought_extreme": 90,
+        "rsi_overbought_zone_active": bool(rsi_overbought_zone),
+        "rsi_overbought_extreme_active": bool(rsi_overbought_extreme),
+        "rsi_overbought_reversal_confirmed": bool(rsi_overbought_reversal_put),
+        "rsi_oversold_range": [10, 18],
         "adx": round(adx_value, 2),
         "adx_status": (
             "FORTE"
