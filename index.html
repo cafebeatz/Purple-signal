@@ -728,13 +728,12 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
       const data=await api('/signals/history?limit=50');
       const items=Array.isArray(data.items)?data.items:[];historyItems=items;
       $('history-stats').textContent=data.stats?`${data.stats.wins??0} vitórias · ${data.stats.losses??0} perdas · ${data.stats.pending??0} pendentes · ${fmt(data.stats.winrate??0,1)}% acerto · lucro ${fmt(data.stats.profit??0,2)}`:'';
-      const openedOrders=items.filter(hasOpenedOrder);
-      if(!openedOrders.length){$('history-body').innerHTML='<tr><td colspan="7" class="skeleton">Nenhuma ordem foi aberta nesta sessão.</td></tr>';drawMarketChart();checkPendingApproval(Array.isArray(data.pending_approvals)?data.pending_approvals:items);return}
-      $('history-body').innerHTML=openedOrders.map(x=>{
+      if(!items.length){$('history-body').innerHTML='<tr><td colspan="7" class="skeleton">Nenhum sinal ou operação registrado nesta sessão.</td></tr>';drawMarketChart();checkPendingApproval(Array.isArray(data.pending_approvals)?data.pending_approvals:items);return}
+      $('history-body').innerHTML=items.map(x=>{
         const result=resultLabel(x);
         const execution=tradeExecutionLabel(x);
         const profit=x.profit??x.trade?.profit;
-        return `<tr><td>${escapeHtml(dateFmt(x.ts??x.created_at??x.timestamp??x.time))}</td><td>${escapeHtml(getAsset(x))}</td><td class="${directionClass(x.direction??x.action)}">${escapeHtml(directionLabel(x.direction??x.action))}</td><td>${x.confidence==null?'—':escapeHtml(x.confidence)+'%'}</td><td class="${resultClass(result)}">${escapeHtml(result)}</td><td>${escapeHtml(execution)}</td><td>${profit==null?'—':escapeHtml(fmt(profit,2))}</td></tr>`;
+        return `<tr><td>${escapeHtml(dateFmt(x.ts??x.created_at??x.timestamp??x.time))}</td><td>${escapeHtml(getAsset(x))}</td><td class="${directionClass(x.direction??x.action)}">${escapeHtml(directionLabel(x.direction??x.action))}</td><td>${x.confidence==null?'—':escapeHtml(x.confidence)+'%'}</td><td class="${resultClass(result)}">${escapeHtml(result)}</td><td title="${escapeHtml(x.trade?.error||x.rejection_reason||x.entry_preparation?.reason||'')}">${escapeHtml(execution)}</td><td>${profit==null?'—':escapeHtml(fmt(profit,2))}</td></tr>`;
       }).join('');drawMarketChart();
       checkPendingApproval(Array.isArray(data.pending_approvals)?data.pending_approvals:items);
     }catch(err){$('history-body').innerHTML=`<tr><td colspan="7" class="text-rose-300">${escapeHtml(err.message)}</td></tr>`}
