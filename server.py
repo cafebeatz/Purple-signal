@@ -1594,6 +1594,7 @@ async def _scan_loop(user_id: str) -> None:
                 # confidence e os filtros/autorização da estratégia permanecem intactos.
             ranking_results.sort(
                 key=lambda item: (
+                    bool(item.get("entry_confirmed")),
                     bool(item.get("signal_ready")),
                     float(item.get("learning_score", item.get("confidence") or 0)),
                     float(item.get("confidence") or 0),
@@ -1603,6 +1604,7 @@ async def _scan_loop(user_id: str) -> None:
             )
             signal_results.sort(
                 key=lambda item: (
+                    bool(item.get("entry_confirmed")),
                     float(item.get("confidence") or 0) >= float(state.get("min_confidence") or 0),
                     float(item.get("learning_score", item.get("confidence") or 0)),
                     float(item.get("confidence") or 0),
@@ -1613,6 +1615,7 @@ async def _scan_loop(user_id: str) -> None:
             state["ranking"] = sorted(
                 ranking_results,
                 key=lambda item: (
+                    bool(item.get("entry_confirmed")),
                     bool(item.get("signal_ready")),
                     float(item.get("learning_score", item.get("confidence") or 0)),
                     float(item.get("confidence") or 0),
@@ -1649,6 +1652,12 @@ async def _scan_loop(user_id: str) -> None:
                         f"{best['direction']} ({best['confidence']}%) — preparando entrada."
                     )
 
+            elif best and bool(best.get("entry_confirmed")):
+                state["message"] = (
+                    f"Sinal {best['direction']} identificado em {best['asset']} "
+                    f"({best['confidence']}%), abaixo da confiança mínima de {state['min_confidence']}%. "
+                    "O candidato permanece no ranking; nenhum registro de ordem foi criado."
+                )
             elif best:
                 state["message"] = (
                     f"Candidato {best['direction']} em formação: {best['asset']} "
