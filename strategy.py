@@ -2538,8 +2538,11 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     flow_call_confirmations = sum(flow_call_conditions.values())
     flow_put_confirmations = sum(flow_put_conditions.values())
     # Quatro leituras de fluxo passam a compor a confiança, não um veto.
-    flow_call = flow_call_confirmations >= 3
-    flow_put = flow_put_confirmations >= 3
+    # Condição de fluxo é uma confluência, não uma trava de 3/4.
+    # Duas evidências alinhadas já formam candidato; a qualidade final
+    # continua sendo ponderada por preço, estrutura, fluxo e consenso 2-de-3.
+    flow_call = flow_call_confirmations >= 2
+    flow_put = flow_put_confirmations >= 2
 
     # Reversão direcional: avalia CALL e PUT em paralelo, sem exigir que
     # todos os filtros coincidam. RSI, KDJ, pilha EMA, preço/estrutura e
@@ -2663,13 +2666,11 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         reversal_put_confirmations >= 3
         and kdj_reversal_put
         and (bearish_price_evidence or bearish_structure_evidence)
-        and (bearish_flow_evidence or bearish_volume_evidence)
     )
     reversal_call = bool(
         reversal_call_confirmations >= 3
         and kdj_reversal_call
         and (bullish_price_evidence or bullish_structure_evidence)
-        and (bullish_flow_evidence or bullish_volume_evidence)
     )
     reversal_alert_active = bool(
         (ema_stack_bull_previous and rsi_overbought_trigger_previous and kdj_cross_down_previous)
