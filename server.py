@@ -1477,6 +1477,7 @@ async def _scan_loop(user_id: str) -> None:
                     incoming = batch_data.get(asset) or []
                     if not incoming:
                         progress["errors"] += 1
+                        state.setdefault("live_candles", {}).pop(asset, None)
                     else:
                         fetch_times[asset] = fetched_at
                         asset_now_ts = int(utc_now().timestamp())
