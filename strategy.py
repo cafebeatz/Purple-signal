@@ -851,119 +851,112 @@ def analyze_candles(candles: list[dict]) -> dict:
 
     diagnostics = _flow_diagnostics(df, atr_value)
 
-    # Alerta direcional de reversão: o alinhamento das EMAs define o contexto,
-    # mas não autoriza uma entrada contra a leitura de RSI/KDJ.
+    # Reversão por extremo: RSI extremo + cruzamento K/D gera alerta.
+    # A entrada contrária só é confirmada pelo fechamento do candle seguinte.
     ema_stack_bull = bool(ma9_value > ma21_value > ma100_value)
     ema_stack_bear = bool(ma9_value < ma21_value < ma100_value)
-    rsi_reversal_put_zone = bool((85.0 <= rsi_value <= 90.0) or rsi_value < 50.0)
-    rsi_reversal_call_zone = bool(rsi_value <= 15.0 or rsi_value > 50.0)
+    k_prev2 = float(k.iloc[i - 2])
+    d_prev2 = float(d.iloc[i - 2])
+    kdj_cross_down_now = bool(k_previous >= d_previous and k_now < d_now)
+    kdj_cross_up_now = bool(k_previous <= d_previous and k_now > d_now)
+    kdj_cross_down_previous = bool(k_prev2 >= d_prev2 and k_previous < d_previous)
+    kdj_cross_up_previous = bool(k_prev2 <= d_prev2 and k_previous > d_previous)
 
-    last_three_candles = df.tail(3)
-    bearish_candle_sequence = bool(
-        len(last_three_candles) == 3
-        and int((last_three_candles.close < last_three_candles.open).sum()) >= 2
-    )
-    bullish_candle_sequence = bool(
-        len(last_three_candles) == 3
-        and int((last_three_candles.close > last_three_candles.open).sum()) >= 2
-    )
+    rsi_overbought_now = bool(rsi_value >= 90.0)
+    rsi_oversold_now = bool(rsi_value <= 10.0)
+    rsi_overbought_previous = bool(rsi_previous >= 90.0)
+    rsi_oversold_previous = bool(rsi_previous <= 10.0)
 
-    bearish_price_evidence = bool(bearish_reversal_candle or bearish_candle_sequence)
-    bullish_price_evidence = bool(bullish_reversal_candle or bullish_candle_sequence)
-    bearish_flow_evidence = bool(flow_data["direction"] == "PUT" or flow <= -0.08)
-    bullish_flow_evidence = bool(flow_data["direction"] == "CALL" or flow >= 0.08)
-    bearish_volume_evidence = bool(
-        flow_data["volume_available"]
-        and (
-            flow_data["candle_volume_flow"] <= -0.08
-            or flow_data["market_volume_flow"] <= -0.08
-        )
+    # O contexto de compra/venda pode vir da direção já identificada ou
+    # do posicionamento das médias; o cruzamento das médias não é veto.
+    base_direction_before_reversal = direction
+    bullish_context_previous = bool(
+        float(ma9.iloc[ip]) > float(ma21.iloc[ip])
+        or ema_stack_bull
+        or base_direction_before_reversal == "CALL"
     )
-    bullish_volume_evidence = bool(
-        flow_data["volume_available"]
-        and (
-            flow_data["candle_volume_flow"] >= 0.08
-            or flow_data["market_volume_flow"] >= 0.08
-        )
+    bearish_context_previous = bool(
+        float(ma9.iloc[ip]) < float(ma21.iloc[ip])
+        or ema_stack_bear
+        or base_direction_before_reversal == "PUT"
     )
-    bearish_strength_evidence = bool(
-        diagnostics["seller_strength_score"] >= 35
-        and diagnostics["seller_strength_score"] >= diagnostics["buyer_strength_score"] + 10
+    bullish_context_now = bool(
+        ema_stack_bull or base_direction_before_reversal == "CALL"
     )
-    bullish_strength_evidence = bool(
-        diagnostics["buyer_strength_score"] >= 35
-        and diagnostics["buyer_strength_score"] >= diagnostics["seller_strength_score"] + 10
-    )
-    bearish_structure_evidence = bool(
-        market_structure["direction"] == "PUT"
-        or market_structure["lower_high"]
-        or market_structure["lower_low"]
-        or market_structure["breakout"] == "BEARISH_BOS"
-    )
-    bullish_structure_evidence = bool(
-        market_structure["direction"] == "CALL"
-        or market_structure["higher_high"]
-        or market_structure["higher_low"]
-        or market_structure["breakout"] == "BULLISH_BOS"
+    bearish_context_now = bool(
+        ema_stack_bear or base_direction_before_reversal == "PUT"
     )
 
-    reversal_alert_active = bool(
-        (ema_stack_bull and rsi_reversal_put_zone and kdj_flow_bear)
-        or (ema_stack_bear and rsi_reversal_call_zone and kdj_flow_bull)
+    put_reversal_trigger_now = bool(
+        bullish_context_now and rsi_overbought_now and kdj_cross_down_now
+    )
+    call_reversal_trigger_now = bool(
+        bearish_context_now and rsi_oversold_now and kdj_cross_up_now
+    )
+    put_reversal_trigger_previous = bool(
+        bullish_context_previous
+        and rsi_overbought_previous
+        and kdj_cross_down_previous
+    )
+    call_reversal_trigger_previous = bool(
+        bearish_context_previous
+        and rsi_oversold_previous
+        and kdj_cross_up_previous
+    )
+
+    # Candle atual é o candle seguinte ao gatilho anterior. Exige fechamento
+    # contrário e fechamento além do fechamento anterior para validar preço.
+    next_candle_confirms_put = bool(
+        last_close < last_open and last_close < previous_price
+    )
+    next_candle_confirms_call = bool(
+        last_close > last_open and last_close > previous_price
     )
     reversal_alert_direction = (
-        "PUT" if ema_stack_bull and rsi_reversal_put_zone and kdj_flow_bear
-        else "CALL" if ema_stack_bear and rsi_reversal_call_zone and kdj_flow_bull
+        "PUT" if put_reversal_trigger_now or put_reversal_trigger_previous
+        else "CALL" if call_reversal_trigger_now or call_reversal_trigger_previous
         else "NEUTRO"
     )
-    reversal_alert_evidence = {}
-    reversal_alert_confirmations = 0
-    reversal_alert_confirmed = False
+    reversal_alert_active = reversal_alert_direction in ("CALL", "PUT")
+    reversal_alert_confirmed = bool(
+        (put_reversal_trigger_previous and next_candle_confirms_put)
+        or (call_reversal_trigger_previous and next_candle_confirms_call)
+    )
+    reversal_alert_waiting_next_candle = bool(
+        put_reversal_trigger_now or call_reversal_trigger_now
+    )
+    reversal_alert_confirmations = int(
+        next_candle_confirms_put if reversal_alert_direction == "PUT"
+        else next_candle_confirms_call if reversal_alert_direction == "CALL"
+        else False
+    )
+    reversal_alert_evidence = {
+        "rsi_extreme": bool(
+            rsi_overbought_previous if reversal_alert_direction == "PUT"
+            else rsi_oversold_previous if reversal_alert_direction == "CALL"
+            else False
+        ),
+        "kdj_k_cross_d": bool(
+            kdj_cross_down_previous if reversal_alert_direction == "PUT"
+            else kdj_cross_up_previous if reversal_alert_direction == "CALL"
+            else False
+        ),
+        "next_candle_price_confirmation": bool(reversal_alert_confirmed),
+    }
 
-    if reversal_alert_direction == "PUT":
-        reversal_alert_evidence = {
-            "price_or_candle_sequence": bearish_price_evidence,
-            "estimated_flow": bearish_flow_evidence,
-            "volume_pressure": bearish_volume_evidence,
-            "seller_candle_strength": bearish_strength_evidence,
-            "market_structure": bearish_structure_evidence,
-        }
-        reversal_alert_confirmations = sum(reversal_alert_evidence.values())
-        reversal_alert_confirmed = bool(
-            (bearish_price_evidence or bearish_structure_evidence)
-            and (bearish_flow_evidence or bearish_volume_evidence or bearish_strength_evidence)
-            and reversal_alert_confirmations >= 2
-        )
-    elif reversal_alert_direction == "CALL":
-        reversal_alert_evidence = {
-            "price_or_candle_sequence": bullish_price_evidence,
-            "estimated_flow": bullish_flow_evidence,
-            "volume_pressure": bullish_volume_evidence,
-            "buyer_candle_strength": bullish_strength_evidence,
-            "market_structure": bullish_structure_evidence,
-        }
-        reversal_alert_confirmations = sum(reversal_alert_evidence.values())
-        reversal_alert_confirmed = bool(
-            (bullish_price_evidence or bullish_structure_evidence)
-            and (bullish_flow_evidence or bullish_volume_evidence or bullish_strength_evidence)
-            and reversal_alert_confirmations >= 2
-        )
-
-    # Se houver alerta, não insistir na direção sugerida apenas pelo alinhamento
-    # das médias. A direção oposta só vira candidata após fluxo/força/preço.
     if reversal_alert_active:
         if reversal_alert_confirmed:
             direction = reversal_alert_direction
             signal_mode = "DIRECTIONAL_REVERSAL_ALERT"
             mean_reversion_direction = reversal_alert_direction
-            mean_reversion_confirmations = reversal_alert_confirmations
-            confirm_count = reversal_alert_confirmations
+            mean_reversion_confirmations = 3
+            confirm_count = 3
             entry_conflict = False
-        else:
+        elif reversal_alert_waiting_next_candle:
             direction = "NEUTRO"
             signal_mode = "REVERSAL_ALERT_WAIT"
             mean_reversion_direction = "NEUTRO"
-            mean_reversion_confirmations = reversal_alert_confirmations
+            mean_reversion_confirmations = 0
             confirm_count = 0
 
     last_candle_direction = (
@@ -1020,60 +1013,50 @@ def analyze_candles(candles: list[dict]) -> dict:
             entry_context_warnings.append("ESTRUTURA_ALINHADA")
         if pullback_data["detected"] and pullback_data["direction"] == direction:
             entry_context_warnings.append("PULLBACK_CONFIRMADO")
-    if direction == "NEUTRO":
-        entry_filter_reasons.append("DIRECAO_NAO_CONFIRMADA")
-    else:
+
+        # MACD, Didi, EMA100, ADX, fluxo, estrutura e volatilidade
+        # qualificam a confiança; não anulam uma direção já identificada.
         direction_sign = 1.0 if direction == "CALL" else -1.0
-
         if confirm_count < 2:
-            entry_filter_reasons.append("CONFIRMACOES_INSUFICIENTES")
-
+            entry_context_warnings.append("POUCAS_CONFIRMACOES_PONTUAM_MENOS")
         if volatility_too_low:
-            entry_filter_reasons.append("VOLATILIDADE_BAIXA")
+            entry_context_warnings.append("VOLATILIDADE_BAIXA_PONTUADA")
+            brain_score -= 3
         if volatility_spike:
-            entry_filter_reasons.append("PICO_DE_VOLATILIDADE")
-
+            entry_context_warnings.append("PICO_DE_VOLATILIDADE_PONTUADO")
+            brain_score -= 4
         if adx_value < 12:
-            entry_filter_reasons.append("MERCADO_SEM_FORCA_MINIMA")
-
-        if signal_mode in ("MEAN_REVERSION", "DIRECTIONAL_REVERSAL_ALERT"):
-            if trend_direction != direction:
-                entry_context_warnings.append("REVERSAO_CONTRA_TENDENCIA")
-            if ema100_direction != direction:
-                brain_score -= 5
-                entry_context_warnings.append("EMA100_CONTRARIA_A_REVERSAO")
-            if flow * direction_sign <= -0.35:
-                entry_filter_reasons.append("FLUXO_FORTE_CONTRA_REVERSAO")
-        else:
-            if trend_direction != direction:
-                brain_score -= 8
-                entry_context_warnings.append("TENDENCIA_DIVERGENTE_PENALIZADA")
-            if ema100_direction != direction:
-                brain_score -= 5
-                entry_context_warnings.append("EMA100_DIVERGENTE_PENALIZADA")
-            aligned_flow_pressure = flow * direction_sign
-            if aligned_flow_pressure <= -0.20:
-                brain_score -= 10
-                entry_context_warnings.append("FLUXO_CONTRARIO_PENALIZADO")
-            elif flow_direction != direction:
-                brain_score -= 3
-                entry_context_warnings.append("FLUXO_SEM_MAIORIA_DIRECIONAL")
-
+            entry_context_warnings.append("ADX_FRACO_PONTUADO")
+            brain_score -= 3
+        if trend_direction != direction:
+            entry_context_warnings.append("TENDENCIA_DIVERGENTE_PONTUADA")
+            brain_score -= 4
+        if ema100_direction != direction:
+            entry_context_warnings.append("EMA100_DIVERGENTE_PONTUADA")
+            brain_score -= 3
+        aligned_flow_pressure = flow * direction_sign
+        if aligned_flow_pressure <= -0.20:
+            entry_context_warnings.append("FLUXO_CONTRARIO_PONTUADO")
+            brain_score -= 5
+        elif flow_direction != direction:
+            entry_context_warnings.append("FLUXO_SEM_MAIORIA_PONTUADO")
+            brain_score -= 2
         if sideways:
-            brain_score -= 8
-            entry_context_warnings.append("ADX_EM_FAIXA_LATERAL")
-
+            entry_context_warnings.append("ADX_EM_FAIXA_LATERAL_PONTUADO")
+            brain_score -= 3
         brain_score = max(0, min(97, brain_score))
-        minimum_score = 58 if sideways else 52
-        minimum_confirms = 3 if sideways else 2
-        if confirm_count < minimum_confirms:
-            entry_filter_reasons.append("CONFIRMACOES_INSUFICIENTES_PARA_ADX")
-        if brain_score < minimum_score:
-            entry_filter_reasons.append("PONTUACAO_ABAIXO_DO_MINIMO")
-
-        if entry_filter_reasons:
-            direction = "NEUTRO"
-            brain_score = 0
+    else:
+        entry_filter_reasons.append(
+            "AGUARDANDO_CANDLE_SEGUINTE_PARA_REVERSAO"
+            if reversal_alert_waiting_next_candle
+            else "DIRECAO_NAO_CONFIRMADA"
+        )
+    if reversal_alert_active:
+        entry_context_warnings.append(
+            "REVERSAO_CONFIRMADA_NO_CANDLE_SEGUINTE"
+            if reversal_alert_confirmed
+            else "REVERSAO_AGUARDANDO_FECHAMENTO_DO_PROXIMO_CANDLE"
+        )
 
     candidate_direction = direction
     final_confirmation_status = "NOT_REQUIRED"
@@ -1101,21 +1084,16 @@ def analyze_candles(candles: list[dict]) -> dict:
             and candle_body_ratio >= 0.20
         )
 
-        if direction != "NEUTRO":
-            di_cross_up = (didi_s_prev <= didi_l_prev) and (didi_s > didi_l)
-            di_cross_down = (didi_s_prev >= didi_l_prev) and (didi_s < didi_l)
-            extra_dmi_bull = dp > dm
-            extra_dmi_bear = dm > dp
-            
-            didi_bull_confirmed = (didi_s > didi_l) and extra_dmi_bull
-            didi_bear_confirmed = (didi_s < didi_l) and extra_dmi_bear
-            
-            if direction == "CALL" and not didi_bull_confirmed:
-                direction = "NEUTRO"
-                entry_filter_reasons.append("DIDI_INDEX_SEM_CONFIRMACAO_DE_ALTA")
-            elif direction == "PUT" and not didi_bear_confirmed:
-                direction = "NEUTRO"
-                entry_filter_reasons.append("DIDI_INDEX_SEM_CONFIRMACAO_DE_BAIXA")
+        # Didi/DMI é confirmação adicional e entra na pontuação, nunca como veto.
+        didi_bull_confirmed = (didi_s > didi_l) and (dp > dm)
+        didi_bear_confirmed = (didi_s < didi_l) and (dm > dp)
+        if direction == "CALL" and not didi_bull_confirmed:
+            entry_context_warnings.append("DIDI_SEM_CONFIRMACAO_DE_ALTA")
+            brain_score = max(0, brain_score - 2)
+        elif direction == "PUT" and not didi_bear_confirmed:
+            entry_context_warnings.append("DIDI_SEM_CONFIRMACAO_DE_BAIXA")
+            brain_score = max(0, brain_score - 2)
+
 
         if opposing_force_detected:
             resumed_in_candidate_direction = bool(
@@ -3209,14 +3187,16 @@ def analyze_candles(candles: list[dict]) -> dict:
         return result
 
     indicators = dict(result.get("indicators") or {})
-    indicators["strategy_version"] = "V7_CONDITION_DISCOVERY"
+    indicators["strategy_version"] = "V8_RSI_KDJ_NEXT_CANDLE_REVERSAL"
     indicators["candidate_discovery_active"] = True
     indicators["entry_authorization_separate"] = True
     indicators["primary_strategy"] = "FLOW_CONTEXT_WITH_EMA_SPREAD_AND_CANDLE_STRENGTH"
     indicators["soft_strength_scoring_active"] = True
     indicators["ema_is_confirmation_not_direction_gate"] = True
     indicators["macd_is_entry_confirmation"] = False
-    indicators["legacy_filters_active"] = True
+    indicators["legacy_filters_active"] = False
+    indicators["rsi_kdj_next_candle_reversal"] = True
+    indicators["other_indicators_are_confirmation_only"] = True
     indicators["entry_filter_reasons"] = list(
         indicators.get("entry_filter_reasons") or []
     )
