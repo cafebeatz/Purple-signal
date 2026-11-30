@@ -2593,33 +2593,50 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
             mean_reversion_direction = "PUT"
             mean_reversion_confirmations = 2
 
+    diagnostics = _flow_diagnostics(df, atr_value)
+
     # Sobrecompra: 82–<90 é zona de atenção; >=90 é extremo.
     # Ao entrar na zona, bloquear CALL imediatamente.
-    # PUT é confirmado quando RSI e KDJ passam a apontar para baixo.
+    # PUT exige RSI/KDJ descendentes e força vendedora na vela.
+    # Se houver volume real disponível, também exige volume acima da
+    # mediana recente e fluxo de volume negativo; sem volume, não bloqueia.
     rsi_overbought_zone = bool(82 <= rsi_value < 90)
     rsi_overbought_extreme = bool(rsi_value >= 90)
     rsi_overbought_active = rsi_overbought_zone or rsi_overbought_extreme
+    bearish_candle_strength = bool(
+        last_close < last_open
+        and diagnostics["seller_strength_score"] >= diagnostics["buyer_strength_score"] + 15
+        and diagnostics["candle_body_ratio"] >= 0.35
+    )
+    volume_bearish_confirmation = bool(
+        not flow_data["volume_available"]
+        or (
+            diagnostics["volume_ratio"] >= 1.15
+            and flow_data["market_volume_flow"] < -0.05
+            and flow_data["candle_volume_flow"] < 0
+        )
+    )
     rsi_overbought_reversal_put = bool(
         rsi_overbought_active
         and rsi_falling
         and kdj_fast_falling
         and (j_now < d_now or k_now < d_now)
+        and bearish_candle_strength
+        and volume_bearish_confirmation
     )
     if rsi_overbought_active:
         if rsi_overbought_reversal_put:
             direction = "PUT"
-            signal_mode = "RSI_KDJ_OVERBOUGHT_REVERSAL"
-            confirm_count = max(confirm_count, 2)
+            signal_mode = "RSI_KDJ_OVERBOUGHT_FLOW_REVERSAL"
+            confirm_count = max(confirm_count, 3)
             mean_reversion_direction = "PUT"
-            mean_reversion_confirmations = 2
+            mean_reversion_confirmations = 3
             entry_conflict = False
         else:
             direction = "NEUTRO"
             signal_mode = "NONE"
             confirm_count = 0
             entry_conflict = False
-
-    diagnostics = _flow_diagnostics(df, atr_value)
     last_candle_direction = (
         "CALL"
         if last_close > last_open
