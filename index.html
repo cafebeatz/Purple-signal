@@ -193,7 +193,37 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
     .ps-launch-unavailable{opacity:.68;cursor:not-allowed}
     .ps-launch-unavailable>b{font-size:8px;letter-spacing:.08em;color:#f5c76b}
     @media(max-width:560px){.ps-launch-grid{grid-template-columns:1fr}.ps-launch-tile{padding:11px}}
-\n  </style>
+\n  
+    /* PURPLE SIGNAL — layout reorganizado em duas áreas */
+    /* Mantém os painéis e seus IDs/eventos, reorganizando a apresentação em duas colunas */
+    .ps-layout{grid-template-columns:58px repeat(2,minmax(0,1fr));gap:14px;align-items:start}
+    .ps-left-column,.ps-center-column,.ps-right-column{display:contents}
+    .ps-left-column>.ps-card,.ps-center-column>section,.ps-right-column>.ps-card{min-width:0;width:100%;align-self:stretch}
+    .ps-brand-mark.ps-brand-brain{background:radial-gradient(circle at 35% 25%,rgba(192,132,252,.34),rgba(76,29,149,.2) 58%,rgba(8,10,28,.96));border:1px solid rgba(192,132,252,.62);box-shadow:0 0 22px rgba(168,85,247,.28),inset 0 0 16px rgba(192,132,252,.13);color:#d8b4fe}
+    .ps-brand-mark.ps-brand-brain svg{width:27px;height:27px;stroke-width:1.8;filter:drop-shadow(0 0 5px rgba(192,132,252,.65))}
+    .ps-layout.news-mode{grid-template-columns:58px minmax(0,1fr)}
+    .ps-layout.news-mode>.ps-rail{grid-column:1}
+    .ps-layout.news-mode .ps-left-column,.ps-layout.news-mode .ps-right-column{display:none!important}
+    .ps-layout.news-mode>.ps-center-column{display:contents}
+    .ps-layout.news-mode>.ps-center-column>#market-news-panel{grid-column:2}
+    @media(max-width:850px){
+      .ps-layout{grid-template-columns:1fr;gap:11px}
+      .ps-layout>.ps-rail{grid-column:1;position:relative;top:auto;min-height:0;flex-direction:row;justify-content:space-around;padding:6px}
+      .ps-layout>.ps-rail .ps-rail-link{width:38px;height:38px}
+      .ps-layout>.ps-rail .ps-rail-core,.ps-layout>.ps-rail .ps-rail-spacer{display:none}
+      .ps-left-column,.ps-center-column,.ps-right-column{display:contents}
+      .ps-layout.news-mode{grid-template-columns:1fr}
+      .ps-layout.news-mode>.ps-center-column>#market-news-panel{grid-column:1}
+      .ps-topbar{align-items:flex-start;flex-direction:column}
+      .ps-top-status{width:100%}
+    }
+    @media(max-width:560px){
+      .ps-layout{gap:9px}
+      .ps-brand-name{font-size:16px}
+      .ps-top-status .ps-chip{font-size:8px}
+    }
+
+  </style>
 </head>
 <body>
   <section id="auth-panel" class="min-h-screen flex items-center justify-center p-4">
@@ -212,7 +242,7 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
   </section>
   <main id="dashboard" class="ps-app hidden">
   <header class="ps-topbar">
-    <div class="ps-brand"><div class="ps-brand-mark"><i data-lucide="activity"></i></div><div><div class="ps-brand-name">PURPLE <span>SIGNAL</span></div><small>INTELLIGENCE TRADING SYSTEM</small></div></div>
+    <div class="ps-brand"><div class="ps-brand-mark ps-brand-brain" aria-label="Cérebro digital PURPLE SIGNAL"><i data-lucide="brain-circuit"></i></div><div><div class="ps-brand-name">PURPLE <span>SIGNAL</span></div><small>INTELLIGENCE TRADING SYSTEM</small></div></div>
     <div class="ps-top-status">
       <span class="ps-chip"><span id="api-dot" class="dot"></span><span id="api-status">API aguardando</span></span>
       <span class="ps-chip"><span id="broker-dot" class="dot"></span><span id="broker-status">Corretora desconectada</span></span>
