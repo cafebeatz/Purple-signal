@@ -242,19 +242,48 @@ def worker_main(conn, broker: str, email: str, password: str, account_type: str)
                 continue
             if op == "candles_many":
                 out = {}
-                for asset in cmd["assets"]:
+                totals = {"ok": 0, "empty": 0, "error": 0, "not_active": 0}
+                started_batch = time.monotonic()
+                requested_assets = list(cmd.get("assets") or [])
+                for asset in requested_assets:
                     candles = []
-                    if asset in active_asset_names:
+                    status = "ok"
+                    error_detail = None
+                    if asset not in active_asset_names:
+                        status = "not_active"
+                        error_detail = "Ativo não consta na lista ativa confirmada no início da sessão."
+                    else:
                         try:
                             candles = _candles(client, asset, cmd["tf"], cmd["count"]) or []
-                            if candles:
+                            if not candles:
+                                status = "empty"
+                                error_detail = "A API da corretora retornou zero candles para este ativo."
+                            else:
                                 out[asset] = candles
-                        except Exception:
-                            logger.exception("Falha ao buscar candles do ativo %s", asset)
-                    # Resposta parcial: o servidor pode analisar e atualizar a tela
-                    # antes de terminar a consulta dos demais ativos.
-                    conn.send({"ok": True, "partial": True, "asset": asset, "candles": candles})
-                conn.send({"ok": True, "done": True, "data": out})
+                        except Exception as exc:
+                            status = "error"
+                            error_detail = f"{type(exc).__name__}: {exc}"[:400]
+                            logger.exception("Falha real ao buscar candles do ativo %s", asset)
+                    totals[status] += 1
+                    logger.info(
+                        "Candles ativo=%s status=%s quantidade=%d solicitado=%d detalhe=%s",
+                        asset, status, len(candles), int(cmd.get("count") or 0),
+                        error_detail or "-"
+                    )
+                    # Resposta parcial mantém o fluxo de atualização por ativo.
+                    # O status permite diferenciar lista vazia de exceção e ativo inválido.
+                    conn.send({
+                        "ok": True, "partial": True, "asset": asset,
+                        "candles": candles, "candle_status": status,
+                        "candle_error": error_detail, "candle_count": len(candles),
+                    })
+                logger.info(
+                    "Resumo candles_many tf=%ss solicitados=%d com_candles=%d vazios=%d "
+                    "erros=%d nao_confirmados=%d duracao=%.2fs",
+                    cmd.get("tf"), len(requested_assets), totals["ok"], totals["empty"],
+                    totals["error"], totals["not_active"], time.monotonic() - started_batch
+                )
+                conn.send({"ok": True, "done": True, "data": out, "candle_totals": totals})
             elif op == "balance":
                 conn.send({"ok": True, "balance": float(client.get_balance())})
             elif op == "buy":
