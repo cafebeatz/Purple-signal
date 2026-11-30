@@ -527,6 +527,9 @@ def _quantum_brain_snapshot(item: dict, session: BrokerSession) -> dict:
     """Resume o contexto técnico sem interferir nas regras que autorizam entradas."""
     indicators = item.get("indicators") or {}
     fields = {
+        "asset": str(item.get("asset") or "UNKNOWN"),
+        "timeframe": str(item.get("timeframe") or "UNKNOWN"),
+        "market_type": str(item.get("market_type") or "UNKNOWN"),
         "direction": str(item.get("direction") or "NEUTRO").upper(),
         "signal_mode": str(indicators.get("signal_mode") or "UNKNOWN"),
         "ema_confirmation": str(indicators.get("ema_confirmation") or "UNKNOWN"),
@@ -1528,6 +1531,7 @@ async def _scan_loop(user_id: str) -> None:
                         )
                         item = {
                             "asset": asset,
+                            "timeframe": tf,
                             "market_type": market_type_for_asset(asset),
                             "market_label": (
                                 "Criptomoeda" if is_crypto_asset(asset)
