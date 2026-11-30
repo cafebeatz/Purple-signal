@@ -1153,7 +1153,10 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
         'Direção: '+(direction!=='NEUTRO'?direction:candidate)+' · confiança: '+fmt(data.confidence)+'%',
         ...(data.strategy_findings||[]),
         data.qualified?'Qualidade dos candles: aprovada':'Qualidade dos candles: '+String(data.quality_reason||'não aprovada'),
-        'Execução: o chat não envia ordens diretamente. No automático, somente o scanner normal pode executar após todas as confirmações e proteções; no semiautomático, aguarda sua aprovação.'
+        'Critérios pedidos: '+(data.requested_strategy_passed?'APROVADOS':'NÃO APROVADOS')+' · '+String(data.requested_strategy_reason||''),
+        'Execução: '+String((data.execution||{}).message||'Análise concluída; nenhuma ordem foi enviada.'),
+        (data.execution||{}).signal_id?'Sinal: '+data.execution.signal_id:'',
+        (data.execution||{}).order_id?'ID da ordem na corretora: '+data.execution.order_id:''
       ];
       pending.textContent=lines.join('\n');
     }catch(error){pending.textContent='Não foi possível concluir a varredura: '+error.message;}
