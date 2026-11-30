@@ -588,8 +588,16 @@ def analyze_candles(candles: list[dict]) -> dict:
 
     ma9_value, ma20_value, ma100_value = float(ma9.iloc[i]), float(ma20.iloc[i]), float(ma100.iloc[i])
     rsi_value = float(rsi14.iloc[i])
+    rsi_previous = float(rsi14.iloc[ip])
     cog_value = float(cog_series.iloc[i])
     k_now, d_now, j_now = float(k.iloc[i]), float(d.iloc[i]), float(j.iloc[i])
+    k_previous, d_previous, j_previous = (
+        float(k.iloc[ip]), float(d.iloc[ip]), float(j.iloc[ip])
+    )
+    rsi_rising = rsi_value > rsi_previous
+    rsi_falling = rsi_value < rsi_previous
+    j_rising = j_now > j_previous
+    j_falling = j_now < j_previous
     fast_stoch_val, slow_stoch_val = float(fast_stoch.iloc[i]), float(slow_stoch.iloc[i])
     
     flow_data = _flow_components(df)
@@ -813,113 +821,62 @@ def analyze_candles(candles: list[dict]) -> dict:
 
     diagnostics = _flow_diagnostics(df, atr_value)
 
-    # Reversão por extremo: RSI extremo + cruzamento K/D gera alerta.
-    # A entrada contrária só é confirmada pelo fechamento do candle seguinte.
+    # Reversão prioritária: J cruza K e D, com RSI extremo virando na mesma direção.
     ema_stack_bull = bool(ma9_value > ma20_value > ma100_value)
     ema_stack_bear = bool(ma9_value < ma20_value < ma100_value)
-    k_prev2 = float(k.iloc[i - 2])
-    d_prev2 = float(d.iloc[i - 2])
-    kdj_cross_down_now = bool(k_previous >= d_previous and k_now < d_now)
-    kdj_cross_up_now = bool(k_previous <= d_previous and k_now > d_now)
-    kdj_cross_down_previous = bool(k_prev2 >= d_prev2 and k_previous < d_previous)
-    kdj_cross_up_previous = bool(k_prev2 <= d_prev2 and k_previous > d_previous)
 
     rsi_overbought_now = bool(rsi_value >= 90.0)
     rsi_oversold_now = bool(rsi_value <= 10.0)
-    rsi_overbought_previous = bool(rsi_previous >= 90.0)
-    rsi_oversold_previous = bool(rsi_previous <= 10.0)
 
-    # O contexto de compra/venda pode vir da direção já identificada ou
-    # do posicionamento das médias; o cruzamento das médias não é veto.
-    base_direction_before_reversal = direction
-    bullish_context_previous = bool(
-        float(ma9.iloc[ip]) > float(ma20.iloc[ip])
-        or ema_stack_bull
-        or base_direction_before_reversal == "CALL"
+    j_crosses_down_kd = bool(
+        j_previous >= max(k_previous, d_previous)
+        and j_now < min(k_now, d_now)
     )
-    bearish_context_previous = bool(
-        float(ma9.iloc[ip]) < float(ma20.iloc[ip])
-        or ema_stack_bear
-        or base_direction_before_reversal == "PUT"
-    )
-    bullish_context_now = bool(
-        ema_stack_bull or base_direction_before_reversal == "CALL"
-    )
-    bearish_context_now = bool(
-        ema_stack_bear or base_direction_before_reversal == "PUT"
+    j_crosses_up_kd = bool(
+        j_previous <= min(k_previous, d_previous)
+        and j_now > max(k_now, d_now)
     )
 
     put_reversal_trigger_now = bool(
-        bullish_context_now and rsi_overbought_now and kdj_cross_down_now
+        rsi_overbought_now and rsi_falling and j_crosses_down_kd
     )
     call_reversal_trigger_now = bool(
-        bearish_context_now and rsi_oversold_now and kdj_cross_up_now
+        rsi_oversold_now and rsi_rising and j_crosses_up_kd
     )
-    put_reversal_trigger_previous = bool(
-        bullish_context_previous
-        and rsi_overbought_previous
-        and kdj_cross_down_previous
-    )
-    call_reversal_trigger_previous = bool(
-        bearish_context_previous
-        and rsi_oversold_previous
-        and kdj_cross_up_previous
-    )
+    put_reversal_trigger_previous = False
+    call_reversal_trigger_previous = False
 
-    # Candle atual é o candle seguinte ao gatilho anterior. Exige fechamento
-    # contrário e fechamento além do fechamento anterior para validar preço.
-    next_candle_confirms_put = bool(
-        last_close < last_open and last_close < previous_price
-    )
-    next_candle_confirms_call = bool(
-        last_close > last_open and last_close > previous_price
-    )
     reversal_alert_direction = (
-        "PUT" if put_reversal_trigger_now or put_reversal_trigger_previous
-        else "CALL" if call_reversal_trigger_now or call_reversal_trigger_previous
+        "PUT" if put_reversal_trigger_now
+        else "CALL" if call_reversal_trigger_now
         else "NEUTRO"
     )
     reversal_alert_active = reversal_alert_direction in ("CALL", "PUT")
-    reversal_alert_confirmed = bool(
-        (put_reversal_trigger_previous and next_candle_confirms_put)
-        or (call_reversal_trigger_previous and next_candle_confirms_call)
-    )
-    reversal_alert_waiting_next_candle = bool(
-        put_reversal_trigger_now or call_reversal_trigger_now
-    )
-    reversal_alert_confirmations = int(
-        next_candle_confirms_put if reversal_alert_direction == "PUT"
-        else next_candle_confirms_call if reversal_alert_direction == "CALL"
-        else False
-    )
+    reversal_alert_confirmed = reversal_alert_active
+    reversal_alert_waiting_next_candle = False
+    reversal_alert_confirmations = 2 if reversal_alert_active else 0
     reversal_alert_evidence = {
-        "rsi_extreme": bool(
-            rsi_overbought_previous if reversal_alert_direction == "PUT"
-            else rsi_oversold_previous if reversal_alert_direction == "CALL"
-            else False
+        "rsi_extreme": bool(reversal_alert_active),
+        "rsi_direction": (
+            "DOWN" if put_reversal_trigger_now
+            else "UP" if call_reversal_trigger_now
+            else "FLAT"
         ),
-        "kdj_k_cross_d": bool(
-            kdj_cross_down_previous if reversal_alert_direction == "PUT"
-            else kdj_cross_up_previous if reversal_alert_direction == "CALL"
-            else False
+        "kdj_j_crossed_k_and_d": bool(reversal_alert_active),
+        "kdj_j_direction": (
+            "DOWN" if j_falling else "UP" if j_rising else "FLAT"
         ),
-        "next_candle_price_confirmation": bool(reversal_alert_confirmed),
+        "next_candle_price_confirmation": False,
     }
+    reversal_priority_active = reversal_alert_active
 
-    if reversal_alert_active:
-        if reversal_alert_confirmed:
-            direction = reversal_alert_direction
-            signal_mode = "DIRECTIONAL_REVERSAL_ALERT"
-            mean_reversion_direction = reversal_alert_direction
-            mean_reversion_confirmations = 3
-            confirm_count = 3
-            entry_conflict = False
-        elif reversal_alert_waiting_next_candle:
-            direction = "NEUTRO"
-            signal_mode = "REVERSAL_ALERT_WAIT"
-            mean_reversion_direction = "NEUTRO"
-            mean_reversion_confirmations = 0
-            confirm_count = 0
+    if reversal_priority_active:
+        direction = reversal_alert_direction
+        signal_mode = "RSI_KDJ_J_REVERSAL"
+        mean_reversion_direction = reversal_alert_direction
+        mean_reversion_confirmations = 2
+        confirm_count = 2
+        entry_conflict = False
 
     last_candle_direction = (
         "CALL" if last_close > last_open else
@@ -1023,7 +980,13 @@ def analyze_candles(candles: list[dict]) -> dict:
     opposing_force_detected = False
     final_confirmation_passed = direction != "NEUTRO"
 
-    if direction in ("CALL", "PUT"):
+    if reversal_priority_active:
+        # Reversão alinhada RSI + J tem prioridade sobre fluxo, candles e médias.
+        final_confirmation_status = "APPROVED"
+        final_confirmation_reason = "REVERSAO_RSI_KDJ_J_PRIORITARIA"
+        opposing_force_detected = False
+        final_confirmation_passed = True
+    elif direction in ("CALL", "PUT"):
         opposite_direction = "PUT" if direction == "CALL" else "CALL"
         aligned_strength = (
             diagnostics["buyer_strength_score"]
@@ -1176,8 +1139,11 @@ def analyze_candles(candles: list[dict]) -> dict:
         "kdj_d": round(d_now, 2),
         "kdj_j": round(j_now, 2),
         "kdj_direction": kdj_direction,
-        "kdj_cross_down": bool(kdj_cross_down_now),
-        "kdj_cross_up": bool(kdj_cross_up_now),
+        "kdj_j_direction": "UP" if j_rising else "DOWN" if j_falling else "FLAT",
+        "kdj_j_crossed_k_and_d": bool(reversal_priority_active),
+        "rsi_direction": "UP" if rsi_rising else "DOWN" if rsi_falling else "FLAT",
+        "kdj_cross_down": bool(j_crosses_down_kd),
+        "kdj_cross_up": bool(j_crosses_up_kd),
         "rsi_overbought_trigger": bool(put_reversal_trigger_now or put_reversal_trigger_previous),
         "rsi_oversold_trigger": bool(call_reversal_trigger_now or call_reversal_trigger_previous),
         "reversal_alert_direction": reversal_alert_direction,
