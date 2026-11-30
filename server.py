@@ -2312,6 +2312,77 @@ async def scan_state(user=Depends(get_current_user)):
     }
 
 
+
+# ---------------------------------------------------------------------------
+# Assistente conversacional: interpretação determinística dos pedidos
+# ---------------------------------------------------------------------------
+
+def _assistant_strategy_intent(request_text: str) -> dict:
+    """Mapeia linguagem natural para módulos reais já calculados pelo strategy.py."""
+    raw = (request_text or "").strip()
+    normalized = raw.lower()
+    for source, target in (("á", "a"), ("à", "a"), ("ã", "a"), ("â", "a"),
+                           ("é", "e"), ("ê", "e"), ("í", "i"), ("ó", "o"),
+                           ("ô", "o"), ("õ", "o"), ("ú", "u"), ("ç", "c")):
+        normalized = normalized.replace(source, target)
+    groups = {
+        "medias": ("media", "ema", "sma", "cruzamento"),
+        "rsi": ("rsi", "sobrecompra", "sobrevenda", "divergencia"),
+        "kdj": ("kdj", "estocastico", "stochastic"),
+        "tendencia": ("tendencia", "adx", "dmi", "di+", "di-", "forca direcional"),
+        "fluxo": ("fluxo", "volume", "agressao", "pressao compradora", "pressao vendedora", "order flow"),
+        "reversao": ("reversao", "reverter", "virada", "exaustao", "topo", "fundo"),
+        "estrutura": ("estrutura", "liquidez", "order block", "smart money", "fvg", "suporte", "resistencia"),
+        "candles": ("candle", "candlestick", "price action", "acao do preco"),
+    }
+    selected = [name for name, words in groups.items() if any(word in normalized for word in words)]
+    if not selected or any(word in normalized for word in ("analise completa", "analise geral", "todos os indicadores", "varredura completa")):
+        selected = list(groups)
+        mode = "COMPLETA"
+    else:
+        mode = "COMBINADA" if len(selected) > 1 else selected[0].upper()
+    periods = []
+    if "media" in normalized or "ema" in normalized or "sma" in normalized:
+        periods = sorted({int(value) for value in re.findall(r"(?<!\\d)(\\d{1,3})(?!\\d)", normalized) if 2 <= int(value) <= 200})
+        if not periods:
+            periods = [9, 20]
+    return {
+        "mode": mode, "modules": selected,
+        "moving_average_type": "SMA" if "sma" in normalized else "EMA",
+        "moving_average_periods": periods, "request": raw[:500],
+    }
+
+
+def _assistant_strategy_findings(intent: dict, indicators: dict, candles: list[dict]) -> list[str]:
+    findings = []
+    selected = set(intent["modules"])
+    direction = str(indicators.get("candidate_direction") or "NEUTRO").upper()
+    if "medias" in selected:
+        if intent["moving_average_type"] == "SMA":
+            closes = pd.Series([float(c.get("close", 0) or 0) for c in candles], dtype="float64")
+            for period in intent["moving_average_periods"]:
+                if len(closes) >= period:
+                    findings.append(f"SMA {period}: {float(sma(closes, period).iloc[-1]):.8f}")
+        else:
+            findings.append(f"EMA 9/20: {indicators.get('ema9', '—')} / {indicators.get('ema20', '—')}; alinhamento: {indicators.get('ema_confirmation', 'indisponível')}.")
+    if "rsi" in selected:
+        findings.append(f"RSI {indicators.get('rsi_period', 14)}: {indicators.get('rsi', '—')}; direção: {indicators.get('rsi_direction', 'indisponível')}; estado: {indicators.get('rsi_status', 'indisponível')}.")
+    if "kdj" in selected:
+        findings.append(f"KDJ K/D/J: {indicators.get('kdj_k', '—')} / {indicators.get('kdj_d', '—')} / {indicators.get('kdj_j', '—')}; direção: {indicators.get('kdj_direction', 'indisponível')}.")
+    if "tendencia" in selected:
+        findings.append(f"Tendência: {indicators.get('trend_direction', indicators.get('ema100_direction', 'indisponível'))}; ADX: {indicators.get('adx', '—')}; força: {indicators.get('trend_strength', '—')}.")
+    if "fluxo" in selected:
+        findings.append(f"Fluxo: {indicators.get('flow_direction', indicators.get('market_flow', 'indisponível'))}; pressão: {indicators.get('flow_pressure', '—')}.")
+    if "reversao" in selected:
+        findings.append(f"Alerta de reversão: {indicators.get('reversal_alert_status', 'indisponível')}; direção: {indicators.get('reversal_alert_direction', 'NEUTRO')}; confirmações: {indicators.get('reversal_alert_confirmations', '—')}.")
+    if "estrutura" in selected:
+        findings.append(f"Estrutura: {indicators.get('market_structure_direction', 'indisponível')}; liquidez: {indicators.get('liquidity_sweep_direction', 'indisponível')}.")
+    if "candles" in selected:
+        findings.append(f"Pressão dos candles: {indicators.get('candle_strength_direction', 'indisponível')}; força compradora/vendedora: {indicators.get('buyer_strength_score', '—')} / {indicators.get('seller_strength_score', '—')}.")
+    findings.append(f"Direção candidata consolidada pelo motor: {direction}.")
+    return findings
+
+
 # ---------------------------------------------------------------------------
 # Assistente conversacional: consulta pontual ao motor de estratégia
 # ---------------------------------------------------------------------------
@@ -2319,9 +2390,10 @@ async def scan_state(user=Depends(get_current_user)):
 @api.get("/assistant/scan")
 async def assistant_scan(
     asset: str = Query(min_length=2, max_length=80),
+    request_text: str = Query(default="", alias="request", max_length=500),
     user=Depends(get_current_user),
 ):
-    """Analisa um único ativo usando os mesmos filtros do scanner, sem enviar ordens."""
+    """Interpreta a estratégia pedida e consulta os módulos reais do motor, sem criar atalho de execução."""
     user_id = user["id"]
     session = _BROKER_SESSIONS.get(user_id)
     if not session or not session.connected:
@@ -2363,8 +2435,11 @@ async def assistant_scan(
         "ready": False, "direction": "NEUTRO", "confidence": 0, "indicators": {},
     }
     indicators = analysis.get("indicators") or {}
+    intent = _assistant_strategy_intent(request_text)
     return {
         "asset": matched_asset,
+        "interpreted_strategy": intent,
+        "strategy_findings": _assistant_strategy_findings(intent, indicators, candles),
         "requested_asset": asset.upper(),
         "broker": session.broker,
         "account_type": session.account_type,
