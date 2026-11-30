@@ -603,11 +603,13 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
       const conf=x.confidence??x.confidence_pct??x.score;
       const price=x.price??x.close;
       const stage=String(x.candidate_stage||x.status||'SEM_CONFLUENCIA').replaceAll('_',' ');
-      const sideScore=dir==='CALL'?(x.candidate_score_call??x.indicators?.candidate_score_call):(dir==='PUT'?(x.candidate_score_put??x.indicators?.candidate_score_put):null);
+      const callScore=x.candidate_score_call??x.indicators?.candidate_score_call??0;
+      const putScore=x.candidate_score_put??x.indicators?.candidate_score_put??0;
+      const scoreText=dir==='CALL'?('Condições CALL: '+callScore):dir==='PUT'?('Condições PUT: '+putScore):('CALL '+callScore+' · PUT '+putScore);
       return `<button type="button" data-index="${i}" class="row-hover w-full text-left rounded-xl border border-slate-700/70 p-3">
         <div class="flex justify-between gap-2"><strong class="text-sm">${escapeHtml(asset)}</strong><span class="text-xs ${directionClass(dir)}">${escapeHtml(directionLabel(dir))}</span></div>
         <div class="flex justify-between mt-2 text-xs muted"><span>Confiança: ${conf==null?'—':escapeHtml(conf)+'%'}</span><span>${price==null?'':escapeHtml(fmt(price,5))}</span></div>
-        <div class="flex justify-between mt-1 text-[9px] muted"><span>${escapeHtml(stage)}</span><span>${sideScore==null?'':('Condições: '+escapeHtml(sideScore))}</span></div>
+        <div class="flex justify-between mt-1 text-[9px] muted"><span>${escapeHtml(stage)}</span><span>${escapeHtml(scoreText)}</span></div>
       </button>`;
     }).join('');
     $('scanner-list').querySelectorAll('button[data-index]').forEach(b=>b.addEventListener('click',()=>{
