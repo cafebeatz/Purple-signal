@@ -2138,6 +2138,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     k_now, d_now, j_now = float(k.iloc[i]), float(d.iloc[i]), float(j.iloc[i])
     k_previous, d_previous = float(k.iloc[ip]), float(d.iloc[ip])
     k_before_previous = float(k.iloc[i - 2])
+    d_before_previous = float(d.iloc[i - 2])
     j_previous = float(j.iloc[ip])
     j_before_previous = float(j.iloc[i - 2])
     j_crosses_up_kd = bool(
@@ -2417,8 +2418,18 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     # Gatilho principal: RSI e linha J precisam concordar.
     # J deve cruzar K e D juntos; não há exigência de RSI em 10/90,
     # nem confirmação por candle, EMA ou fluxo.
-    rsi_kdj_bullish_alignment = bool(rsi_rising and j_crosses_up_kd)
-    rsi_kdj_bearish_alignment = bool(rsi_falling and j_crosses_down_kd)
+    kdj_prior_slope_bearish = bool(
+        k_previous < k_before_previous and d_previous < d_before_previous
+    )
+    kdj_prior_slope_bullish = bool(
+        k_previous > k_before_previous and d_previous > d_before_previous
+    )
+    rsi_kdj_bullish_alignment = bool(
+        rsi_rising and j_crosses_up_kd and kdj_prior_slope_bearish
+    )
+    rsi_kdj_bearish_alignment = bool(
+        rsi_falling and j_crosses_down_kd and kdj_prior_slope_bullish
+    )
     rsi_kdj_j_priority = bool(
         rsi_kdj_bullish_alignment or rsi_kdj_bearish_alignment
     )
@@ -3127,6 +3138,10 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         "kdj_d": round(d_now, 2),
         "kdj_j": round(j_now, 2),
         "kdj_direction": kdj_direction,
+        "kdj_k_prior_slope": "DOWN" if k_previous < k_before_previous else "UP" if k_previous > k_before_previous else "FLAT",
+        "kdj_d_prior_slope": "DOWN" if d_previous < d_before_previous else "UP" if d_previous > d_before_previous else "FLAT",
+        "kdj_prior_slope_bearish": bool(kdj_prior_slope_bearish),
+        "kdj_prior_slope_bullish": bool(kdj_prior_slope_bullish),
         "rsi": round(rsi_value, 2),
         "rsi_ma": round(rsi_ma_value, 2) if np.isfinite(rsi_ma_value) else None,
         "rsi_ma_direction": "UP" if rsi_ma_rising else "DOWN",
