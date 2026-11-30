@@ -227,6 +227,21 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
   .ps-rail-link{width:auto!important}
 }
 
+
+/* Assistente de estratégia — janela independente de consulta, sem execução de ordens */
+#ps-ai-launch{position:fixed;right:22px;bottom:22px;z-index:10020;border:1px solid #22d3ee88;border-radius:999px;padding:13px 18px;background:linear-gradient(110deg,#5b21b6,#0e7490);color:#fff;font-weight:800;box-shadow:0 8px 32px #0009;cursor:pointer}
+#ps-ai-window{position:fixed;right:22px;bottom:82px;z-index:10021;width:min(420px,calc(100vw - 24px));height:min(620px,calc(100dvh - 115px));display:none;flex-direction:column;border:1px solid #22d3ee66;border-radius:18px;background:linear-gradient(150deg,#100d27,#071525);box-shadow:0 18px 60px #000b;overflow:hidden}
+#ps-ai-window.open{display:flex}
+.ps-ai-head{display:flex;align-items:center;justify-content:space-between;padding:15px;border-bottom:1px solid #8b5cf644;background:#11112b}
+.ps-ai-feed{flex:1;overflow:auto;padding:14px;display:flex;flex-direction:column;gap:10px}
+.ps-ai-msg{max-width:92%;padding:11px 12px;border-radius:12px;font-size:12px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere}
+.ps-ai-msg.user{align-self:flex-end;background:#34205d;border:1px solid #a855f755}
+.ps-ai-msg.bot{align-self:flex-start;background:#0c2534;border:1px solid #22d3ee33;color:#d9f7ff}
+.ps-ai-compose{display:flex;gap:8px;padding:12px;border-top:1px solid #8b5cf644}
+#ps-ai-input{flex:1;min-width:0;background:#070d1c;border:1px solid #465078;border-radius:10px;padding:11px;color:#fff}
+#ps-ai-send{border:0;border-radius:10px;padding:0 15px;background:#7c3aed;color:white;font-weight:800}
+#ps-ai-send:disabled{opacity:.5}
+@media(max-width:560px){#ps-ai-launch{right:14px;bottom:14px}#ps-ai-window{right:12px;bottom:72px}}
 </style>
 </head>
 <body>
@@ -422,6 +437,22 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
       </div>
     </div>
   </div>
+
+  <button id="ps-ai-launch" type="button" aria-label="Abrir assistente de estratégia">✦ Conversar com a estratégia</button>
+  <section id="ps-ai-window" aria-label="Assistente de estratégia">
+    <header class="ps-ai-head">
+      <div><strong style="color:#a5f3fc">PURPLE AI</strong><div style="font-size:10px;color:#9aa5c2">Consulta ao motor atual · somente análise</div></div>
+      <button id="ps-ai-close" type="button" aria-label="Fechar conversa" style="color:#d8b4fe;font-size:22px;padding:0 5px">×</button>
+    </header>
+    <div id="ps-ai-feed" class="ps-ai-feed" aria-live="polite">
+      <div class="ps-ai-msg bot">Peça uma varredura pelo nome do ativo. Exemplo: “Faça uma varredura no USD/ZAR”. Vou consultar a corretora conectada e aplicar os filtros atuais do strategy.py. Esta janela não envia ordens.</div>
+    </div>
+    <form id="ps-ai-form" class="ps-ai-compose">
+      <input id="ps-ai-input" autocomplete="off" maxlength="160" placeholder="Ex.: Varra o USD/ZAR" aria-label="Comando para o assistente">
+      <button id="ps-ai-send" type="submit">Enviar</button>
+    </form>
+  </section>
+
   <div id="toast" class="fixed bottom-4 right-4 max-w-sm panel px-4 py-3 text-sm hidden" role="status"></div>
 </main>
 
@@ -1065,6 +1096,70 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
     wallpaper.src = 'data:image/webp;base64,' + imageChunks.join('');
     auth.insertBefore(wallpaper, auth.firstChild);
   }
+})();
+</script>
+
+
+<script>
+(() => {
+  const launch=document.getElementById('ps-ai-launch');
+  const win=document.getElementById('ps-ai-window');
+  const close=document.getElementById('ps-ai-close');
+  const form=document.getElementById('ps-ai-form');
+  const input=document.getElementById('ps-ai-input');
+  const feed=document.getElementById('ps-ai-feed');
+  const send=document.getElementById('ps-ai-send');
+  if(!launch||!win||!form||!input||!feed||!send)return;
+  const add=(text,who='bot')=>{
+    const el=document.createElement('div');
+    el.className='ps-ai-msg '+who;
+    el.textContent=text;
+    feed.appendChild(el);
+    feed.scrollTop=feed.scrollHeight;
+    return el;
+  };
+  launch.addEventListener('click',()=>{win.classList.add('open');input.focus()});
+  close.addEventListener('click',()=>win.classList.remove('open'));
+  const extractAsset=(text)=>{
+    const slash=text.toUpperCase().match(/\b([A-Z]{3})\s*\/\s*([A-Z]{3})\b/);
+    if(slash)return slash[1]+'/'+slash[2];
+    const compact=text.toUpperCase().match(/\b(BTC|ETH|EUR|GBP|USD|AUD|NZD|CAD|CHF|JPY)[A-Z]{3}\b/);
+    return compact?compact[0]:null;
+  };
+  const fmt=(v,d=2)=>Number.isFinite(Number(v))?Number(v).toFixed(d):'—';
+  form.addEventListener('submit',async event=>{
+    event.preventDefault();
+    const command=input.value.trim();
+    if(!command||send.disabled)return;
+    add(command,'user');input.value='';
+    const asset=extractAsset(command);
+    if(!asset){add('Não identifiquei o ativo. Escreva o símbolo completo, por exemplo USD/ZAR ou EUR/USD.');return;}
+    send.disabled=true;send.textContent='...';
+    const pending=add('Consultando '+asset+' na corretora conectada e aplicando os filtros da estratégia…');
+    try{
+      const response=await fetch('/api/assistant/scan?asset='+encodeURIComponent(asset),{credentials:'same-origin'});
+      let data={};try{data=await response.json()}catch(_){}
+      if(!response.ok)throw new Error(data.detail||'Falha ao consultar a varredura.');
+      const ind=data.indicators||{};
+      const direction=data.direction||'NEUTRO';
+      const candidate=data.candidate_direction||'NEUTRO';
+      const status=data.entry_confirmed?'ENTRADA CONFIRMADA':data.ready?'CANDIDATO EM FORMAÇÃO':'SEM SINAL CONFIRMADO';
+      const lines=[
+        'Varredura concluída: '+data.asset,
+        'Corretora: '+data.broker+' · conta '+String(data.account_type||'').toUpperCase(),
+        'Período: '+data.timeframe+' · candles analisados: '+data.candles_analyzed,
+        'Resultado: '+status,
+        'Direção: '+(direction!=='NEUTRO'?direction:candidate),
+        'Confiança: '+fmt(data.confidence)+'%',
+        'RSI: '+fmt(ind.rsi)+' · KDJ K/D/J: '+[ind.kdj_k,ind.kdj_d,ind.kdj_j].map(v=>fmt(v)).join(' / '),
+        'EMA 9/20: '+fmt(ind.ema9)+' / '+fmt(ind.ema20),
+        data.qualified?'Qualidade dos candles: aprovada':'Qualidade dos candles: '+String(data.quality_reason||'não aprovada'),
+        'Ordens enviadas: não. Esta consulta é somente analítica.'
+      ];
+      pending.textContent=lines.join('\n');
+    }catch(error){pending.textContent='Não foi possível concluir a varredura: '+error.message;}
+    finally{send.disabled=false;send.textContent='Enviar';feed.scrollTop=feed.scrollHeight;}
+  });
 })();
 </script>
 
