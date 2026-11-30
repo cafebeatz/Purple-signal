@@ -3214,7 +3214,7 @@ def analyze_candles(candles: list[dict]) -> dict:
     indicators["entry_authorization_separate"] = True
     indicators["primary_strategy"] = "FLOW_CONTEXT_WITH_EMA_SPREAD_AND_CANDLE_STRENGTH"
     indicators["soft_strength_scoring_active"] = True
-    indicators["ema_is_confirmation_not_direction_gate"] = False
+    indicators["ema_is_confirmation_not_direction_gate"] = True
     indicators["macd_is_entry_confirmation"] = False
     indicators["legacy_filters_active"] = True
     indicators["entry_filter_reasons"] = list(
