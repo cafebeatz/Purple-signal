@@ -293,7 +293,7 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
         <div class="table-wrap"><table><thead><tr><th>Horário</th><th>Ativo</th><th>Direção</th><th>Confiança</th><th>Resultado</th><th>Execução / ordem</th><th>Lucro</th></tr></thead><tbody id="history-body"><tr><td colspan="7" class="skeleton">Aguardando histórico do servidor…</td></tr></tbody></table></div>
       </section>
       <section class="ps-card" id="history-panel">
-        <div class="ps-section-head"><div><span class="ps-kicker">ARQUIVO · SESSÕES ENCERRADAS</span><h2>Sessões anteriores</h2></div><button id="archive-refresh" class="btn btn-secondary text-xs" type="button">Atualizar arquivo</button></div>
+        <div class="ps-section-head"><div><span class="ps-kicker">ARQUIVO · SESSÕES ENCERRADAS</span><h2>Sessões anteriores</h2></div><div class="flex gap-2 flex-wrap"><button id="history-wipe" class="btn btn-danger text-xs" type="button">Apagar todo o histórico</button><button id="archive-refresh" class="btn btn-secondary text-xs" type="button">Atualizar arquivo</button></div></div>
         <div class="table-wrap"><table><thead><tr><th>Início</th><th>Sinais</th><th>Vitórias</th><th>Derrotas</th><th>Acerto</th><th>Sessão</th></tr></thead><tbody id="archive-body"><tr><td colspan="6" class="skeleton">Aguardando arquivo…</td></tr></tbody></table></div>
         <div class="ps-archive-search"><h3>Pesquisar operações arquivadas</h3><div class="ps-input-grid ps-archive-fields"><input id="archive-asset" class="field text-xs" placeholder="Ativo"><select id="archive-result" class="field text-xs"><option value="">Todos os resultados</option><option value="WIN">Vitória</option><option value="LOSS">Derrota</option><option value="PENDENTE">Pendente</option><option value="EMPATE">Empate</option></select><input id="archive-from" class="field text-xs" type="date" aria-label="Data inicial"><input id="archive-to" class="field text-xs" type="date" aria-label="Data final"></div><button id="archive-search" class="btn btn-secondary text-xs mt-2" type="button">Pesquisar arquivo</button><div class="table-wrap mt-3"><table><thead><tr><th>Horário</th><th>Ativo</th><th>Direção</th><th>Confiança</th><th>Resultado</th><th>Execução / ordem</th><th>Lucro</th></tr></thead><tbody id="archive-trades-body"><tr><td colspan="7" class="skeleton">Use os filtros para pesquisar operações anteriores.</td></tr></tbody></table></div></div>
       </section>
@@ -846,6 +846,16 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
   $('robot-reset').addEventListener('click',async()=>{if(!confirm('Criar uma nova sessão e zerar somente o placar atual? O arquivo anterior será preservado.'))return;try{const r=await api('/robot/reset',{method:'POST'});toast(r.message);await Promise.all([refreshScan(),refreshHistory(),refreshArchive()])}catch(e){toast(e.message)}});
   async function refreshArchive(){try{const r=await api('/signals/sessions?limit=100');const a=Array.isArray(r.sessions)?r.sessions:[];$('archive-body').innerHTML=a.length?a.map(x=>`<tr><td>${escapeHtml(dateFmt(x.session_started_at||x.first_signal_at))}</td><td>${x.signals??0}</td><td class="text-emerald-300">${x.wins??0}</td><td class="text-rose-300">${x.losses??0}</td><td>${fmt(x.winrate??0,1)}%</td><td title="${escapeHtml(x.session_id)}">${escapeHtml(String(x.session_id||'').slice(0,8))}…</td></tr>`).join(''):'<tr><td colspan="6" class="skeleton">Nenhuma sessão arquivada.</td></tr>'}catch(e){$('archive-body').innerHTML=`<tr><td colspan="6">${escapeHtml(e.message)}</td></tr>`}}
   $('archive-refresh').addEventListener('click',refreshArchive);
+  $('history-wipe').addEventListener('click',async()=>{
+    const confirmed=confirm('ATENÇÃO: esta ação apagará TODO o histórico recente e antigo de sinais, operações e eventos de aprendizagem desta conta. Usuário, login, configurações e conexões serão preservados. Ordens abertas ou sinais aguardando confirmação impedem a limpeza. Esta ação não pode ser desfeita. Deseja continuar?');
+    if(!confirmed)return;
+    try{
+      const r=await api('/signals/reset-study',{method:'POST',body:JSON.stringify({confirmation:'ZERAR HISTORICO DE SINAIS'})});
+      toast(r.message);
+      $('archive-trades-body').innerHTML='<tr><td colspan="7" class="skeleton">Histórico apagado.</td></tr>';
+      await Promise.all([refreshScan(),refreshHistory(),refreshArchive()]);
+    }catch(e){toast(e.message)}
+  });
   async function searchArchive(){
     const params=new URLSearchParams({limit:'500'});
     const asset=$('archive-asset').value.trim(),result=$('archive-result').value,from=$('archive-from').value,to=$('archive-to').value;
