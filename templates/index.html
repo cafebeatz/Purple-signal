@@ -441,14 +441,14 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
   <button id="ps-ai-launch" type="button" aria-label="Abrir assistente de estratégia">✦ Conversar com a estratégia</button>
   <section id="ps-ai-window" aria-label="Assistente de estratégia">
     <header class="ps-ai-head">
-      <div><strong style="color:#a5f3fc">PURPLE AI</strong><div style="font-size:10px;color:#9aa5c2">Consulta ao motor atual · somente análise</div></div>
+      <div><strong style="color:#a5f3fc">PURPLE AI</strong><div style="font-size:10px;color:#9aa5c2">Interpreta estratégias · análise pelo motor operacional</div></div>
       <button id="ps-ai-close" type="button" aria-label="Fechar conversa" style="color:#d8b4fe;font-size:22px;padding:0 5px">×</button>
     </header>
     <div id="ps-ai-feed" class="ps-ai-feed" aria-live="polite">
-      <div class="ps-ai-msg bot">Peça uma varredura pelo nome do ativo. Exemplo: “Faça uma varredura no USD/ZAR”. Vou consultar a corretora conectada e aplicar os filtros atuais do strategy.py. Esta janela não envia ordens.</div>
+      <div class="ps-ai-msg bot">Descreva o que quer investigar. Ex.: “Analise USD/ZAR com médias 9/20, RSI e KDJ procurando reversão” ou “verifique tendência e fluxo no EUR/USD”. Vou identificar os módulos pedidos e consultar os candles da corretora. O strategy.py e os critérios de entrada permanecem intactos.</div>
     </div>
     <form id="ps-ai-form" class="ps-ai-compose">
-      <input id="ps-ai-input" autocomplete="off" maxlength="160" placeholder="Ex.: Varra o USD/ZAR" aria-label="Comando para o assistente">
+      <input id="ps-ai-input" autocomplete="off" maxlength="160" placeholder="Ex.: Analise USD/ZAR com RSI, KDJ e médias 9/20" aria-label="Comando para o assistente">
       <button id="ps-ai-send" type="submit">Enviar</button>
     </form>
   </section>
@@ -1121,9 +1121,10 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
   launch.addEventListener('click',()=>{win.classList.add('open');input.focus()});
   close.addEventListener('click',()=>win.classList.remove('open'));
   const extractAsset=(text)=>{
-    const slash=text.toUpperCase().match(/\b([A-Z]{3})\s*\/\s*([A-Z]{3})\b/);
+    const upper=text.toUpperCase();
+    const slash=upper.match(/\b([A-Z]{3})\s*\/\s*([A-Z]{3})\b/);
     if(slash)return slash[1]+'/'+slash[2];
-    const compact=text.toUpperCase().match(/\b(BTC|ETH|EUR|GBP|USD|AUD|NZD|CAD|CHF|JPY)[A-Z]{3}\b/);
+    const compact=upper.match(/\b(BTC|ETH|EUR|GBP|USD|AUD|NZD|CAD|CHF|JPY)[A-Z]{3}\b/);
     return compact?compact[0]:null;
   };
   const fmt=(v,d=2)=>Number.isFinite(Number(v))?Number(v).toFixed(d):'—';
@@ -1133,28 +1134,26 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
     if(!command||send.disabled)return;
     add(command,'user');input.value='';
     const asset=extractAsset(command);
-    if(!asset){add('Não identifiquei o ativo. Escreva o símbolo completo, por exemplo USD/ZAR ou EUR/USD.');return;}
+    if(!asset){add('Não identifiquei o ativo. Informe o par, por exemplo USD/ZAR ou EUR/USD, junto com a estratégia que deseja investigar.');return;}
     send.disabled=true;send.textContent='...';
-    const pending=add('Consultando '+asset+' na corretora conectada e aplicando os filtros da estratégia…');
+    const pending=add('Interpretando a estratégia solicitada e consultando '+asset+' na corretora conectada…');
     try{
-      const response=await fetch('/api/assistant/scan?asset='+encodeURIComponent(asset),{credentials:'same-origin'});
+      const params=new URLSearchParams({asset,request:command});
+      const response=await fetch('/api/assistant/scan?'+params.toString(),{credentials:'same-origin'});
       let data={};try{data=await response.json()}catch(_){}
       if(!response.ok)throw new Error(data.detail||'Falha ao consultar a varredura.');
-      const ind=data.indicators||{};
-      const direction=data.direction||'NEUTRO';
-      const candidate=data.candidate_direction||'NEUTRO';
-      const status=data.entry_confirmed?'ENTRADA CONFIRMADA':data.ready?'CANDIDATO EM FORMAÇÃO':'SEM SINAL CONFIRMADO';
+      const intent=data.interpreted_strategy||{};
+      const direction=data.direction||'NEUTRO', candidate=data.candidate_direction||'NEUTRO';
+      const status=data.entry_confirmed?'ENTRADA CONFIRMADA PELO MOTOR':data.ready?'CANDIDATO EM FORMAÇÃO':'SEM ENTRADA CONFIRMADA';
       const lines=[
-        'Varredura concluída: '+data.asset,
-        'Corretora: '+data.broker+' · conta '+String(data.account_type||'').toUpperCase(),
-        'Período: '+data.timeframe+' · candles analisados: '+data.candles_analyzed,
-        'Resultado: '+status,
-        'Direção: '+(direction!=='NEUTRO'?direction:candidate),
-        'Confiança: '+fmt(data.confidence)+'%',
-        'RSI: '+fmt(ind.rsi)+' · KDJ K/D/J: '+[ind.kdj_k,ind.kdj_d,ind.kdj_j].map(v=>fmt(v)).join(' / '),
-        'EMA 9/20: '+fmt(ind.ema9)+' / '+fmt(ind.ema20),
+        'Ativo: '+data.asset+' · '+data.broker+' · conta '+String(data.account_type||'').toUpperCase(),
+        'Pedido interpretado: '+(intent.mode||'ANÁLISE')+' · módulos: '+(intent.modules||[]).join(', '),
+        'Período: '+data.timeframe+' · candles fechados: '+data.candles_analyzed,
+        'Resultado operacional: '+status,
+        'Direção: '+(direction!=='NEUTRO'?direction:candidate)+' · confiança: '+fmt(data.confidence)+'%',
+        ...(data.strategy_findings||[]),
         data.qualified?'Qualidade dos candles: aprovada':'Qualidade dos candles: '+String(data.quality_reason||'não aprovada'),
-        'Ordens enviadas: não. Esta consulta é somente analítica.'
+        'Execução: o chat não envia ordens diretamente. No automático, somente o scanner normal pode executar após todas as confirmações e proteções; no semiautomático, aguarda sua aprovação.'
       ];
       pending.textContent=lines.join('\n');
     }catch(error){pending.textContent='Não foi possível concluir a varredura: '+error.message;}
