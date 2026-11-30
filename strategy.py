@@ -846,10 +846,8 @@ def analyze_candles(candles: list[dict]) -> dict:
             signal_mode = "MEAN_REVERSION"
             confirm_count = mean_reversion_confirmations
 
-    # Poucas confirmações reduzem a maturidade da oportunidade, mas não apagam
-    # a direção candidata. A autorização continua condicionada à confirmação final.
     if direction != "NEUTRO" and confirm_count < 2:
-        pass
+        direction = "NEUTRO"
 
     diagnostics = _flow_diagnostics(df, atr_value)
 
@@ -962,12 +960,11 @@ def analyze_candles(candles: list[dict]) -> dict:
             confirm_count = reversal_alert_confirmations
             entry_conflict = False
         else:
-            # A reversão fica visível como oportunidade em formação; não é entrada aprovada.
-            direction = reversal_alert_direction
-            signal_mode = "REVERSAL_ALERT_FORMING"
-            mean_reversion_direction = reversal_alert_direction
+            direction = "NEUTRO"
+            signal_mode = "REVERSAL_ALERT_WAIT"
+            mean_reversion_direction = "NEUTRO"
             mean_reversion_confirmations = reversal_alert_confirmations
-            confirm_count = reversal_alert_confirmations
+            confirm_count = 0
 
     last_candle_direction = (
         "CALL" if last_close > last_open else
@@ -1010,56 +1007,10 @@ def analyze_candles(candles: list[dict]) -> dict:
         brain_score = max(0, min(97, brain_score))
 
         if absorption_conflict and brain_score < 65:
-            # A absorção penaliza a qualidade, mas não elimina o ativo do ranking.
-            pass
-
-    # Pontuação paralela de CALL/PUT: cada leitura é uma condição observada,
-    # não uma trava isolada que apaga o ativo da varredura.
-    candidate_conditions = {
-        "CALL": {
-            "ema9_21": bool(ma_bull), "macd": bool(macd_bull),
-            "rsi": bool(rsi_bull), "kdj": bool(kdj_bull),
-            "ema100": bool(ema100_bull), "trend": trend_direction == "CALL",
-            "flow": flow_direction == "CALL" or flow >= 0.08,
-            "structure": market_structure["direction"] == "CALL",
-            "candle_pressure": diagnostics["candle_strength_direction"] == "CALL",
-            "didi": bool(didi_s > didi_l and dp > dm),
-            "reversal": reversal_alert_direction == "CALL",
-            "pullback": bool(pullback_data["detected"] and pullback_data["direction"] == "CALL"),
-        },
-        "PUT": {
-            "ema9_21": bool(ma_bear), "macd": bool(macd_bear),
-            "rsi": bool(rsi_bear), "kdj": bool(kdj_bear),
-            "ema100": bool(ema100_bear), "trend": trend_direction == "PUT",
-            "flow": flow_direction == "PUT" or flow <= -0.08,
-            "structure": market_structure["direction"] == "PUT",
-            "candle_pressure": diagnostics["candle_strength_direction"] == "PUT",
-            "didi": bool(didi_s < didi_l and dm > dp),
-            "reversal": reversal_alert_direction == "PUT",
-            "pullback": bool(pullback_data["detected"] and pullback_data["direction"] == "PUT"),
-        },
-    }
-    candidate_weights = {
-        "ema9_21": 2, "macd": 2, "rsi": 1, "kdj": 1,
-        "ema100": 1, "trend": 2, "flow": 2, "structure": 2,
-        "candle_pressure": 1, "didi": 1, "reversal": 2, "pullback": 1,
-    }
-    candidate_scores = {
-        side: sum(candidate_weights[key] for key, active in conditions.items() if active)
-        for side, conditions in candidate_conditions.items()
-    }
-    if direction == "NEUTRO":
-        call_score, put_score = candidate_scores["CALL"], candidate_scores["PUT"]
-        if max(call_score, put_score) >= 4 and abs(call_score - put_score) >= 2:
-            direction = "CALL" if call_score > put_score else "PUT"
-            signal_mode = "CONFLUENCE_FORMING"
-            confirm_count = sum(candidate_conditions[direction].values())
-            brain_score = max(brain_score, min(88, 30 + candidate_scores[direction] * 4))
+            direction = "NEUTRO"
 
     entry_filter_reasons = []
     entry_context_warnings = []
-    if reversal_alert_active and not reversal_alert_confirmed:
-        entry_filter_reasons.append("REVERSAO_AGUARDANDO_EVIDENCIAS_DE_PRECO_E_FLUXO")
     if absorption_conflict:
         entry_context_warnings.append("ABSORCAO_CONTRA_DIRECAO_PENALIZADA")
     if direction != "NEUTRO":
@@ -1121,7 +1072,8 @@ def analyze_candles(candles: list[dict]) -> dict:
             entry_filter_reasons.append("PONTUACAO_ABAIXO_DO_MINIMO")
 
         if entry_filter_reasons:
-            entry_context_warnings.extend(entry_filter_reasons)
+            direction = "NEUTRO"
+            brain_score = 0
 
     candidate_direction = direction
     final_confirmation_status = "NOT_REQUIRED"
@@ -1159,8 +1111,10 @@ def analyze_candles(candles: list[dict]) -> dict:
             didi_bear_confirmed = (didi_s < didi_l) and extra_dmi_bear
             
             if direction == "CALL" and not didi_bull_confirmed:
+                direction = "NEUTRO"
                 entry_filter_reasons.append("DIDI_INDEX_SEM_CONFIRMACAO_DE_ALTA")
             elif direction == "PUT" and not didi_bear_confirmed:
+                direction = "NEUTRO"
                 entry_filter_reasons.append("DIDI_INDEX_SEM_CONFIRMACAO_DE_BAIXA")
 
         if opposing_force_detected:
@@ -1179,6 +1133,7 @@ def analyze_candles(candles: list[dict]) -> dict:
                 final_confirmation_reason = "FORCA_CONTRARIA_AGUARDANDO_FECHAMENTO_E_RETOMADA"
                 final_confirmation_passed = False
                 entry_filter_reasons.append("CONFIRMACAO_FINAL_AGUARDANDO_VELA")
+                direction = "NEUTRO"
         elif direction != "NEUTRO":
             final_confirmation_status = "APPROVED"
             final_confirmation_reason = "SEM_CONFLITO_DE_FORCA_CONTRARIA"
@@ -1187,11 +1142,6 @@ def analyze_candles(candles: list[dict]) -> dict:
         final_confirmation_status = "NO_CANDIDATE"
         final_confirmation_reason = "SEM_SINAL_PRINCIPAL_PARA_CONFIRMAR"
 
-    if entry_filter_reasons:
-        final_confirmation_passed = False
-        if final_confirmation_status not in {"WAIT", "NO_CANDIDATE"}:
-            final_confirmation_status = "WAIT"
-            final_confirmation_reason = "CONDICOES_TECNICAS_EM_FORMACAO"
     final_entry_filter_passed = not bool(entry_filter_reasons) and final_confirmation_passed
     advanced_structure = _advanced_structure_v5(df, atr_value)
     if direction in ("CALL", "PUT"):
@@ -1222,7 +1172,7 @@ def analyze_candles(candles: list[dict]) -> dict:
     )
 
     indicators = {
-        "strategy_version": "V6_CONFLUENCE_CANDIDATES",
+        "strategy_version": "V5_MODIFIED_DIDI_TRIGGER_ONLY",
         "price_action_pattern": advanced_structure["price_action_pattern"],
         "price_action_direction": advanced_structure["price_action_direction"],
         "bos_choch": advanced_structure["bos_choch"],
@@ -1292,11 +1242,6 @@ def analyze_candles(candles: list[dict]) -> dict:
         "opposing_force_detected": bool(opposing_force_detected),
         "entry_filter_reasons": entry_filter_reasons,
         "entry_context_warnings": entry_context_warnings,
-        "candidate_score_call": int(candidate_scores["CALL"]),
-        "candidate_score_put": int(candidate_scores["PUT"]),
-        "candidate_conditions_call": candidate_conditions["CALL"],
-        "candidate_conditions_put": candidate_conditions["PUT"],
-        "candidate_stage": "IDENTIFICADO" if final_entry_filter_passed else "EM_FORMACAO",
         "ema_spread_atr": round(ema_spread_atr, 3),
         "ema_slope_atr": round(ema_slope_atr, 3),
         "ema9": round(ma9_value, 6),
@@ -2828,6 +2773,54 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         brain_score = max(0, min(97, brain_score))
 
     entry_filter_reasons = []
+    # Pontuação bilateral de condições: o ativo continua no ranking mesmo
+    # quando algumas leituras divergem. A confirmação de entrada é separada.
+    candidate_conditions = {
+        "CALL": {
+            "flow_setup": bool(flow_call),
+            "reversal_setup": bool(reversal_call or reversal_alert_direction == "CALL"),
+            "ema9_21": bool(ma_bull), "macd": bool(macd_bull),
+            "rsi": bool(rsi_bull), "kdj": bool(kdj_bull),
+            "ema100": ema100_direction == "CALL",
+            "trend": trend_direction == "CALL",
+            "flow_pressure": flow_direction == "CALL" or flow >= 0.08,
+            "structure": market_structure["direction"] == "CALL",
+            "candle_pressure": diagnostics["candle_strength_direction"] == "CALL",
+            "pullback": bool(pullback_data["detected"] and pullback_data["direction"] == "CALL"),
+            "didi_direction": bool(dp > dm),
+        },
+        "PUT": {
+            "flow_setup": bool(flow_put),
+            "reversal_setup": bool(reversal_put or reversal_alert_direction == "PUT"),
+            "ema9_21": bool(ma_bear), "macd": bool(macd_bear),
+            "rsi": bool(rsi_bear), "kdj": bool(kdj_bear),
+            "ema100": ema100_direction == "PUT",
+            "trend": trend_direction == "PUT",
+            "flow_pressure": flow_direction == "PUT" or flow <= -0.08,
+            "structure": market_structure["direction"] == "PUT",
+            "candle_pressure": diagnostics["candle_strength_direction"] == "PUT",
+            "pullback": bool(pullback_data["detected"] and pullback_data["direction"] == "PUT"),
+            "didi_direction": bool(dm > dp),
+        },
+    }
+    candidate_weights = {
+        "flow_setup": 2, "reversal_setup": 2, "ema9_21": 2, "macd": 2,
+        "rsi": 1, "kdj": 1, "ema100": 1, "trend": 2,
+        "flow_pressure": 2, "structure": 2, "candle_pressure": 1,
+        "pullback": 1, "didi_direction": 1,
+    }
+    candidate_scores = {
+        side: sum(candidate_weights[key] for key, active in conditions.items() if active)
+        for side, conditions in candidate_conditions.items()
+    }
+    if direction == "NEUTRO":
+        call_score, put_score = candidate_scores["CALL"], candidate_scores["PUT"]
+        if max(call_score, put_score) >= 4 and abs(call_score - put_score) >= 2:
+            direction = "CALL" if call_score > put_score else "PUT"
+            signal_mode = "CONFLUENCE_FORMING"
+            confirm_count = sum(candidate_conditions[direction].values())
+            brain_score = max(brain_score, min(88, 30 + candidate_scores[direction] * 4))
+
     # Alerta ainda não confirmado é informativo: não bloqueia o scanner nem
     # apaga o candidato principal. Quando a reversão confirma, ela prevalece.
     if entry_conflict and not (reversal_put or reversal_call):
@@ -2846,6 +2839,8 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
             entry_context_warnings.append("ESTRUTURA_ALINHADA")
         if pullback_data["detected"] and pullback_data["direction"] == direction:
             entry_context_warnings.append("PULLBACK_CONFIRMADO")
+    if reversal_alert_active and not reversal_alert_confirmed and reversal_alert_direction == direction:
+        entry_filter_reasons.append("REVERSAO_AGUARDANDO_EVIDENCIAS_DE_PRECO_E_FLUXO")
     if direction == "NEUTRO":
         entry_filter_reasons.append("DIRECAO_NAO_CONFIRMADA")
     else:
@@ -2944,7 +2939,6 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
                 )
                 final_confirmation_passed = False
                 entry_filter_reasons.append("CONFIRMACAO_FINAL_AGUARDANDO_VELA")
-                direction = "NEUTRO"
         elif direction != "NEUTRO":
             final_confirmation_status = "APPROVED"
             final_confirmation_reason = "SEM_CONFLITO_DE_FORCA_CONTRARIA"
@@ -2953,6 +2947,11 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         final_confirmation_status = "NO_CANDIDATE"
         final_confirmation_reason = "SEM_SINAL_PRINCIPAL_PARA_CONFIRMAR"
 
+    if entry_filter_reasons:
+        final_confirmation_passed = False
+        if final_confirmation_status not in {"WAIT", "NO_CANDIDATE"}:
+            final_confirmation_status = "WAIT"
+            final_confirmation_reason = "CONDICOES_TECNICAS_EM_FORMACAO"
     final_entry_filter_passed = (
         not bool(entry_filter_reasons) and final_confirmation_passed
     )
@@ -3040,6 +3039,14 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         "opposing_force_detected": bool(opposing_force_detected),
         "entry_filter_reasons": entry_filter_reasons,
         "entry_context_warnings": entry_context_warnings,
+        "candidate_score_call": int(candidate_scores["CALL"]),
+        "candidate_score_put": int(candidate_scores["PUT"]),
+        "candidate_conditions_call": candidate_conditions["CALL"],
+        "candidate_conditions_put": candidate_conditions["PUT"],
+        "candidate_stage": (
+            "SEM_CONFLUENCIA" if direction not in ("CALL", "PUT")
+            else "IDENTIFICADO" if final_entry_filter_passed else "EM_FORMACAO"
+        ),
         "ema_spread_atr": round(ema_spread_atr, 3),
         "ema_gap_signed_atr": round(ema_gap_signed_atr, 4),
         "ema_gap_expansion_atr": round(ema_gap_expansion_atr, 4),
@@ -3202,7 +3209,9 @@ def analyze_candles(candles: list[dict]) -> dict:
         return result
 
     indicators = dict(result.get("indicators") or {})
-    indicators["strategy_version"] = "V6_SOFT_STRENGTH_SCORING"
+    indicators["strategy_version"] = "V7_CONDITION_DISCOVERY"
+    indicators["candidate_discovery_active"] = True
+    indicators["entry_authorization_separate"] = True
     indicators["primary_strategy"] = "FLOW_CONTEXT_WITH_EMA_SPREAD_AND_CANDLE_STRENGTH"
     indicators["soft_strength_scoring_active"] = True
     indicators["ema_is_confirmation_not_direction_gate"] = False
