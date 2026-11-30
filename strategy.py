@@ -280,6 +280,46 @@ def _adx(high: pd.Series, low: pd.Series, close: pd.Series, period: int = 14):
     return adx, plus_di, minus_di, atr
 
 
+def _three_candle_confirmation(df: pd.DataFrame) -> dict:
+    """Resume as três últimas velas disponíveis sem criar um filtro obrigatório."""
+    recent = df.tail(3)
+    if len(recent) < 3:
+        return {
+            "three_candle_direction": "NEUTRO",
+            "three_candle_bullish": 0,
+            "three_candle_bearish": 0,
+            "three_candle_ratio": 0.0,
+            "three_candle_pressure": 0.0,
+            "three_candle_sequence": "INSUFICIENTE",
+        }
+
+    bullish = int((recent.close > recent.open).sum())
+    bearish = int((recent.close < recent.open).sum())
+    pressure_values = (
+        (recent.close - recent.open)
+        / (recent.high - recent.low).replace(0, np.nan)
+    ).clip(-1, 1).fillna(0.0)
+    pressure = float(pressure_values.mean())
+
+    direction = (
+        "CALL" if bullish >= 2 and pressure > 0 else
+        "PUT" if bearish >= 2 and pressure < 0 else
+        "NEUTRO"
+    )
+    sequence = "".join(
+        "G" if c > o else "R" if c < o else "D"
+        for o, c in zip(recent.open, recent.close)
+    )
+    return {
+        "three_candle_direction": direction,
+        "three_candle_bullish": bullish,
+        "three_candle_bearish": bearish,
+        "three_candle_ratio": round(max(bullish, bearish) / 3 * 100, 1),
+        "three_candle_pressure": round(pressure, 3),
+        "three_candle_sequence": sequence,
+    }
+
+
 def _flow_diagnostics(
     df: pd.DataFrame, atr_value: float, window: int = 20
 ) -> dict:
@@ -850,6 +890,7 @@ def analyze_candles(candles: list[dict]) -> dict:
         direction = "NEUTRO"
 
     diagnostics = _flow_diagnostics(df, atr_value)
+    three_candle_data = _three_candle_confirmation(df)
     last_candle_direction = (
         "CALL" if last_close > last_open else
         "PUT" if last_close < last_open else
@@ -1165,6 +1206,13 @@ def analyze_candles(candles: list[dict]) -> dict:
         ),
         "di_plus": round(dp, 2),
         "di_minus": round(dm, 2),
+        "three_candle_confirmation": three_candle_data["three_candle_direction"],
+        "three_candle_bullish": int(three_candle_data["three_candle_bullish"]),
+        "three_candle_bearish": int(three_candle_data["three_candle_bearish"]),
+        "three_candle_ratio": float(three_candle_data["three_candle_ratio"]),
+        "three_candle_pressure": float(three_candle_data["three_candle_pressure"]),
+        "three_candle_sequence": three_candle_data["three_candle_sequence"],
+        "rsi_late_entry_warning": bool(rsi_late_entry_warning) if direction in ("CALL", "PUT") else False,
         "didi_status": (
             "AGULHADA COMPRA" if di_cross_up else
             "AGULHADA VENDA" if di_cross_down else
@@ -2598,6 +2646,20 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         elif candle_balance <= -15:
             brain_score -= min(7, max(1, int(abs(candle_balance) / 10)))
 
+        # As três últimas velas reforçam a direção, mas nunca bloqueiam sozinhas.
+        if three_candle_data["three_candle_direction"] == direction:
+            brain_score += 3
+        elif three_candle_data["three_candle_direction"] in ("CALL", "PUT"):
+            brain_score -= 2
+
+        # ADX já qualifica a força da tendência; RSI extremo alerta contra entrada atrasada.
+        rsi_late_entry_warning = bool(
+            (direction == "PUT" and rsi_value <= 20)
+            or (direction == "CALL" and rsi_value >= 80)
+        )
+        if rsi_late_entry_warning:
+            brain_score -= 3
+
         # Confirmações adicionais aumentam a nota sem mínimo obrigatório.
         brain_score += min(6, max(0, confirm_count * 2))
         brain_score += structure_bonus
@@ -2975,9 +3037,11 @@ def analyze_candles(candles: list[dict]) -> dict:
         return result
 
     indicators = dict(result.get("indicators") or {})
-    indicators["strategy_version"] = "V6_SOFT_STRENGTH_SCORING"
+    indicators["strategy_version"] = "V7_THREE_CANDLE_ADX_CONFIRMATION"
     indicators["primary_strategy"] = "FLOW_CONTEXT_WITH_EMA_SPREAD_AND_CANDLE_STRENGTH"
     indicators["soft_strength_scoring_active"] = True
+    indicators["three_candle_confirmation_active"] = True
+    indicators["adx_strength_confirmation_active"] = True
     indicators["ema_is_confirmation_not_direction_gate"] = False
     indicators["macd_is_entry_confirmation"] = False
     indicators["legacy_filters_active"] = True
