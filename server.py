@@ -2412,7 +2412,14 @@ async def confirm_signal(signal_id: str, user=Depends(get_current_user)):
         and bool(manual_indicators.get("final_entry_confirmation_passed"))
         and manual_status in {"APPROVED", "CONFIRMED_AFTER_OPPOSING_FORCE"}
     ):
-        raise HTTPException(status_code=409, detail="O sinal perdeu a confirmação técnica. Nenhuma ordem foi enviada; aguarde um novo sinal.");
+        # A validação manual declarou explicitamente este sinal perdido:
+        # descarta o registro, sem deixar resíduos no histórico ou no recente.
+        await db.signals.delete_one({
+            "id": signal_id, "user_id": user_id,
+            "result": "PENDENTE", "approval_status": "AGUARDANDO_CONFIRMACAO",
+            "trade.order_id": {"$in": [None, ""]},
+        })
+        raise HTTPException(status_code=409, detail="O sinal perdeu a confirmação técnica e foi descartado. Nenhuma ordem foi enviada; aguarde um novo sinal.");
 
     claimed = await db.signals.update_one(
         {"id": signal_id, "user_id": user_id, "result": "PENDENTE", "approval_status": "AGUARDANDO_CONFIRMACAO", "expires_at": {"$gt": iso_now()}},
