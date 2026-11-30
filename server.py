@@ -380,6 +380,132 @@ def _session_out(session: BrokerSession) -> dict:
 # Sinais, ordens e liquidação
 # ---------------------------------------------------------------------------
 
+def _analyze_with_confirmed_momentum_reversal(candles: list[dict]) -> dict:
+    """Aplica a confirmação RSI/KDJ + força crescente da vela sem alterar strategy.py."""
+    analysis = analyze_candles(candles)
+    if not analysis.get("ready") or len(candles) < 2:
+        return analysis
+
+    indicators = dict(analysis.get("indicators") or {})
+
+    def number(value, default=0.0):
+        try:
+            result = float(value)
+            return result if math.isfinite(result) else default
+        except (TypeError, ValueError):
+            return default
+
+    def candle_strength(candle, side):
+        opening = number(candle.get("open"))
+        closing = number(candle.get("close"))
+        high = number(candle.get("high"))
+        low = number(candle.get("low"))
+        spread = max(high - low, 1e-12)
+        signed_body = (closing - opening) / spread
+        upper_wick = max(0.0, (high - max(opening, closing)) / spread)
+        lower_wick = max(0.0, (min(opening, closing) - low) / spread)
+        if side == "PUT":
+            return min(100, max(0, int(max(-signed_body, 0.0) * 70 + upper_wick * 30)))
+        return min(100, max(0, int(max(signed_body, 0.0) * 70 + lower_wick * 30)))
+
+    rsi_value = number(indicators.get("rsi"), 50.0)
+    rsi_direction = str(indicators.get("rsi_direction") or "FLAT").upper()
+    k_value = number(indicators.get("kdj_k"))
+    d_value = number(indicators.get("kdj_d"))
+    j_value = number(indicators.get("kdj_j"))
+    ema_direction = str(indicators.get("ema_confirmation") or "NEUTRO").upper()
+
+    current_seller = number(indicators.get("seller_strength_score"))
+    current_buyer = number(indicators.get("buyer_strength_score"))
+    current_body = number(indicators.get("candle_body_ratio"))
+    previous_seller = candle_strength(candles[-2], "PUT")
+    previous_buyer = candle_strength(candles[-2], "CALL")
+
+    current_close = number(candles[-1].get("close"))
+    current_open = number(candles[-1].get("open"))
+    bearish_candle = current_close < current_open
+    bullish_candle = current_close > current_open
+
+    seller_force_increasing = bool(
+        bearish_candle and current_seller >= 35
+        and current_seller >= current_buyer + 10
+        and current_body >= 0.20
+        and current_seller >= previous_seller + 5
+    )
+    buyer_force_increasing = bool(
+        bullish_candle and current_buyer >= 35
+        and current_buyer >= current_seller + 10
+        and current_body >= 0.20
+        and current_buyer >= previous_buyer + 5
+    )
+
+    bearish_reversal = bool(
+        ema_direction == "CALL" and rsi_direction == "DOWN"
+        and rsi_value >= 50.0 and j_value < k_value and j_value < d_value
+        and seller_force_increasing
+    )
+    bullish_reversal = bool(
+        ema_direction == "PUT" and rsi_direction == "UP"
+        and rsi_value <= 50.0 and j_value > k_value and j_value > d_value
+        and buyer_force_increasing
+    )
+
+    reversal_direction = "PUT" if bearish_reversal else "CALL" if bullish_reversal else None
+    if not reversal_direction:
+        return analysis
+
+    opposite_score_key = "candidate_score_put" if reversal_direction == "PUT" else "candidate_score_call"
+    opposite_score = indicators.get(opposite_score_key)
+    if opposite_score is not None:
+        try:
+            analysis["confidence"] = int(max(0, min(97, float(opposite_score))))
+        except (TypeError, ValueError):
+            pass
+
+    analysis["direction"] = reversal_direction
+    analysis["candidate_direction"] = reversal_direction
+    indicators.update({
+        "candidate_direction": reversal_direction,
+        "candidate_stage": "IDENTIFICADO",
+        "momentum_reversal_override": True,
+        "momentum_reversal_direction": reversal_direction,
+        "momentum_reversal_confirmed": True,
+        "reversal_alert_active": True,
+        "reversal_alert_direction": reversal_direction,
+        "reversal_alert_status": "CONFIRMED",
+        "reversal_alert_confirmations": 3,
+        "reversal_alert_evidence": {
+            "ema_context_direction": ema_direction,
+            "rsi": rsi_value,
+            "rsi_direction": rsi_direction,
+            "kdj_j": j_value,
+            "kdj_k": k_value,
+            "kdj_d": d_value,
+            "opposing_candle_force_increasing": True,
+            "current_opposing_force": current_seller if reversal_direction == "PUT" else current_buyer,
+            "previous_opposing_force": previous_seller if reversal_direction == "PUT" else previous_buyer,
+            "flow_source": "OHLCV_ESTIMADO",
+        },
+        "final_entry_confirmation": "APPROVED",
+        "final_entry_confirmation_passed": True,
+        "final_entry_confirmation_reason": "RSI_KDJ_E_FORCA_CRESCENTE_DA_VELA_CONFIRMARAM_REVERSAO",
+        "entry_filter_passed": True,
+        "opposing_force_detected": False,
+        "ema_bull_with_bearish_momentum": bearish_reversal,
+        "ema_bear_with_bullish_momentum": bullish_reversal,
+    })
+    warnings = list(indicators.get("entry_context_warnings") or [])
+    if "REVERSAO_MOMENTUM_CONFIRMADA_CONTRA_EMA" not in warnings:
+        warnings.append("REVERSAO_MOMENTUM_CONFIRMADA_CONTRA_EMA")
+    indicators["entry_context_warnings"] = warnings
+    indicators["entry_filter_reasons"] = [
+        item for item in (indicators.get("entry_filter_reasons") or [])
+        if item != "CONFIRMACAO_FINAL_AGUARDANDO_VELA"
+    ]
+    analysis["indicators"] = indicators
+    return analysis
+
+
 def _analyze_last_three_closed(candles: list[dict]) -> dict:
     """Descobre candidatos em 1/3, 2/3 ou 3/3; só 2/3 recentes identificam entrada."""
     if len(candles) < 102:
@@ -395,7 +521,7 @@ def _analyze_last_three_closed(candles: list[dict]) -> dict:
         }
 
     analyses = [
-        analyze_candles(candles[:end])
+        _analyze_with_confirmed_momentum_reversal(candles[:end])
         for end in (len(candles) - 2, len(candles) - 1, len(candles))
     ]
 
@@ -441,7 +567,7 @@ def _analyze_last_three_closed(candles: list[dict]) -> dict:
     # O cruzamento conjunto RSI + linha J sobre K e D é um gatilho prioritário
     # confirmado na leitura atual; não exige consenso 2-de-3 adicional.
     rsi_kdj_j_priority = bool(
-        indicators.get("rsi_kdj_j_cross_priority")
+        (indicators.get("rsi_kdj_j_cross_priority") or indicators.get("momentum_reversal_override"))
         and latest_direction in {"CALL", "PUT"}
     )
     consensus_passed = bool(
@@ -1003,7 +1129,7 @@ def _entry_confirmation_metrics(candles: list[dict], direction: str) -> dict:
         return {"confirmed": False, "ema_direction": "NEUTRO", "rsi": 50.0,
                 "volume_ratio": 0.0, "volume_available": False}
 
-    analysis = analyze_candles(candles)
+    analysis = _analyze_with_confirmed_momentum_reversal(candles)
     indicators = analysis.get("indicators") or {}
     ema_direction = str(indicators.get("ema_confirmation", "NEUTRO")).upper()
     flow_direction = str(indicators.get("flow_direction", "NEUTRO")).upper()
@@ -1076,7 +1202,7 @@ async def _process_delayed_entries(user_id: str, state: dict, session: BrokerSes
                 continue
 
         # Reavalia a cada atualização do candle atual; não exige novo fechamento.
-        analysis = analyze_candles(candles)
+        analysis = _analyze_with_confirmed_momentum_reversal(candles)
         indicators = analysis.get("indicators") or {}
         final_status = str(indicators.get("final_entry_confirmation", "NO_CANDIDATE")).upper()
         final_passed = bool(indicators.get("final_entry_confirmation_passed"))
@@ -1203,7 +1329,7 @@ async def _prepare_manual_entries(user_id: str, state: dict, session: BrokerSess
         if len(candles) < 102:
             continue
 
-        analysis = analyze_candles(candles)
+        analysis = _analyze_with_confirmed_momentum_reversal(candles)
         indicators = analysis.get("indicators") or {}
         final_status = str(indicators.get("final_entry_confirmation", "NO_CANDIDATE")).upper()
         final_passed = bool(indicators.get("final_entry_confirmation_passed"))
@@ -2408,6 +2534,10 @@ def _assistant_requested_strategy_pass(intent: dict, indicators: dict, direction
     if "rsi" in modules and "kdj" in modules:
         aligned = bool(
             indicators.get("rsi_kdj_bullish_alignment" if up else "rsi_kdj_bearish_alignment")
+            or (
+                indicators.get("momentum_reversal_override")
+                and str(indicators.get("momentum_reversal_direction") or "").upper() == direction
+            )
         )
         if not aligned:
             return False, "RSI e KDJ não confirmaram alinhamento conjunto para a direção encontrada."
@@ -2830,7 +2960,7 @@ async def confirm_signal(signal_id: str, user=Depends(get_current_user)):
     live_candles = state.get("live_candles", {}).get(pending_doc.get("asset")) or []
     if len(live_candles) < 102:
         raise HTTPException(status_code=409, detail="Aguardando atualização dos candles para validar a entrada.")
-    fresh_analysis = analyze_candles(live_candles)
+    fresh_analysis = _analyze_with_confirmed_momentum_reversal(live_candles)
     manual_indicators = fresh_analysis.get("indicators") or {}
     manual_status = str(manual_indicators.get("final_entry_confirmation", "NO_CANDIDATE")).upper()
     manual_direction = str(fresh_analysis.get("direction") or "NEUTRO").upper()
