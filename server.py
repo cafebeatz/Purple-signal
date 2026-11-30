@@ -2771,7 +2771,7 @@ async def chart(
 
     close = pd.Series([c["close"] for c in candles])
     ma9 = sma(close, 9)
-    ma21 = sma(close, 21)
+    ma21 = sma(close, 20)
 
     out = candles[-80:]
     offset = len(candles) - len(out)
