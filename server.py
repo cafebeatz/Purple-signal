@@ -56,6 +56,7 @@ from broker import (
     get_candles_many,
     place_trade,
     refresh_balance,
+    refresh_market_assets,
 )
 from strategy import analyze_candles, sma
 from market_news import get_market_news
@@ -1935,6 +1936,23 @@ async def broker_status(
         "balance_refreshed": bool(refresh),
         "balance_updated_at": iso_now() if refresh else None,
     }
+
+
+@api.post("/broker/refresh-assets")
+async def broker_refresh_assets(user=Depends(get_current_user)):
+    session = _BROKER_SESSIONS.get(user["id"])
+    if not session or not session.connected:
+        raise HTTPException(status_code=400, detail="Corretora desconectada")
+    try:
+        counts = await refresh_market_assets(session)
+    except ConnectionError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("Falha ao atualizar ativos disponíveis na corretora")
+        raise HTTPException(status_code=502, detail=f"Não foi possível atualizar os ativos: {str(exc)[:160]}")
+    state = _state(user["id"])
+    state["message"] = "Lista de ativos atualizada pela corretora."
+    return {"ok": True, "message": "Dados de mercado atualizados diretamente da corretora.", **counts}
 
 
 @api.post("/broker/refresh-balance")
