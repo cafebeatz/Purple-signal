@@ -132,6 +132,8 @@ class ScanStartIn(BaseModel):
     amount: float = Field(default=2.0, ge=1, le=10000)
     target_gain: float = Field(default=0.0, ge=0, le=100000000)
     max_loss: float = Field(default=0.0, ge=0, le=100000000)
+    progression_mode: str = Field(default="none", pattern="^(none|gale|soros)$")
+    soros_steps: int = Field(default=1, ge=1, le=3)
 
 
 class ScanConfigIn(BaseModel):
@@ -140,6 +142,8 @@ class ScanConfigIn(BaseModel):
     amount: float = Field(default=2.0, ge=1, le=10000)
     target_gain: float = Field(default=0.0, ge=0, le=100000000)
     max_loss: float = Field(default=0.0, ge=0, le=100000000)
+    progression_mode: str = Field(default="none", pattern="^(none|gale|soros)$")
+    soros_steps: int = Field(default=1, ge=1, le=3)
 
 
 class RobotConfigIn(BaseModel):
@@ -148,6 +152,8 @@ class RobotConfigIn(BaseModel):
     amount: float = Field(default=2.0, ge=1, le=10000)
     target_gain: float = Field(default=0.0, ge=0, le=100000000)
     max_loss: float = Field(default=0.0, ge=0, le=100000000)
+    progression_mode: str = Field(default="none", pattern="^(none|gale|soros)$")
+    soros_steps: int = Field(default=1, ge=1, le=3)
 
 
 class SignalDecisionIn(BaseModel):
@@ -247,6 +253,10 @@ def _state(user_id: str) -> dict:
             "amount": 2.0,
             "target_gain": 0.0,
             "max_loss": 0.0,
+            "progression_mode": "none",
+            "soros_steps": 1,
+            "progression_level": 0,
+            "progression_profit_pool": 0.0,
             "risk_halted": False,
             "risk_reason": "",
             "daily_profit": 0.0,
@@ -742,7 +752,7 @@ async def _auto_trade_locked(
         _mark_order_blocked(doc, "MERCADO_INCONSISTENTE", state["message"])
         return False
 
-    amount = float(doc.get("trade_amount") or state["amount"])
+    amount = float(doc.get("trade_amount") or _next_progression_amount(state))
     if amount < 1 or amount > 10000:
         state["message"] = "Ordem bloqueada: valor fora do limite permitido."
         _mark_order_blocked(doc, "VALOR_FORA_LIMITE", state["message"], amount)
@@ -1058,6 +1068,36 @@ async def _prepare_manual_entries(user_id: str, state: dict, session: BrokerSess
         )
 
 
+def _next_progression_amount(state: dict) -> float:
+    base = float(state.get("amount") or 0)
+    mode = str(state.get("progression_mode") or "none").lower()
+    level = int(state.get("progression_level") or 0)
+    if mode == "gale" and level == 1:
+        return round(base * 2, 2)
+    if mode == "soros" and level > 0:
+        return round(base + float(state.get("progression_profit_pool") or 0), 2)
+    return round(base, 2)
+
+
+def _advance_progression(state: dict, result: str, profit: float) -> None:
+    mode = str(state.get("progression_mode") or "none").lower()
+    level = int(state.get("progression_level") or 0)
+    if mode == "gale":
+        state["progression_level"] = 1 if result == "LOSS" and level == 0 else 0
+        state["progression_profit_pool"] = 0.0
+    elif mode == "soros":
+        steps = max(1, min(3, int(state.get("soros_steps") or 1)))
+        if result == "WIN" and profit > 0 and level < steps:
+            state["progression_profit_pool"] = round(float(state.get("progression_profit_pool") or 0) + profit, 2)
+            state["progression_level"] = level + 1
+        else:
+            state["progression_level"] = 0
+            state["progression_profit_pool"] = 0.0
+    else:
+        state["progression_level"] = 0
+        state["progression_profit_pool"] = 0.0
+
+
 async def _settle_pending(user_id: str, session: BrokerSession) -> None:
     """Liquida sinais vencidos; ordens reais usam o resultado informado pela corretora."""
     now = utc_now()
@@ -1236,6 +1276,8 @@ async def _settle_pending(user_id: str, session: BrokerSession) -> None:
         )
         if saved.modified_count == 1:
             state = _state(user_id)
+            confirmed_profit = float(update.get("trade.profit") or update.get("profit") or 0)
+            _advance_progression(state, result, confirmed_profit)
             state["message"] = f"Ordem finalizada: {result}."
             try:
                 await _record_quantum_brain_outcome(sig, result)
@@ -1569,6 +1611,8 @@ async def _start_scan_with_config(
     target_gain: float,
     max_loss: float,
     new_session: bool,
+    progression_mode: str = "none",
+    soros_steps: int = 1,
     auto_authorized: bool = False,
 ) -> dict:
     if timeframe != "M1":
@@ -1613,6 +1657,10 @@ async def _start_scan_with_config(
             "amount": amount,
             "target_gain": target_gain,
             "max_loss": max_loss,
+            "progression_mode": progression_mode,
+            "soros_steps": soros_steps,
+            "progression_level": 0,
+            "progression_profit_pool": 0.0,
             "message": "Iniciando varredura do mercado...",
         }
     )
@@ -1832,7 +1880,11 @@ async def scan_config(payload: ScanConfigIn, user=Depends(get_current_user)):
         "amount": payload.amount,
         "target_gain": payload.target_gain,
         "max_loss": payload.max_loss,
+        "progression_mode": payload.progression_mode,
+        "soros_steps": payload.soros_steps,
     })
+    state["progression_level"] = 0
+    state["progression_profit_pool"] = 0.0
     await _refresh_risk_state(user["id"])
     return {"ok": True, "message": "Configurações salvas no servidor."}
 
@@ -1853,6 +1905,8 @@ async def scan_start(
         target_gain=payload.target_gain,
         max_loss=payload.max_loss,
         new_session=True,
+        progression_mode=payload.progression_mode,
+        soros_steps=payload.soros_steps,
     )
 
 
@@ -1906,6 +1960,10 @@ async def scan_state(user=Depends(get_current_user)):
         "amount": state["amount"],
         "target_gain": state["target_gain"],
         "max_loss": state["max_loss"],
+        "progression_mode": state.get("progression_mode", "none"),
+        "soros_steps": state.get("soros_steps", 1),
+        "progression_level": state.get("progression_level", 0),
+        "progression_next_amount": _next_progression_amount(state),
         "last_scan_ts": state["last_scan_ts"],
         "candle_close_ts": candle_close_ts,
         "server_time": now_ts,
@@ -1952,6 +2010,9 @@ async def robot_start(
             raise HTTPException(status_code=423, detail="Robô bloqueado pela proteção diária: " + state["risk_reason"])
         state.update({"auto_trade": True, "paused": False, "amount": payload.amount,
                       "target_gain": payload.target_gain, "max_loss": payload.max_loss,
+                      "progression_mode": payload.progression_mode,
+                      "soros_steps": payload.soros_steps,
+                      "progression_level": 0, "progression_profit_pool": 0.0,
                       "timeframe": "M1"})
         return {"ok": True, "message": "Robô automático autorizado e ativado", "running": True}
 
@@ -1959,6 +2020,8 @@ async def robot_start(
         user_id, timeframe="M1", min_confidence=state["min_confidence"],
         auto_trade=True, amount=payload.amount, target_gain=payload.target_gain,
         max_loss=payload.max_loss, new_session=True,
+        progression_mode=payload.progression_mode,
+        soros_steps=payload.soros_steps,
         auto_authorized=True,
     )
 
