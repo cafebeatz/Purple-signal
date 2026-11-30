@@ -46,6 +46,7 @@ class BrokerSession:
     proc: Optional[object] = field(default=None, repr=False)
     conn: Optional[object] = field(default=None, repr=False)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
+    last_candle_diagnostics: dict = field(default_factory=dict, repr=False)
 async def _recv(conn, timeout: float):
     loop = asyncio.get_running_loop()
     ready = await loop.run_in_executor(None, conn.poll, timeout)
@@ -288,12 +289,37 @@ async def get_candles_many(
         return result
 
     result: dict[str, list[dict]] = {}
+    diagnostics = {
+        "requested": len(assets), "ok": 0, "empty": 0,
+        "error": 0, "not_active": 0, "details": [],
+    }
+    started = time.monotonic()
 
     async def receive_partial(message: dict) -> None:
         asset = str(message.get("asset") or "")
         candles = message.get("candles") or []
+        status = str(message.get("candle_status") or ("ok" if candles else "empty"))
+        if status not in {"ok", "empty", "error", "not_active"}:
+            status = "error"
         if asset:
             result[asset] = candles
+            diagnostics[status] += 1
+            if status != "ok":
+                detail = {
+                    "asset": asset, "status": status,
+                    "count": int(message.get("candle_count") or len(candles)),
+                    "error": str(message.get("candle_error") or "")[:400],
+                }
+                diagnostics["details"].append(detail)
+                logger.warning(
+                    "Diagnóstico de candles broker=%s ativo=%s status=%s quantidade=%d motivo=%s",
+                    session.broker, asset, status, detail["count"], detail["error"] or "-"
+                )
+            else:
+                logger.debug(
+                    "Candles recebidos broker=%s ativo=%s quantidade=%d",
+                    session.broker, asset, len(candles)
+                )
             if on_asset is not None:
                 await on_asset(asset, candles)
 
@@ -310,8 +336,21 @@ async def get_candles_many(
         for asset, candles in final_data.items():
             if asset not in result:
                 result[asset] = candles
+                diagnostics["ok" if candles else "empty"] += 1
                 if on_asset is not None:
                     await on_asset(asset, candles)
+    diagnostics["received"] = sum(
+        1 for asset in assets if asset in result
+    )
+    diagnostics["duration_seconds"] = round(time.monotonic() - started, 2)
+    session.last_candle_diagnostics = diagnostics
+    logger.info(
+        "Resumo candles broker=%s tf=%s solicitados=%d recebidos=%d com_candles=%d "
+        "vazios=%d erros=%d nao_confirmados=%d duracao=%.2fs",
+        session.broker, timeframe, diagnostics["requested"], diagnostics["received"],
+        diagnostics["ok"], diagnostics["empty"], diagnostics["error"],
+        diagnostics["not_active"], diagnostics["duration_seconds"]
+    )
     return result
 async def refresh_market_assets(session: BrokerSession) -> dict:
     """Consulta novamente os ativos disponíveis na corretora sem reiniciar a sessão."""
