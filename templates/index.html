@@ -304,6 +304,7 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
         </div>
         <div class="ps-action-grid">
           <button id="scan-start" class="btn btn-primary" type="button" disabled><i data-lucide="scan-search"></i> VARREDURA COMPLETA M1</button>
+          <button id="scan-refresh" class="btn btn-secondary" type="button" disabled><i data-lucide="refresh-cw"></i> NOVA VARREDURA</button>
           <button id="scan-stop" class="btn btn-danger hidden" type="button"><i data-lucide="square"></i> Parar scanner</button>
           <button id="robot-start" class="btn btn-auto" type="button" disabled><i data-lucide="play"></i> Ativar Semiautomático</button>
           <button id="robot-pause" class="btn btn-secondary" type="button" disabled><i data-lucide="pause"></i> Pausar</button>
@@ -414,7 +415,7 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
   'use strict';
   const API='/api';
   const $=id=>document.getElementById(id);
-  let brokerConnected=false, scanning=false, robotPaused=false, robotActive=false, authMode='login', authenticated=false, selectedAsset='', selectedSignal=null;
+  let brokerConnected=false, scanning=false, rescanBusy=false, robotPaused=false, robotActive=false, authMode='login', authenticated=false, selectedAsset='', selectedSignal=null;
   let robotPasswordConfigured=false, chartPayload=null, historyItems=[];
   let activeRobotMode=null, pendingApprovalSignalId=null, approvalActionBusy=false, approvalPrepared=false;
   const deferredApprovalIds=new Set();
@@ -548,6 +549,22 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
     }catch(err){$('scan-message').textContent=err.message;toast('Não foi possível executar a varredura: '+err.message)}
     finally{button.disabled=!brokerConnected||scanning}
   });
+  $('scan-refresh').addEventListener('click',async()=>{
+    if(rescanBusy)return;
+    const button=$('scan-refresh');rescanBusy=true;button.disabled=true;
+    try{
+      await saveConfig();
+      const market=await api('/broker/refresh-assets',{method:'POST'});
+      $('scan-message').textContent='Ativos atualizados: '+market.total+' · iniciando uma nova análise completa M1...';
+      const result=await api('/scan/rescan',{method:'POST'});
+      scanning=true;activeRobotMode=activeRobotMode||'semi';
+      updateScanUI();updateRobotUI();
+      $('scan-message').textContent=result.message||'Nova varredura iniciada.';
+      toast('Nova varredura iniciada: ativos atualizados e condições de CALL/PUT reavaliadas.');
+      await refreshScan();
+    }catch(err){$('scan-message').textContent=err.message;toast('Não foi possível iniciar nova varredura: '+err.message)}
+    finally{rescanBusy=false;updateScanUI()}
+  });
   $('scan-stop').addEventListener('click',async()=>{
     try{const result=await api('/scan/stop',{method:'POST'});scanning=false;activeRobotMode=null;closeApprovalModal();updateScanUI();updateRobotUI();$('scan-message').textContent=result.message||'Scanner parado pelo servidor.';toast('Scanner parado.')}
     catch(err){$('scan-message').textContent=err.message}
@@ -555,6 +572,7 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
   function updateScanUI(){
     $('scan-start').classList.toggle('hidden',scanning);$('scan-stop').classList.toggle('hidden',!scanning);
     $('scan-start').disabled=!brokerConnected||scanning;
+    $('scan-refresh').disabled=!brokerConnected||rescanBusy;
   }
   function normalizeRanking(data){
     if(Array.isArray(data))return data;
@@ -584,9 +602,12 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
       const asset=getAsset(x),dir=String(x.direction||x.action||x.signal||'').toUpperCase();
       const conf=x.confidence??x.confidence_pct??x.score;
       const price=x.price??x.close;
+      const stage=String(x.candidate_stage||x.status||'SEM_CONFLUENCIA').replaceAll('_',' ');
+      const sideScore=dir==='CALL'?(x.candidate_score_call??x.indicators?.candidate_score_call):(dir==='PUT'?(x.candidate_score_put??x.indicators?.candidate_score_put):null);
       return `<button type="button" data-index="${i}" class="row-hover w-full text-left rounded-xl border border-slate-700/70 p-3">
         <div class="flex justify-between gap-2"><strong class="text-sm">${escapeHtml(asset)}</strong><span class="text-xs ${directionClass(dir)}">${escapeHtml(directionLabel(dir))}</span></div>
         <div class="flex justify-between mt-2 text-xs muted"><span>Confiança: ${conf==null?'—':escapeHtml(conf)+'%'}</span><span>${price==null?'':escapeHtml(fmt(price,5))}</span></div>
+        <div class="flex justify-between mt-1 text-[9px] muted"><span>${escapeHtml(stage)}</span><span>${sideScore==null?'':('Condições: '+escapeHtml(sideScore))}</span></div>
       </button>`;
     }).join('');
     $('scanner-list').querySelectorAll('button[data-index]').forEach(b=>b.addEventListener('click',()=>{
