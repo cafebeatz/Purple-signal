@@ -1092,9 +1092,13 @@ async def _process_delayed_entries(user_id: str, state: dict, session: BrokerSes
         # simplesmente terem passado duas velas.
         rsi_direction = str(indicators.get("rsi_direction", "FLAT")).upper()
         kdj_direction = str(indicators.get("kdj_fast_direction", "FLAT")).upper()
+        rsi_kdj_j_priority = bool(indicators.get("rsi_kdj_j_cross_priority"))
         opposing_momentum = bool(
-            (chosen_direction == "CALL" and rsi_direction == "DOWN" and kdj_direction == "DOWN")
-            or (chosen_direction == "PUT" and rsi_direction == "UP" and kdj_direction == "UP")
+            not rsi_kdj_j_priority
+            and (
+                (direction == "CALL" and rsi_direction == "DOWN" and kdj_direction == "DOWN")
+                or (direction == "PUT" and rsi_direction == "UP" and kdj_direction == "UP")
+            )
         )
         confirmed = (
             bool(analysis.get("ready"))
@@ -1640,9 +1644,13 @@ async def _scan_loop(user_id: str) -> None:
                             )
                             rsi_direction = str(indicators.get("rsi_direction", "FLAT")).upper()
                             kdj_direction = str(indicators.get("kdj_fast_direction", "FLAT")).upper()
+                            rsi_kdj_j_priority = bool(indicators.get("rsi_kdj_j_cross_priority"))
                             opposing_momentum = bool(
-                                (direction == "CALL" and rsi_direction == "DOWN" and kdj_direction == "DOWN")
-                                or (direction == "PUT" and rsi_direction == "UP" and kdj_direction == "UP")
+                                not rsi_kdj_j_priority
+                                and (
+                                    (direction == "CALL" and rsi_direction == "DOWN" and kdj_direction == "DOWN")
+                                    or (direction == "PUT" and rsi_direction == "UP" and kdj_direction == "UP")
+                                )
                             )
                             three_candle_check = indicators.get("three_candle_check") or {}
                             is_confirmed = bool(
