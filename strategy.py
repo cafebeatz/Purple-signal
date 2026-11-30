@@ -846,8 +846,7 @@ def analyze_candles(candles: list[dict]) -> dict:
             signal_mode = "MEAN_REVERSION"
             confirm_count = mean_reversion_confirmations
 
-    if direction != "NEUTRO" and confirm_count < 2:
-        direction = "NEUTRO"
+    # Confirmações técnicas não anulam a direção principal; apenas pontuam.
 
     diagnostics = _flow_diagnostics(df, atr_value)
 
@@ -999,8 +998,7 @@ def analyze_candles(candles: list[dict]) -> dict:
             brain_score += 3
         brain_score = max(0, min(97, brain_score))
 
-        if absorption_conflict and brain_score < 65:
-            direction = "NEUTRO"
+        # Absorção contrária reduz a confiança, mas não veta o candidato.
 
     entry_filter_reasons = []
     entry_context_warnings = []
@@ -1245,6 +1243,17 @@ def analyze_candles(candles: list[dict]) -> dict:
         "kdj_d": round(d_now, 2),
         "kdj_j": round(j_now, 2),
         "kdj_direction": kdj_direction,
+        "kdj_cross_down": bool(kdj_cross_down_now),
+        "kdj_cross_up": bool(kdj_cross_up_now),
+        "rsi_overbought_trigger": bool(put_reversal_trigger_now or put_reversal_trigger_previous),
+        "rsi_oversold_trigger": bool(call_reversal_trigger_now or call_reversal_trigger_previous),
+        "reversal_alert_direction": reversal_alert_direction,
+        "reversal_alert_status": (
+            "CONFIRMED" if reversal_alert_confirmed
+            else "WAIT_NEXT_CANDLE" if reversal_alert_active
+            else "INACTIVE"
+        ),
+        "reversal_alert_evidence": reversal_alert_evidence,
         "macd": round(float(macd_line.iloc[i]), 6),
         "macd_signal": round(float(macd_signal.iloc[i]), 6),
         "macd_status": (
@@ -3090,8 +3099,8 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
             else "NEUTRO"
         ),
         "rsi_period": 14,
-        "rsi_overbought": 93,
-        "rsi_oversold": 11,
+        "rsi_overbought": 90,
+        "rsi_oversold": 10,
         "rsi_overbought_range": [90, 93],
         "rsi_oversold_range": [9, 11],
         "adx": round(adx_value, 2),
