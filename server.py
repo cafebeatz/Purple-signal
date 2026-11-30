@@ -59,6 +59,7 @@ from broker import (
     refresh_market_assets,
 )
 from strategy import analyze_candles, sma
+from scanner import score_asset
 from market_news import get_market_news
 
 
@@ -554,6 +555,7 @@ def _signal_doc(
         "simulated": session.simulated,
         "account_type": session.account_type,
         "indicators": best.get("indicators", {}),
+        "scanner_snapshot": best.get("scanner_snapshot", {}),
         "brain_snapshot": best.get("brain_snapshot"),
         "ts": now.isoformat(),
         # A janela de análise termina no fechamento da vela; a expiração M1
@@ -1604,76 +1606,95 @@ async def _scan_loop(user_id: str) -> None:
 
                     closed = candle_cache.get(asset, [])
                     if closed:
-                        # A estratégia e o consenso 2-de-3 usam exclusivamente
-                        # candles M1 fechados. Vela em formação fica só para exibição.
-                        analysis = _analyze_last_three_closed(closed)
-                        signal_candle_ts = int(closed[-1].get("ts", 0))
-                        direction = str(analysis.get("direction", "NEUTRO")).upper()
-                        is_ready = bool(analysis.get("ready"))
-                        indicators = analysis.get("indicators") or {}
-                        candidate_direction = str(
-                            analysis.get("candidate_direction")
-                            or indicators.get("candidate_direction")
-                            or direction
-                        ).upper()
-                        if direction not in {"CALL", "PUT"} and candidate_direction in {"CALL", "PUT"}:
-                            direction = candidate_direction
-                            analysis["direction"] = direction
-                        analysis["candidate_direction"] = candidate_direction
-                        is_candidate = is_ready and candidate_direction in {"CALL", "PUT"}
-                        final_status = str(
-                            indicators.get("final_entry_confirmation", "")
-                        ).upper()
-                        final_passed = bool(
-                            indicators.get("final_entry_confirmation_passed")
-                        )
-                        rsi_direction = str(indicators.get("rsi_direction", "FLAT")).upper()
-                        kdj_direction = str(indicators.get("kdj_fast_direction", "FLAT")).upper()
-                        opposing_momentum = bool(
-                            (direction == "CALL" and rsi_direction == "DOWN" and kdj_direction == "DOWN")
-                            or (direction == "PUT" and rsi_direction == "UP" and kdj_direction == "UP")
-                        )
-                        three_candle_check = indicators.get("three_candle_check") or {}
-                        is_confirmed = bool(
-                            is_candidate
-                            and direction in {"CALL", "PUT"}
-                            and bool(three_candle_check.get("consensus_passed"))
-                            and final_passed
-                            and final_status in {"APPROVED", "CONFIRMED_AFTER_OPPOSING_FORCE"}
-                            and not opposing_momentum
-                        )
-                        item = {
-                            "asset": asset,
-                            "timeframe": tf,
-                            "market_type": market_type_for_asset(asset),
-                            "market_label": (
-                                "Criptomoeda" if is_crypto_asset(asset)
-                                else ("OTC" if market_type_for_asset(asset) == "otc" else "Mercado Aberto")
-                            ),
-                            "candle_ts": signal_candle_ts,
-                            "candle_close_at": int(utc_now().timestamp()) + tf_seconds,
-                            "confirmation_candle_timestamps": [
-                                int(candle.get("ts", 0)) for candle in closed[-3:]
-                            ],
-                            "signal_ready": is_candidate,
-                            "entry_confirmed": is_confirmed,
-                            "candidate_stage": "IDENTIFICADO" if is_confirmed else "EM_FORMACAO" if is_candidate else "SEM_CONFLUENCIA",
-                            "candidate_score_call": int(indicators.get("candidate_score_call") or 0),
-                            "candidate_score_put": int(indicators.get("candidate_score_put") or 0),
-                            "status": (
-                                "CALL_IDENTIFICADO" if is_confirmed and direction == "CALL"
-                                else "PUT_IDENTIFICADO" if is_confirmed and direction == "PUT"
-                                else "CALL_EM_FORMACAO" if is_candidate and direction == "CALL"
-                                else "PUT_EM_FORMACAO" if is_candidate and direction == "PUT"
-                                else "SEM_CONFLUENCIA" if indicators.get("candidate_stage") == "SEM_CONFLUENCIA"
-                                else "AGUARDANDO_CONSENSO_2_DE_3" if not is_ready
-                                else "AGUARDANDO_DADOS"
-                            ),
+                        # O scanner independente valida OHLCV e pontua contexto de mercado.
+                        # A nota de fluxo/tendência ordena oportunidades, mas não veta sinais.
+                        scan_quality = score_asset(closed)
+                        if not scan_quality.get("qualified"):
+                            logger.debug(
+                                "Ativo ignorado pelo scanner: broker=%s ativo=%s motivo=%s",
+                                session.broker, asset, scan_quality.get("reason", "DADOS_INVALIDOS"),
+                            )
+                        else:
+                            # A estratégia e o consenso 2-de-3 usam exclusivamente
+                            # candles M1 fechados. Vela em formação fica só para exibição.
+                            analysis = _analyze_last_three_closed(closed)
+                            signal_candle_ts = int(closed[-1].get("ts", 0))
+                            direction = str(analysis.get("direction", "NEUTRO")).upper()
+                            is_ready = bool(analysis.get("ready"))
+                            indicators = analysis.get("indicators") or {}
+                            candidate_direction = str(
+                                analysis.get("candidate_direction")
+                                or indicators.get("candidate_direction")
+                                or direction
+                            ).upper()
+                            if direction not in {"CALL", "PUT"} and candidate_direction in {"CALL", "PUT"}:
+                                direction = candidate_direction
+                                analysis["direction"] = direction
+                            analysis["candidate_direction"] = candidate_direction
+                            is_candidate = is_ready and candidate_direction in {"CALL", "PUT"}
+                            final_status = str(
+                                indicators.get("final_entry_confirmation", "")
+                            ).upper()
+                            final_passed = bool(
+                                indicators.get("final_entry_confirmation_passed")
+                            )
+                            rsi_direction = str(indicators.get("rsi_direction", "FLAT")).upper()
+                            kdj_direction = str(indicators.get("kdj_fast_direction", "FLAT")).upper()
+                            opposing_momentum = bool(
+                                (direction == "CALL" and rsi_direction == "DOWN" and kdj_direction == "DOWN")
+                                or (direction == "PUT" and rsi_direction == "UP" and kdj_direction == "UP")
+                            )
+                            three_candle_check = indicators.get("three_candle_check") or {}
+                            is_confirmed = bool(
+                                is_candidate
+                                and direction in {"CALL", "PUT"}
+                                and bool(three_candle_check.get("consensus_passed"))
+                                and final_passed
+                                and final_status in {"APPROVED", "CONFIRMED_AFTER_OPPOSING_FORCE"}
+                                and not opposing_momentum
+                            )
+                            item = {
+                                "asset": asset,
+                                "timeframe": tf,
+                                "market_type": market_type_for_asset(asset),
+                                "market_label": (
+                                    "Criptomoeda" if is_crypto_asset(asset)
+                                    else ("OTC" if market_type_for_asset(asset) == "otc" else "Mercado Aberto")
+                                ),
+                                "candle_ts": signal_candle_ts,
+                                "candle_close_at": int(utc_now().timestamp()) + tf_seconds,
+                                "confirmation_candle_timestamps": [
+                                    int(candle.get("ts", 0)) for candle in closed[-3:]
+                                ],
+                                "signal_ready": is_candidate,
+                                "entry_confirmed": is_confirmed,
+                                "candidate_stage": "IDENTIFICADO" if is_confirmed else "EM_FORMACAO" if is_candidate else "SEM_CONFLUENCIA",
+                                "candidate_score_call": int(indicators.get("candidate_score_call") or 0),
+                                "candidate_score_put": int(indicators.get("candidate_score_put") or 0),
+                                "status": (
+                                    "CALL_IDENTIFICADO" if is_confirmed and direction == "CALL"
+                                    else "PUT_IDENTIFICADO" if is_confirmed and direction == "PUT"
+                                    else "CALL_EM_FORMACAO" if is_candidate and direction == "CALL"
+                                    else "PUT_EM_FORMACAO" if is_candidate and direction == "PUT"
+                                    else "SEM_CONFLUENCIA" if indicators.get("candidate_stage") == "SEM_CONFLUENCIA"
+                                    else "AGUARDANDO_CONSENSO_2_DE_3" if not is_ready
+                                    else "AGUARDANDO_DADOS"
+                                ),
+                                "scanner_score": float(scan_quality.get("score") or 0),
+                            "scanner_snapshot": {
+                                "qualified": bool(scan_quality.get("qualified")),
+                                "score": float(scan_quality.get("score") or 0),
+                                "direction_bias": str(scan_quality.get("direction_bias") or "NEUTRO"),
+                                "criteria": scan_quality.get("criteria") or {},
+                                "reason": str(scan_quality.get("reason") or ""),
+                                "source": "OHLCV_ESTIMADO",
+                            },
                             **analysis,
-                        }
-                        ranking_results.append(item)
-                        if is_candidate:
-                            signal_results.append(item)
+                            }
+                            ranking_results.append(item)
+                            if is_candidate:
+                                signal_results.append(item)
+
 
                     progress["analyzed"] += 1
                     progress["remaining"] = max(0, progress["total"] - progress["analyzed"])
@@ -1702,6 +1723,7 @@ async def _scan_loop(user_id: str) -> None:
                 key=lambda item: (
                     bool(item.get("entry_confirmed")),
                     bool(item.get("signal_ready")),
+                    float(item.get("scanner_score") or 0),
                     float(item.get("learning_score", item.get("confidence") or 0)),
                     float(item.get("confidence") or 0),
                     int(item.get("candle_ts") or 0),
@@ -1712,6 +1734,7 @@ async def _scan_loop(user_id: str) -> None:
                 key=lambda item: (
                     bool(item.get("entry_confirmed")),
                     float(item.get("confidence") or 0) >= float(state.get("min_confidence") or 0),
+                    float(item.get("scanner_score") or 0),
                     float(item.get("learning_score", item.get("confidence") or 0)),
                     float(item.get("confidence") or 0),
                 ),
@@ -1723,6 +1746,7 @@ async def _scan_loop(user_id: str) -> None:
                 key=lambda item: (
                     bool(item.get("entry_confirmed")),
                     bool(item.get("signal_ready")),
+                    float(item.get("scanner_score") or 0),
                     float(item.get("learning_score", item.get("confidence") or 0)),
                     float(item.get("confidence") or 0),
                     int(item.get("candle_ts") or 0),
