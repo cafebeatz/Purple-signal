@@ -2339,11 +2339,10 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         else ((rsi_value > 50.5 and rsi_falling) or (rsi_value >= 90.0 and rsi_falling))
     )
 
-    # RSI e KDJ são a confirmação direcional de curto prazo. Quando ambos
-    # apontam para o mesmo lado, não permitir que fluxo/EMAs isoladamente
-    # abram uma ordem no sentido oposto.
-    rsi_kdj_bullish_alignment = bool(rsi_rising and kdj_flow_bull)
-    rsi_kdj_bearish_alignment = bool(rsi_falling and kdj_flow_bear)
+    # O alinhamento bruto é refinado depois da leitura do candle: a inclinação
+    # simultânea de RSI/KDJ, sozinha, não deve disparar um sinal antecipado.
+    rsi_kdj_bullish_alignment = False
+    rsi_kdj_bearish_alignment = False
 
     confirms_for = {
         "CALL": [
@@ -2384,6 +2383,59 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     )
     bearish_reversal_candle = last_close < last_open and (
         upper_wick / candle_range >= 0.25 or last_close < previous_price
+    )
+
+    # Três leituras complementares: reversão antecipada RSI/KDJ, pullback
+    # à EMA20 na direção da tendência e rejeição da região central do RSI (50).
+    # A EMA20 é tratada como zona, com tolerância proporcional ao ATR.
+    ema20_retest_tolerance = max(atr_value * 0.45, abs(price) * 0.00005)
+    recent_five = df.tail(5)
+    recent_high_five = float(recent_five.high.max())
+    recent_low_five = float(recent_five.low.min())
+    price_rejecting_ema20_put = bool(
+        trend_direction == "PUT"
+        and abs(recent_high_five - ma20_value) <= ema20_retest_tolerance
+        and price < ma20_value
+        and (bearish_reversal_candle or price < previous_price)
+    )
+    price_rejecting_ema20_call = bool(
+        trend_direction == "CALL"
+        and abs(recent_low_five - ma20_value) <= ema20_retest_tolerance
+        and price > ma20_value
+        and (bullish_reversal_candle or price > previous_price)
+    )
+    pullback_ema20_put = bool(price_rejecting_ema20_put and kdj_flow_bear)
+    pullback_ema20_call = bool(price_rejecting_ema20_call and kdj_flow_bull)
+
+    rsi_recent_before = rsi14.iloc[max(0, i - 3):i]
+    rsi_recent_touched_50 = bool(
+        len(rsi_recent_before) and
+        ((rsi_recent_before >= 47.0) & (rsi_recent_before <= 53.0)).any()
+    )
+    rsi50_rejection_put = bool(
+        rsi_recent_touched_50
+        and rsi_value < 49.5
+        and rsi_falling
+        and kdj_flow_bear
+        and price_rejecting_ema20_put
+    )
+    rsi50_rejection_call = bool(
+        rsi_recent_touched_50
+        and rsi_value > 50.5
+        and rsi_rising
+        and kdj_flow_bull
+        and price_rejecting_ema20_call
+    )
+
+    # Reversão antecipada exige RSI e KDJ na mesma direção e reação do preço.
+    # Não exige que as médias já tenham cruzado ou mudado de inclinação.
+    rsi_kdj_bullish_alignment = bool(
+        rsi_rising and kdj_flow_bull
+        and (bullish_reversal_candle or price > previous_price)
+    )
+    rsi_kdj_bearish_alignment = bool(
+        rsi_falling and kdj_flow_bear
+        and (bearish_reversal_candle or price < previous_price)
     )
 
     fib_window = min(100, len(df))
@@ -2629,6 +2681,14 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
             reversal_put_confirmations if reversal_alert_direction == "PUT"
             else reversal_call_confirmations
         )
+    elif rsi50_rejection_put:
+        direction = "PUT"
+        signal_mode = "RSI50_EMA20_REJECTION"
+        confirm_count = 3
+    elif rsi50_rejection_call:
+        direction = "CALL"
+        signal_mode = "RSI50_EMA20_REJECTION"
+        confirm_count = 3
     elif rsi_kdj_bullish_alignment:
         # Prioridade direcional: RSI subindo + KDJ K subindo = avaliar CALL,
         # mesmo com EMA/fluxo ainda descendentes (possível virada do mercado).
@@ -2639,6 +2699,14 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         # RSI caindo + KDJ K caindo = avaliar PUT, mesmo com EMA/fluxo ascendentes.
         direction = "PUT"
         signal_mode = "RSI_KDJ_DIRECTIONAL_ALIGNMENT"
+        confirm_count = 2
+    elif pullback_ema20_call:
+        direction = "CALL"
+        signal_mode = "EMA20_PULLBACK"
+        confirm_count = 2
+    elif pullback_ema20_put:
+        direction = "PUT"
+        signal_mode = "EMA20_PULLBACK"
         confirm_count = 2
     elif flow_call and not reversal_put:
         direction = "CALL"
@@ -3012,6 +3080,13 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         "rsi_ma_direction": "UP" if rsi_ma_rising else "DOWN",
         "rsi_50_call_aligned": bool(rsi_50_call_aligned),
         "rsi_50_put_aligned": bool(rsi_50_put_aligned),
+        "rsi50_rejection_call": bool(rsi50_rejection_call),
+        "rsi50_rejection_put": bool(rsi50_rejection_put),
+        "ema20_pullback_call": bool(pullback_ema20_call),
+        "ema20_pullback_put": bool(pullback_ema20_put),
+        "ema20_retest_tolerance": round(ema20_retest_tolerance, 8),
+        "early_rsi_kdj_reversal_call": bool(rsi_kdj_bullish_alignment),
+        "early_rsi_kdj_reversal_put": bool(rsi_kdj_bearish_alignment),
         "rsi_status": (
             "SOBRECOMPRA" if rsi_value >= 90 else
             "SOBREVENDA" if rsi_value <= 10 else
@@ -3129,7 +3204,7 @@ def analyze_candles(candles: list[dict]) -> dict:
         return result
 
     indicators = dict(result.get("indicators") or {})
-    indicators["strategy_version"] = "V11_EMA9_20_RSI50_90_10_KDJ_ALIGNMENT"
+    indicators["strategy_version"] = "V13_RSI_KDJ_EARLY_REVERSAL_EMA20_PULLBACK_RSI50_REJECTION"
     indicators["candidate_discovery_active"] = True
     indicators["entry_authorization_separate"] = True
     indicators["primary_strategy"] = "FLOW_CONTEXT_WITH_EMA_SPREAD_AND_CANDLE_STRENGTH"
@@ -3137,6 +3212,9 @@ def analyze_candles(candles: list[dict]) -> dict:
     indicators["ema_is_confirmation_not_direction_gate"] = True
     indicators["legacy_filters_active"] = True
     indicators["rsi_kdj_next_candle_reversal"] = True
+    indicators["early_reversal_rsi_kdj_active"] = True
+    indicators["ema20_pullback_detection_active"] = True
+    indicators["rsi50_rejection_detection_active"] = True
     indicators["other_indicators_are_confirmation_only"] = True
     indicators["entry_filter_reasons"] = list(
         indicators.get("entry_filter_reasons") or []
