@@ -321,7 +321,6 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
         </div>
         <div class="ps-action-grid">
           <button id="scan-start" class="btn btn-primary" type="button" disabled><i data-lucide="power"></i> LIGAR SCANNER</button>
-          <button id="market-refresh" class="btn btn-secondary" type="button" disabled><i data-lucide="refresh-cw"></i> VARREDURA DE MERCADO</button>
           <button id="scan-stop" class="btn btn-danger hidden" type="button"><i data-lucide="square"></i> Parar scanner</button>
           <button id="robot-start" class="btn btn-auto" type="button" disabled><i data-lucide="play"></i> Ativar Semiautomático</button>
           <button id="robot-pause" class="btn btn-secondary" type="button" disabled><i data-lucide="pause"></i> Pausar</button>
@@ -504,9 +503,7 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
     $('broker-status').textContent=brokerConnected?`${data.broker||$('broker-name').selectedOptions[0].text} conectado`:'Corretora desconectada';
     $('broker-connect').classList.toggle('hidden',brokerConnected);
     $('broker-disconnect').classList.toggle('hidden',!brokerConnected);
-    $('scan-start').disabled=!brokerConnected||scanning;
-    $('market-refresh').disabled=!brokerConnected;
-    $('refresh-balance').disabled=!brokerConnected;
+    $('scan-start').disabled=!brokerConnected||scanning;$('refresh-balance').disabled=!brokerConnected;
     if(data.balance!==undefined){$('balance').textContent=`${fmt(data.balance,2)} ${safe(data.currency||'')}`;$('balance-note').textContent=`Conta ${safe(data.account_type||$('account-type').value).toUpperCase()} · resposta da API`}
     else if(!brokerConnected){$('balance').textContent='—';$('balance-note').textContent='Nenhum saldo confirmado'}
   }
@@ -524,21 +521,6 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
     try{const s=await api('/broker/refresh-balance',{method:'POST'});const x=s.session||s;if(x.balance!==undefined)updateBrokerUI(x);else toast('A API não retornou o saldo.')}
     catch(err){toast(err.message)}
   });
-  $('market-refresh').addEventListener('click',async()=>{
-    const button=$('market-refresh');
-    button.disabled=true;
-    $('scan-message').textContent='Executando varredura de mercado: consultando novamente os ativos disponíveis na corretora...';
-    try{
-      const result=await api('/broker/refresh-assets',{method:'POST'});
-      $('scan-message').textContent='Mercado atualizado: '+result.total+' ativos · '+result.open+' mercado aberto · '+result.otc+' OTC · '+result.crypto+' cripto.';
-      toast('Varredura de mercado concluída: lista de ativos atualizada pela corretora.');
-      await refreshScan();
-    }catch(err){
-      $('scan-message').textContent='Falha ao atualizar o mercado: '+err.message;
-      toast(err.message);
-    }finally{button.disabled=!brokerConnected}
-  });
-
   function readConfig(){return {
     timeframe:$('timeframe').value,
     min_confidence:Number($('confidence').value),
@@ -590,12 +572,14 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
         toast('Scanner desligado. Ordens já abertas não são encerradas por este comando.');
       }else{
         await saveConfig();
+        const market=await api('/broker/refresh-assets',{method:'POST'});
+        $('scan-message').textContent='Ativos atualizados: '+market.total+' · iniciando análise técnica completa de todos os ativos em M1...';
         const result=await api('/scan/start',{method:'POST',body:JSON.stringify({
-          timeframe:$('timeframe').value,min_confidence:Number($('confidence').value),auto_trade:false,amount:Number($('robot-amount').value),target_gain:Number($('target-gain').value),max_loss:Number($('max-loss').value),progression_mode:$('progression-mode').value,soros_steps:Number($('soros-steps').value)
+          timeframe:'M1',min_confidence:Number($('confidence').value),auto_trade:false,amount:Number($('robot-amount').value),target_gain:Number($('target-gain').value),max_loss:Number($('max-loss').value),progression_mode:$('progression-mode').value,soros_steps:Number($('soros-steps').value)
         })});
         scanning=true;robotActive=false;robotPaused=false;activeRobotMode='semi';$('robot-mode').value='semi';
-        $('scan-message').textContent=result.message||'Scanner ligado pelo servidor.';
-        toast('Scanner ligado em modo semiautomático.');
+        $('scan-message').textContent=result.message||'Varredura completa iniciada pelo servidor.';
+        toast('Varredura completa iniciada: todos os ativos serão avaliados pelos critérios da estratégia.');
         await refreshScan();
       }
       updateScanUI();updateRobotUI();
@@ -605,7 +589,7 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
   $('scan-stop').classList.add('hidden');
   function updateScanUI(){
     const button=$('scan-start');
-    button.innerHTML=scanning?'<i data-lucide="power-off"></i> DESLIGAR SCANNER':'<i data-lucide="power"></i> LIGAR SCANNER';
+    button.innerHTML=scanning?'<i data-lucide="power-off"></i> DESLIGAR SCANNER':'<i data-lucide="scan-search"></i> VARREDURA COMPLETA';
     button.disabled=!brokerConnected;
     $('scan-stop').classList.add('hidden');
     if(window.lucide)lucide.createIcons();
@@ -733,7 +717,12 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
         $('soros-steps').disabled=$('progression-mode').value!=='soros';
       }
       $('daily-profit').textContent=fmt(s.daily_profit??0,2);$('risk-status').textContent=s.risk_halted?'BLOQUEADO':'Normal';$('risk-status').className='block text-base mt-1 '+(s.risk_halted?'text-rose-300':'text-emerald-300');$('daily-profit-side').textContent=fmt(s.daily_profit??0,2);$('risk-status-side').textContent=s.risk_halted?'BLOQUEADO':'NORMAL';$('robot-status-note').textContent=s.risk_reason||s.message||'Proteção diária ativa conforme configuração.';
-      $('scan-message').textContent=s.message|| (scanning?'Scanner ativo no servidor.':'Scanner parado.');
+      const scanProgress=s.scan_progress||{};
+      if(scanning&&Number(scanProgress.total||0)>0){
+        $('scan-message').textContent='Varredura M1: '+Number(scanProgress.analyzed||0)+'/'+Number(scanProgress.total||0)+' ativos analisados · '+Number(scanProgress.errors||0)+' falhas · '+(s.message||'avaliando critérios técnicos');
+      }else{
+        $('scan-message').textContent=s.message||(scanning?'Scanner ativo no servidor.':'Scanner parado.');
+      }
       const ranking=normalizeRanking(s);
       renderRanking(ranking);
       if(s.best&&typeof s.best==='object'){const nextAsset=getAsset(s.best);const assetChanged=nextAsset!==selectedAsset;selectedSignal=s.best;selectedAsset=nextAsset;renderHero(s.best);if(assetChanged)refreshChart()}
