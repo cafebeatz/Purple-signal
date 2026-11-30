@@ -1591,6 +1591,7 @@ async def _scan_loop(user_id: str) -> None:
             )
             signal_results.sort(
                 key=lambda item: (
+                    float(item.get("confidence") or 0) >= float(state.get("min_confidence") or 0),
                     float(item.get("learning_score", item.get("confidence") or 0)),
                     float(item.get("confidence") or 0),
                 ),
