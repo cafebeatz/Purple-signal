@@ -2348,6 +2348,16 @@ async def assistant_scan(
     if not candles:
         raise HTTPException(status_code=502, detail="A corretora não retornou candles para esse ativo.")
 
+    # Reproduz o critério do scanner: a análise usa somente candles M1 fechados.
+    now_ts = int(utc_now().timestamp())
+    candles = [
+        candle for candle in candles
+        if int(candle.get("ts", 0)) > 0
+        and int(candle.get("ts", 0)) + TIMEFRAME_SECONDS["M1"] <= now_ts
+    ]
+    if not candles:
+        raise HTTPException(status_code=502, detail="Ainda não há candles M1 fechados suficientes para analisar esse ativo.")
+
     quality = score_asset(candles)
     analysis = _analyze_last_three_closed(candles) if quality.get("qualified") else {
         "ready": False, "direction": "NEUTRO", "confidence": 0, "indicators": {},
