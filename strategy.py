@@ -34,21 +34,6 @@ def macd(series: pd.Series, fast: int = 12, slow: int = 26, signal: int = 9):
     return line, signal_line, line - signal_line
 
 
-def didi_index(high: pd.Series, low: pd.Series, close: pd.Series, period: int = 14):
-    up = high.diff()
-    down = -low.diff()
-    plus_dm = up.where((up > down) & (up > 0), 0.0)
-    minus_dm = down.where((down > up) & (down > 0), 0.0)
-    tr = pd.concat(
-        [high - low, (high - close.shift()).abs(), (low - close.shift()).abs()],
-        axis=1,
-    ).max(axis=1)
-    atr = tr.ewm(alpha=1 / period, adjust=False, min_periods=period).mean().replace(0, np.nan)
-    plus_di = 100 * plus_dm.ewm(alpha=1 / period, adjust=False, min_periods=period).mean() / atr
-    minus_di = 100 * minus_dm.ewm(alpha=1 / period, adjust=False, min_periods=period).mean() / atr
-    return plus_di.fillna(0), minus_di.fillna(0)
-
-
 def kdj_custom(high: pd.Series, low: pd.Series, close: pd.Series, period: int = 21):
     lowest = low.rolling(period, min_periods=period).min()
     highest = high.rolling(period, min_periods=period).max()
@@ -270,14 +255,14 @@ def _adx(high: pd.Series, low: pd.Series, close: pd.Series, period: int = 14):
     atr = tr.ewm(alpha=1 / period, adjust=False, min_periods=period).mean()
     plus_sm = plus_dm.ewm(alpha=1 / period, adjust=False, min_periods=period).mean()
     minus_sm = minus_dm.ewm(alpha=1 / period, adjust=False, min_periods=period).mean()
-    plus_di = (100 * plus_sm / atr.replace(0, np.nan)).fillna(0)
-    minus_di = (100 * minus_sm / atr.replace(0, np.nan)).fillna(0)
+    positive_directional_component = (100 * plus_sm / atr.replace(0, np.nan)).fillna(0)
+    negative_directional_component = (100 * minus_sm / atr.replace(0, np.nan)).fillna(0)
     dx = (
-        100 * (plus_di - minus_di).abs()
-        / (plus_di + minus_di).replace(0, np.nan)
+        100 * (positive_directional_component - negative_directional_component).abs()
+        / (positive_directional_component + negative_directional_component).replace(0, np.nan)
     ).fillna(0)
     adx = dx.ewm(alpha=1 / period, adjust=False, min_periods=period).mean().fillna(0)
-    return adx, plus_di, minus_di, atr
+    return adx, atr
 
 
 def _flow_diagnostics(
@@ -603,9 +588,6 @@ def analyze_candles(candles: list[dict]) -> dict:
     k, d, j = kdj_custom(high, low, close, period=21)
     fast_stoch, slow_stoch = dual_stochastic(df, fast_p=5, slow_p=21)
     
-    plus_di_series, minus_di_series = didi_index(high, low, close, period=14)
-    didi_short_series, didi_long_series = didi_index(high, low, close, period=3) 
-
     i, ip = len(df) - 1, len(df) - 2
     price = float(close.iloc[i])
     atr = (high - low).rolling(14).mean()
@@ -617,10 +599,6 @@ def analyze_candles(candles: list[dict]) -> dict:
     k_now, d_now, j_now = float(k.iloc[i]), float(d.iloc[i]), float(j.iloc[i])
     fast_stoch_val, slow_stoch_val = float(fast_stoch.iloc[i]), float(slow_stoch.iloc[i])
     
-    dp, dm = float(plus_di_series.iloc[i]), float(minus_di_series.iloc[i])
-    didi_s, didi_l = float(didi_short_series.iloc[i]), float(didi_long_series.iloc[i])
-    didi_s_prev, didi_l_prev = float(didi_short_series.iloc[ip]), float(didi_long_series.iloc[ip])
-
     flow_data = _flow_components(df)
     trend_data = _trend_component(close, atr_value)
     flow_direction = flow_data["direction"]
@@ -669,7 +647,7 @@ def analyze_candles(candles: list[dict]) -> dict:
         abs(ma9_value - ma9_previous) / atr_value if atr_value > 0 else 0.0
     )
     
-    adx_series, _, _, _ = _adx(high, low, close, 14)
+    adx_series, _ = _adx(high, low, close, 14)
     adx_value = float(adx_series.iloc[i])
     sideways = bool(adx_value < 16)
 
@@ -1010,7 +988,7 @@ def analyze_candles(candles: list[dict]) -> dict:
         if pullback_data["detected"] and pullback_data["direction"] == direction:
             entry_context_warnings.append("PULLBACK_CONFIRMADO")
 
-        # MACD, Didi, EMA100, ADX, fluxo, estrutura e volatilidade
+        # MACD, EMA100, ADX, fluxo, estrutura e volatilidade
         # qualificam a confiança; não anulam uma direção já identificada.
         direction_sign = 1.0 if direction == "CALL" else -1.0
         if confirm_count < 2:
@@ -1080,17 +1058,6 @@ def analyze_candles(candles: list[dict]) -> dict:
             and candle_body_ratio >= 0.20
         )
 
-        # Didi/DMI é confirmação adicional e entra na pontuação, nunca como veto.
-        didi_bull_confirmed = (didi_s > didi_l) and (dp > dm)
-        didi_bear_confirmed = (didi_s < didi_l) and (dm > dp)
-        if direction == "CALL" and not didi_bull_confirmed:
-            entry_context_warnings.append("DIDI_SEM_CONFIRMACAO_DE_ALTA")
-            brain_score = max(0, brain_score - 2)
-        elif direction == "PUT" and not didi_bear_confirmed:
-            entry_context_warnings.append("DIDI_SEM_CONFIRMACAO_DE_BAIXA")
-            brain_score = max(0, brain_score - 2)
-
-
         if opposing_force_detected:
             resumed_in_candidate_direction = bool(
                 last_candle_direction == direction
@@ -1136,17 +1103,8 @@ def analyze_candles(candles: list[dict]) -> dict:
         float(macd_line.iloc[ip]) >= float(macd_signal.iloc[ip])
         and macd_bear
     )
-    di_cross_up = (
-        float(plus_di_series.iloc[ip]) <= float(minus_di_series.iloc[ip])
-        and extra_dmi_bull if "extra_dmi_bull" in locals() else dp > dm
-    )
-    di_cross_down = (
-        float(plus_di_series.iloc[ip]) >= float(minus_di_series.iloc[ip])
-        and extra_dmi_bear if "extra_dmi_bear" in locals() else dm > dp
-    )
-
     indicators = {
-        "strategy_version": "V5_MODIFIED_DIDI_TRIGGER_ONLY",
+        "strategy_version": "V5_CLEAN_INDICATORS",
         "price_action_pattern": advanced_structure["price_action_pattern"],
         "price_action_direction": advanced_structure["price_action_direction"],
         "bos_choch": advanced_structure["bos_choch"],
@@ -1279,14 +1237,6 @@ def analyze_candles(candles: list[dict]) -> dict:
             "MODERADO" if adx_value >= 20 else
             "FRACO"
         ),
-        "di_plus": round(dp, 2),
-        "di_minus": round(dm, 2),
-        "didi_status": (
-            "AGULHADA COMPRA" if di_cross_up else
-            "AGULHADA VENDA" if di_cross_down else
-            "DI+ > DI-" if dp > dm else
-            "DI- > DI+"
-        ),
         "entry_confirmations": int(confirm_count),
         "brain_score": int(brain_score),
         "signal_mode": signal_mode if direction != "NEUTRO" else "NONE",
@@ -1361,31 +1311,6 @@ def macd(series: pd.Series, fast: int = 12, slow: int = 26, signal: int = 9):
     line = ema(series, fast) - ema(series, slow)
     signal_line = ema(line, signal)
     return line, signal_line, line - signal_line
-
-
-def didi_index(
-    high: pd.Series, low: pd.Series, close: pd.Series, period: int = 14
-):
-    up = high.diff()
-    down = -low.diff()
-    plus_dm = up.where((up > down) & (up > 0), 0.0)
-    minus_dm = down.where((down > up) & (down > 0), 0.0)
-    atr = wilder_atr(high, low, close, period).replace(0, np.nan)
-    plus_di = (
-        100
-        * plus_dm.ewm(
-            alpha=1 / period, adjust=False, min_periods=period
-        ).mean()
-        / atr
-    )
-    minus_di = (
-        100
-        * minus_dm.ewm(
-            alpha=1 / period, adjust=False, min_periods=period
-        ).mean()
-        / atr
-    )
-    return plus_di.fillna(0), minus_di.fillna(0)
 
 
 def kdj_custom(
@@ -1652,19 +1577,19 @@ def _adx(high: pd.Series, low: pd.Series, close: pd.Series, period: int = 14):
     minus_sm = (
         minus_dm.ewm(alpha=1 / period, adjust=False, min_periods=period).mean()
     )
-    plus_di = (100 * plus_sm / atr.replace(0, np.nan)).fillna(0)
-    minus_di = (100 * minus_sm / atr.replace(0, np.nan)).fillna(0)
+    positive_directional_component = (100 * plus_sm / atr.replace(0, np.nan)).fillna(0)
+    negative_directional_component = (100 * minus_sm / atr.replace(0, np.nan)).fillna(0)
     dx = (
         100
-        * (plus_di - minus_di).abs()
-        / (plus_di + minus_di).replace(0, np.nan)
+        * (positive_directional_component - negative_directional_component).abs()
+        / (positive_directional_component + negative_directional_component).replace(0, np.nan)
     ).fillna(0)
     adx = (
         dx.ewm(alpha=1 / period, adjust=False, min_periods=period)
         .mean()
         .fillna(0)
     )
-    return adx, plus_di, minus_di, atr
+    return adx, positive_directional_component, negative_directional_component, atr
 
 
 def _flow_diagnostics(
@@ -2208,7 +2133,6 @@ def _analyze_breakout_ma_rsi(candles: list[dict]) -> dict:
             "ROMPIMENTO_MA_RSI_NAO_ALINHADOS"
         ],
         "macd_status": "NAO_UTILIZADO",
-        "didi_status": "NAO_UTILIZADO",
         "flow_direction": "NAO_UTILIZADO",
         "signal_mode": "BREAKOUT" if direction in ("CALL", "PUT") else "NONE",
         "brain_score": int(confidence),
@@ -2268,12 +2192,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     k, d, j = kdj_custom(high, low, close, period=21)
     fast_stoch, slow_stoch = dual_stochastic(df, fast_p=5, slow_p=21)
 
-    adx_series, plus_di_series, minus_di_series, atr_series = _adx(
-        high, low, close, 14
-    )
-    didi_short_series, didi_long_series = didi_index(
-        high, low, close, period=3
-    )
+    adx_series, atr_series = _adx(high, low, close, 14)
 
     i, ip = len(df) - 1, len(df) - 2
     price = float(close.iloc[i])
@@ -2296,14 +2215,6 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     j_previous = float(j.iloc[ip])
     fast_stoch_val, slow_stoch_val = float(fast_stoch.iloc[i]), float(
         slow_stoch.iloc[i]
-    )
-
-    dp, dm = float(plus_di_series.iloc[i]), float(minus_di_series.iloc[i])
-    didi_s, didi_l = float(didi_short_series.iloc[i]), float(
-        didi_long_series.iloc[i]
-    )
-    didi_s_prev, didi_l_prev = float(didi_short_series.iloc[ip]), float(
-        didi_long_series.iloc[ip]
     )
 
     flow_data = _flow_components(df)
@@ -2841,7 +2752,6 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
             "structure": market_structure["direction"] == "CALL",
             "candle_pressure": diagnostics["candle_strength_direction"] == "CALL",
             "pullback": bool(pullback_data["detected"] and pullback_data["direction"] == "CALL"),
-            "didi_direction": bool(dp > dm),
         },
         "PUT": {
             "flow_setup": bool(flow_put),
@@ -2854,14 +2764,13 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
             "structure": market_structure["direction"] == "PUT",
             "candle_pressure": diagnostics["candle_strength_direction"] == "PUT",
             "pullback": bool(pullback_data["detected"] and pullback_data["direction"] == "PUT"),
-            "didi_direction": bool(dm > dp),
         },
     }
     candidate_weights = {
         "flow_setup": 2, "reversal_setup": 2, "ema9_21": 2, "macd": 2,
         "rsi": 1, "kdj": 1, "ema100": 1, "trend": 2,
         "flow_pressure": 2, "structure": 2, "candle_pressure": 1,
-        "pullback": 1, "didi_direction": 1,
+        "pullback": 1,
     }
     candidate_scores = {
         side: sum(candidate_weights[key] for key, active in conditions.items() if active)
@@ -2965,16 +2874,6 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
             and candle_body_ratio >= 0.20
         )
 
-        if direction != "NEUTRO":
-            di_cross_up = (didi_s_prev <= didi_l_prev) and (didi_s > didi_l)
-            di_cross_down = (didi_s_prev >= didi_l_prev) and (didi_s < didi_l)
-            extra_dmi_bull = dp > dm
-            extra_dmi_bear = dm > dp
-
-            didi_bull_confirmed = (didi_s > didi_l) and extra_dmi_bull
-            didi_bear_confirmed = (didi_s < didi_l) and extra_dmi_bear
-
-
         if opposing_force_detected:
             # Força oposta reduz a confiança e aparece como aviso; não é trava.
             brain_score = max(0, brain_score - 8)
@@ -3014,18 +2913,6 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     macd_cross_down = (
         float(macd_line.iloc[ip]) >= float(macd_signal.iloc[ip]) and macd_bear
     )
-    di_cross_up = (
-        float(plus_di_series.iloc[ip]) <= float(minus_di_series.iloc[ip])        and extra_dmi_bull
-        if "extra_dmi_bull" in locals()
-        else dp > dm
-    )
-    di_cross_down = (
-        float(plus_di_series.iloc[ip]) >= float(minus_di_series.iloc[ip])
-        and extra_dmi_bear
-        if "extra_dmi_bear" in locals()
-        else dm > dp
-    )
-
     indicators = {
         "strategy_version": "V11_EMA9_20_RSI50_90_10_KDJ_ALIGNMENT",
         "price_action_pattern": advanced_structure["price_action_pattern"],
@@ -3173,17 +3060,6 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
             else "MODERADO"
             if adx_value >= 20
             else "FRACO"
-        ),
-        "di_plus": round(dp, 2),
-        "di_minus": round(dm, 2),
-        "didi_status": (
-            "AGULHADA COMPRA"
-            if di_cross_up
-            else "AGULHADA VENDA"
-            if di_cross_down
-            else "DI+ > DI-"
-            if dp > dm
-            else "DI- > DI+"
         ),
         "entry_confirmations": int(confirm_count),
         "brain_score": int(brain_score),
