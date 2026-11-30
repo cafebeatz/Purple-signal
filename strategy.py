@@ -2494,6 +2494,57 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
             confirm_count = 0
 
 
+    # Setups explícitos: cruzamento EMA 9/21 ou reversão RSI + linha J do KDJ.
+    ema_cross_call = bool(ema_gap_previous <= 0 and ema_gap_now > 0)
+    ema_cross_put = bool(ema_gap_previous >= 0 and ema_gap_now < 0)
+    rsi_rising = bool(rsi_value > rsi_previous)
+    rsi_falling = bool(rsi_value < rsi_previous)
+    kdj_fast_rising = bool(j_now > float(j.iloc[ip]))
+    kdj_fast_falling = bool(j_now < float(j.iloc[ip]))
+
+    trend_call_setup = bool(
+        ema_cross_call and rsi_value >= 50 and rsi_rising and kdj_fast_rising
+    )
+    trend_put_setup = bool(
+        ema_cross_put and rsi_value <= 50 and rsi_falling and kdj_fast_falling
+    )
+
+    # A linha J é a linha rápida do KDJ e pode ultrapassar 0–100.
+    reversal_call_setup = bool(
+        rsi_value <= 20 and rsi_rising
+        and -4 <= j_now <= 6 and kdj_fast_rising
+    )
+    reversal_put_setup = bool(
+        rsi_value >= 80 and rsi_falling
+        and 94 <= j_now <= 106 and kdj_fast_falling
+    )
+
+    explicit_call_setup = trend_call_setup or reversal_call_setup
+    explicit_put_setup = trend_put_setup or reversal_put_setup
+
+    # Dois setups opostos simultâneos não autorizam uma direção arbitrária.
+    if explicit_call_setup and explicit_put_setup:
+        direction = "NEUTRO"
+        signal_mode = "NONE"
+        confirm_count = 0
+        entry_conflict = True
+    elif explicit_call_setup:
+        direction = "CALL"
+        signal_mode = "KDJ_RSI_REVERSAL" if reversal_call_setup else "EMA9_21_CROSS"
+        confirm_count = 3
+        entry_conflict = False
+        if reversal_call_setup:
+            mean_reversion_direction = "CALL"
+            mean_reversion_confirmations = 2
+    elif explicit_put_setup:
+        direction = "PUT"
+        signal_mode = "KDJ_RSI_REVERSAL" if reversal_put_setup else "EMA9_21_CROSS"
+        confirm_count = 3
+        entry_conflict = False
+        if reversal_put_setup:
+            mean_reversion_direction = "PUT"
+            mean_reversion_confirmations = 2
+
     diagnostics = _flow_diagnostics(df, atr_value)
     last_candle_direction = (
         "CALL"
