@@ -1098,11 +1098,18 @@ async def _process_delayed_entries(user_id: str, state: dict, session: BrokerSes
         # Só uma confirmação final explícita em análise atualizada libera a ordem.
         # WAIT, NEUTRO ou divergência continuam aguardando; não há cancelamento por
         # simplesmente terem passado duas velas.
+        rsi_direction = str(indicators.get("rsi_direction", "FLAT")).upper()
+        kdj_direction = str(indicators.get("kdj_fast_direction", "FLAT")).upper()
+        opposing_momentum = bool(
+            (chosen_direction == "CALL" and rsi_direction == "DOWN" and kdj_direction == "DOWN")
+            or (chosen_direction == "PUT" and rsi_direction == "UP" and kdj_direction == "UP")
+        )
         confirmed = (
             bool(analysis.get("ready"))
             and chosen_direction in {"CALL", "PUT"}
             and final_passed
             and final_status in {"APPROVED", "CONFIRMED_AFTER_OPPOSING_FORCE"}
+            and not opposing_momentum
         )
         if not confirmed:
             review.update({
@@ -1112,6 +1119,9 @@ async def _process_delayed_entries(user_id: str, state: dict, session: BrokerSes
                 "last_final_confirmation_reason": indicators.get("final_entry_confirmation_reason"),
                 "last_candidate_direction": candidate_direction,
                 "last_analysis_direction": chosen_direction,
+                "rsi_direction": rsi_direction,
+                "kdj_direction": kdj_direction,
+                "opposing_momentum": opposing_momentum,
                 "last_three_candle_check": analysis.get("three_candle_check"),
             })
             await db.signals.update_one(
@@ -1140,6 +1150,9 @@ async def _process_delayed_entries(user_id: str, state: dict, session: BrokerSes
                 "final_entry_confirmation": final_status,
                 "final_entry_confirmation_passed": final_passed,
                 "opposing_force_detected": bool(indicators.get("opposing_force_detected")),
+                "opposing_momentum": opposing_momentum,
+                "rsi_direction": rsi_direction,
+                "kdj_direction": kdj_direction,
                 "flow_direction": indicators.get("flow_direction"),
                 "flow_strength": indicators.get("flow_strength"),
             },
@@ -1624,6 +1637,12 @@ async def _scan_loop(user_id: str) -> None:
                         final_passed = bool(
                             indicators.get("final_entry_confirmation_passed")
                         )
+                        rsi_direction = str(indicators.get("rsi_direction", "FLAT")).upper()
+                        kdj_direction = str(indicators.get("kdj_fast_direction", "FLAT")).upper()
+                        opposing_momentum = bool(
+                            (direction == "CALL" and rsi_direction == "DOWN" and kdj_direction == "DOWN")
+                            or (direction == "PUT" and rsi_direction == "UP" and kdj_direction == "UP")
+                        )
                         three_candle_check = indicators.get("three_candle_check") or {}
                         is_confirmed = bool(
                             is_candidate
@@ -1631,6 +1650,7 @@ async def _scan_loop(user_id: str) -> None:
                             and bool(three_candle_check.get("consensus_passed"))
                             and final_passed
                             and final_status in {"APPROVED", "CONFIRMED_AFTER_OPPOSING_FORCE"}
+                            and not opposing_momentum
                         )
                         item = {
                             "asset": asset,
