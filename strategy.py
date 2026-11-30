@@ -2466,8 +2466,8 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     flow_call_confirmations = sum(flow_call_conditions.values())
     flow_put_confirmations = sum(flow_put_conditions.values())
     # Quatro leituras de fluxo passam a compor a confiança, não um veto.
-    flow_call = flow_call_confirmations >= 3
-    flow_put = flow_put_confirmations >= 3
+    flow_call = flow_call_confirmations >= 2
+    flow_put = flow_put_confirmations >= 2
 
     # Reversão antecipada: KDJ vira primeiro; RSI cruza 45/55;
     # EMA9 ainda preserva a ordem anterior; estrutura confirma a região.
@@ -2505,8 +2505,8 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     }
     reversal_put_confirmations = sum(reversal_put_conditions.values())
     reversal_call_confirmations = sum(reversal_call_conditions.values())
-    reversal_put = reversal_put_confirmations == 4
-    reversal_call = reversal_call_confirmations == 4
+    reversal_put = reversal_put_confirmations >= 3
+    reversal_call = reversal_call_confirmations >= 3
 
     mean_reversion_direction = "NEUTRO"
     mean_reversion_confirmations = 0
@@ -3090,7 +3090,7 @@ def analyze_candles(candles: list[dict]) -> dict:
         return result
 
     indicators = dict(result.get("indicators") or {})
-    indicators["strategy_version"] = "V7_THREE_CANDLE_ADX_CONFIRMATION"
+    indicators["strategy_version"] = "V7_1_SOFT_FLOW_CONFIRMATION"
     indicators["primary_strategy"] = "FLOW_CONTEXT_WITH_EMA_SPREAD_AND_CANDLE_STRENGTH"
     indicators["soft_strength_scoring_active"] = True
     indicators["three_candle_confirmation_active"] = True
@@ -3098,6 +3098,8 @@ def analyze_candles(candles: list[dict]) -> dict:
     indicators["ema_is_confirmation_not_direction_gate"] = True
     indicators["macd_is_entry_confirmation"] = True
     indicators["legacy_filters_active"] = True
+    indicators["flow_confirmation_minimum"] = 2
+    indicators["reversal_confirmation_minimum"] = 3
     indicators["entry_filter_reasons"] = list(
         indicators.get("entry_filter_reasons") or []
     )
