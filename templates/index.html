@@ -283,6 +283,21 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
         <div id="balance" class="ps-balance-value">—</div><div id="balance-note" class="ps-help">Nenhum saldo confirmado</div>
         <button id="refresh-balance" class="btn btn-secondary w-full mt-3" type="button" disabled>Atualizar saldo</button>
       </section>
+      <section class="ps-card" id="broker-assets-panel">
+        <div class="ps-card-title"><i data-lucide="layers-3"></i><h2>Ativos disponíveis na corretora</h2></div>
+        <p class="ps-help">Lista carregada diretamente da corretora. Os grupos são separados e não há limite artificial de quantidade.</p>
+        <div class="grid grid-cols-3 gap-2 mt-3 text-center">
+          <div class="rounded-lg border border-slate-700 p-2"><strong id="asset-count-open" class="block text-lg">0</strong><span class="text-[10px] muted">Mercado aberto</span></div>
+          <div class="rounded-lg border border-slate-700 p-2"><strong id="asset-count-otc" class="block text-lg">0</strong><span class="text-[10px] muted">OTC</span></div>
+          <div class="rounded-lg border border-slate-700 p-2"><strong id="asset-count-crypto" class="block text-lg">0</strong><span class="text-[10px] muted">Criptomoedas</span></div>
+        </div>
+        <div class="mt-3 space-y-2">
+          <details class="rounded-lg border border-slate-700 p-2" open><summary class="cursor-pointer text-sm font-semibold">Mercado aberto <span id="asset-summary-open" class="muted"></span></summary><div id="asset-list-open" class="flex flex-wrap gap-1 mt-2"><span class="text-xs muted">Aguardando corretora</span></div></details>
+          <details class="rounded-lg border border-slate-700 p-2"><summary class="cursor-pointer text-sm font-semibold">OTC <span id="asset-summary-otc" class="muted"></span></summary><div id="asset-list-otc" class="flex flex-wrap gap-1 mt-2"><span class="text-xs muted">Aguardando corretora</span></div></details>
+          <details class="rounded-lg border border-slate-700 p-2"><summary class="cursor-pointer text-sm font-semibold">Criptomoedas <span id="asset-summary-crypto" class="muted"></span></summary><div id="asset-list-crypto" class="flex flex-wrap gap-1 mt-2"><span class="text-xs muted">Aguardando corretora</span></div></details>
+        </div>
+        <p class="ps-help mt-2">A varredura M1 utiliza todos os ativos confirmados compatíveis com a modalidade binária/turbo da integração. Cripto spot/CFD não é misturada com ordens CALL/PUT binárias.</p>
+      </section>
     </section>
 
     <aside class="ps-left-column">
@@ -471,8 +486,21 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
     try{await api('/broker/disconnect',{method:'POST'});brokerConnected=false;updateBrokerUI();$('broker-message').textContent='Desconexão confirmada pelo servidor.';toast('Corretora desconectada.')}
     catch(err){$('broker-message').textContent=err.message}
   });
+  function renderBrokerAssets(data={}){
+    const groups=data.assets_by_market||data.market_assets||{};
+    const counts=data.asset_counts||{};
+    for(const key of ['open','otc','crypto']){
+      const assets=Array.isArray(groups[key])?groups[key]:[];
+      const count=Number(counts[key]??assets.length??0);
+      const countNode=$('asset-count-'+key),summary=$('asset-summary-'+key),list=$('asset-list-'+key);
+      if(countNode)countNode.textContent=String(count);
+      if(summary)summary.textContent='· '+count;
+      if(list)list.innerHTML=assets.length?assets.map(asset=>'<span class="rounded-md border border-slate-700 bg-slate-900/70 px-2 py-1 text-[10px]">'+escapeHtml(asset)+'</span>').join(''):'<span class="text-xs muted">Nenhum ativo confirmado nesta categoria.</span>';
+    }
+  }
   function updateBrokerUI(data={}){
     $('broker-dot').className='dot '+(brokerConnected?'ok':'');
+    renderBrokerAssets(data);
     $('broker-status').textContent=brokerConnected?`${data.broker||$('broker-name').selectedOptions[0].text} conectado`:'Corretora desconectada';
     $('broker-connect').classList.toggle('hidden',brokerConnected);
     $('broker-disconnect').classList.toggle('hidden',!brokerConnected);
@@ -540,7 +568,8 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
     try{
       await saveConfig();
       const market=await api('/broker/refresh-assets',{method:'POST'});
-      $('scan-message').textContent='Ativos atualizados: '+market.total+' · procurando condições CALL/PUT e candidatos em formação; 2 de 3 análises identificam entrada...';
+      renderBrokerAssets(market);
+      $('scan-message').textContent='Ativos atualizados: '+market.total+' · Mercado aberto '+market.open+' · OTC '+market.otc+' · Cripto '+market.crypto+' · procurando condições CALL/PUT...';
       const result=await api('/scan/start',{method:'POST',body:JSON.stringify({
         timeframe:'M1',min_confidence:Number($('confidence').value),auto_trade:false,amount:Number($('robot-amount').value),target_gain:Number($('target-gain').value),max_loss:Number($('max-loss').value),progression_mode:$('progression-mode').value,soros_steps:Number($('soros-steps').value)
       })});
@@ -555,7 +584,8 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
     try{
       await saveConfig();
       const market=await api('/broker/refresh-assets',{method:'POST'});
-      $('scan-message').textContent='Ativos atualizados: '+market.total+' · iniciando uma nova análise completa M1...';
+      renderBrokerAssets(market);
+      $('scan-message').textContent='Ativos atualizados: '+market.total+' · Mercado aberto '+market.open+' · OTC '+market.otc+' · Cripto '+market.crypto+' · iniciando nova análise M1...';
       const result=await api('/scan/rescan',{method:'POST'});
       scanning=true;activeRobotMode=activeRobotMode||'semi';
       updateScanUI();updateRobotUI();
