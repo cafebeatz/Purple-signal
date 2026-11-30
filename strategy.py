@@ -1002,7 +1002,7 @@ def analyze_candles(candles: list[dict]) -> dict:
             brain_score += 4
         brain_score -= 15 if absorption_conflict else 0
         brain_score -= 10 if diagnostics["absorption_detected"] else 0
-        if signal_mode == "MEAN_REVERSION":
+        if signal_mode in ("MEAN_REVERSION", "DIRECTIONAL_REVERSAL_ALERT"):
             brain_score += 3
         brain_score = max(0, min(97, brain_score))
 
@@ -1036,7 +1036,7 @@ def analyze_candles(candles: list[dict]) -> dict:
         if adx_value < 12:
             entry_filter_reasons.append("MERCADO_SEM_FORCA_MINIMA")
 
-        if signal_mode == "MEAN_REVERSION":
+        if signal_mode in ("MEAN_REVERSION", "DIRECTIONAL_REVERSAL_ALERT"):
             if trend_direction != direction:
                 entry_context_warnings.append("REVERSAO_CONTRA_TENDENCIA")
             if ema100_direction != direction:
@@ -2687,7 +2687,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
             brain_score += 4
         brain_score -= 15 if absorption_conflict else 0
         brain_score -= 10 if diagnostics["absorption_detected"] else 0
-        if signal_mode == "MEAN_REVERSION":
+        if signal_mode in ("MEAN_REVERSION", "DIRECTIONAL_REVERSAL_ALERT"):
             brain_score += 3
         brain_score = max(0, min(97, brain_score))
 
@@ -2697,6 +2697,10 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     if entry_conflict:
         entry_filter_reasons.append("CONFLITO_ENTRE_FLUXO_E_REVERSAO")
     entry_context_warnings = []
+    if reversal_alert_active:
+        entry_context_warnings.append(
+            "ALERTA_DIRECIONAL_POSSIVEL_REVERSAO_" + reversal_alert_direction
+        )
     if direction != "NEUTRO":
         if market_structure["direction"] not in ("NEUTRO", direction):
             entry_context_warnings.append("ESTRUTURA_CONTRARIA")
@@ -2718,7 +2722,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         if adx_value < 12:
             entry_context_warnings.append("ADX_FRACO_PONTUADO")
 
-        if signal_mode == "MEAN_REVERSION":
+        if signal_mode in ("MEAN_REVERSION", "DIRECTIONAL_REVERSAL_ALERT"):
             if trend_direction != direction:
                 entry_context_warnings.append("REVERSAO_CONTRA_TENDENCIA")
             if ema100_direction != direction:
