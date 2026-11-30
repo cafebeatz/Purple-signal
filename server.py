@@ -1304,7 +1304,7 @@ async def _settle_pending(user_id: str, session: BrokerSession) -> None:
         **account_scope,
         "$or": [
             {"result": {"$in": ["REJEITADO", "EXPIRADO"]}},
-            {"approval_status": {"$in": ["REJEITADO", "EXPIRADO"]},
+            {"approval_status": {"$in": ["REJEITADO", "EXPIRADO", "FALHA"]},
              "trade.order_id": {"$in": [None, ""]}},
         ],
     })
@@ -2207,7 +2207,7 @@ async def scan_state(user=Depends(get_current_user)):
     pending = await db.signals.count_documents({
         **session_query,
         "result": "PENDENTE",
-        "approval_status": {"$nin": ["REJEITADO", "EXPIRADO"]},
+        "approval_status": {"$nin": ["REJEITADO", "EXPIRADO", "FALHA"]},
     })
     total = wins + losses
 
@@ -2548,7 +2548,7 @@ async def signals_history(
         "user_id": user["id"],
         "session_id": state["session_id"],
         "result": {"$nin": ["REJEITADO", "FALHA", "DESCARTADO", "EXPIRADO"]},
-        "approval_status": {"$nin": ["REJEITADO", "EXPIRADO"]},
+        "approval_status": {"$nin": ["REJEITADO", "EXPIRADO", "FALHA"]},
     }
     stats_cursor = db.signals.find(query, {"_id": 0}).sort("ts", DESCENDING)
     all_session_items = await stats_cursor.to_list(length=5000)
@@ -2582,7 +2582,7 @@ async def signals_sessions(
         {"$match": {
             "user_id": user["id"], "session_id": {"$exists": True},
             "result": {"$nin": ["REJEITADO", "FALHA", "DESCARTADO", "EXPIRADO"]},
-            "approval_status": {"$nin": ["REJEITADO", "EXPIRADO"]},
+            "approval_status": {"$nin": ["REJEITADO", "EXPIRADO", "FALHA"]},
         }},
         {
             "$group": {
@@ -2628,7 +2628,7 @@ async def signals_archive(
         "user_id": user["id"],
         "session_id": {"$exists": True},
         "result": {"$nin": ["REJEITADO", "FALHA", "DESCARTADO", "EXPIRADO"]},
-        "approval_status": {"$nin": ["REJEITADO", "EXPIRADO"]},
+        "approval_status": {"$nin": ["REJEITADO", "EXPIRADO", "FALHA"]},
     }
 
     if session_id:
