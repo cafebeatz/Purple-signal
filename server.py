@@ -2394,6 +2394,56 @@ def _assistant_strategy_findings(intent: dict, indicators: dict, candles: list[d
     return findings
 
 
+
+def _assistant_requested_strategy_pass(intent: dict, indicators: dict, direction: str) -> tuple[bool, str]:
+    """Exige confirmação dos indicadores explicitamente solicitados, sem afrouxar o motor."""
+    if direction not in {"CALL", "PUT"}:
+        return False, "A estratégia não definiu uma direção de compra ou venda."
+    modules = set(intent.get("modules") or [])
+    if intent.get("mode") == "COMPLETA":
+        return True, "A análise completa será validada pelo motor principal."
+
+    up = direction == "CALL"
+    expected = "UP" if up else "DOWN"
+    if "rsi" in modules and "kdj" in modules:
+        aligned = bool(
+            indicators.get("rsi_kdj_bullish_alignment" if up else "rsi_kdj_bearish_alignment")
+            or indicators.get("rsi_kdj_directional_priority")
+            or indicators.get("rsi_kdj_j_cross_priority")
+        )
+        if not aligned:
+            return False, "RSI e KDJ não confirmaram alinhamento conjunto para a direção encontrada."
+    else:
+        if "rsi" in modules:
+            rsi_ok = (
+                str(indicators.get("rsi_direction") or "").upper() == expected
+                or bool(indicators.get("rsi_oversold_trigger" if up else "rsi_overbought_trigger"))
+                or bool(indicators.get("rsi_extreme_call_trigger" if up else "rsi_extreme_put_trigger"))
+            )
+            if not rsi_ok:
+                return False, "O RSI solicitado não confirmou a direção da entrada."
+        if "kdj" in modules:
+            kdj_direction = str(indicators.get("kdj_fast_direction") or "").upper()
+            kdj_slow = str(indicators.get("kdj_direction") or "").upper()
+            kdj_ok = (
+                kdj_direction == expected
+                or kdj_slow == direction
+                or bool(indicators.get("kdj_cross_up" if up else "kdj_cross_down"))
+                or bool(indicators.get("kdj_j_cross_up_k_and_d" if up else "kdj_j_cross_down_k_and_d"))
+            )
+            if not kdj_ok:
+                return False, "O KDJ solicitado não confirmou a direção da entrada."
+
+    if "reversao" in modules:
+        reversal_ok = (
+            str(indicators.get("reversal_alert_status") or "").upper() == "CONFIRMED"
+            and str(indicators.get("reversal_alert_direction") or "").upper() == direction
+        )
+        if not reversal_ok:
+            return False, "O alerta de reversão ainda não está confirmado na direção encontrada."
+    return True, "Todos os indicadores explicitamente solicitados confirmaram a direção."
+
+
 # ---------------------------------------------------------------------------
 # Assistente conversacional: consulta pontual ao motor de estratégia
 # ---------------------------------------------------------------------------
@@ -2404,7 +2454,7 @@ async def assistant_scan(
     request_text: str = Query(default="", alias="request", max_length=500),
     user=Depends(get_current_user),
 ):
-    """Interpreta a estratégia pedida e consulta os módulos reais do motor, sem criar atalho de execução."""
+    """Interpreta o pedido, valida os critérios e encaminha pelo executor oficial."""
     user_id = user["id"]
     session = _BROKER_SESSIONS.get(user_id)
     if not session or not session.connected:
@@ -2423,18 +2473,21 @@ async def assistant_scan(
         )
 
     try:
-        candles = await get_candles(session, matched_asset, "M1", count=120)
+        fetched_candles = await get_candles(session, matched_asset, "M1", count=120)
     except Exception as exc:
         logger.exception("Falha na varredura conversacional do ativo %s", matched_asset)
         raise HTTPException(status_code=502, detail=f"Não foi possível consultar candles: {str(exc)[:160]}")
 
-    if not candles:
+    if not fetched_candles:
         raise HTTPException(status_code=502, detail="A corretora não retornou candles para esse ativo.")
 
-    # Reproduz o critério do scanner: a análise usa somente candles M1 fechados.
+    state = _state(user_id)
+    # Guarda os candles recém-consultados da corretora para a revalidação final
+    # exigida pelo fluxo semiautomático de confirmação.
+    state.setdefault("live_candles", {})[matched_asset] = fetched_candles
     now_ts = int(utc_now().timestamp())
     candles = [
-        candle for candle in candles
+        candle for candle in fetched_candles
         if int(candle.get("ts", 0)) > 0
         and int(candle.get("ts", 0)) + TIMEFRAME_SECONDS["M1"] <= now_ts
     ]
@@ -2444,13 +2497,118 @@ async def assistant_scan(
     quality = score_asset(candles)
     analysis = _analyze_last_three_closed(candles) if quality.get("qualified") else {
         "ready": False, "direction": "NEUTRO", "confidence": 0, "indicators": {},
+        "entry_confirmed": False,
     }
     indicators = analysis.get("indicators") or {}
     intent = _assistant_strategy_intent(request_text)
+    direction = str(analysis.get("direction") or "NEUTRO").upper()
+    requested_passed, requested_reason = _assistant_requested_strategy_pass(intent, indicators, direction)
+    min_confidence = float(state.get("min_confidence") or 60)
+    motor_confirmed = bool(
+        quality.get("qualified")
+        and analysis.get("ready")
+        and analysis.get("entry_confirmed")
+        and direction in {"CALL", "PUT"}
+        and float(analysis.get("confidence") or 0) >= min_confidence
+    )
+    execution_ready = bool(motor_confirmed and requested_passed)
+    execution = {
+        "mode": "MANUAL" if not state.get("running") and not state.get("auto_trade") else
+                "AUTOMATICO" if state.get("auto_trade") else "SEMIAUTOMATICO",
+        "status": "ANALISE_ONLY",
+        "message": "Análise concluída; nenhuma ordem foi enviada.",
+        "signal_id": None,
+        "order_id": None,
+    }
+
+    if execution_ready and not state.get("paused"):
+        best = {
+            "asset": matched_asset,
+            "market_type": market_type_for_asset(matched_asset),
+            "direction": direction,
+            "confidence": float(analysis.get("confidence") or 0),
+            "price": float(candles[-1].get("close") or 0),
+            "candle_ts": int(candles[-1].get("ts") or 0),
+            "indicators": indicators,
+            "scanner_snapshot": {
+                "source": "PURPLE_AI_CHAT",
+                "requested_strategy": intent,
+                "requested_strategy_passed": True,
+            },
+        }
+        doc = _signal_doc(user_id, best, "M1", session, state)
+        doc["source"] = "PURPLE_AI_CHAT"
+        doc["requested_strategy"] = intent
+        doc["entry_review"] = {
+            **(doc.get("entry_review") or {}),
+            "status": "CONFIRMADO_PELO_PURPLE_AI",
+            "requested_strategy_reason": requested_reason,
+            "final_direction": direction,
+            "final_confirmation": indicators.get("final_entry_confirmation"),
+            "signal_candle_ts": int(candles[-1].get("ts") or 0),
+            "checked_candles": [int(c.get("ts") or 0) for c in candles[-3:]],
+        }
+
+        if state.get("auto_trade"):
+            if state.get("paused"):
+                execution.update({"status": "BLOQUEADO", "message": "Robô pausado; nenhuma ordem foi enviada."})
+            else:
+                doc["approval_status"] = "EXECUTANDO_REAVALIACAO"
+                doc["expires_at"] = (utc_now() + timedelta(seconds=TIMEFRAME_SECONDS["M1"])).isoformat()
+                await db.signals.insert_one(doc)
+                await _execute_revaluation_order(user_id, state, session, doc, doc["entry_review"])
+                saved = await db.signals.find_one({"id": doc["id"], "user_id": user_id}, {"_id": 0})
+                saved_trade = (saved or {}).get("trade") or {}
+                saved_status = str((saved or {}).get("approval_status") or "FALHA")
+                execution.update({
+                    "status": saved_status,
+                    "signal_id": doc["id"],
+                    "order_id": saved_trade.get("order_id"),
+                    "message": (
+                        "Ordem aceita pela corretora." if saved_status == "AUTOMATICO_ENVIADO"
+                        else str(saved_trade.get("error") or (saved or {}).get("entry_review", {}).get("error")
+                                 or "A execução foi bloqueada pelo executor oficial.")
+                    ),
+                })
+        elif state.get("running"):
+            # O semiautomático cria uma aprovação; a rota de confirmação existente
+            # revalida novamente os candles antes de chamar o mesmo executor.
+            doc["approval_status"] = "AGUARDANDO_CONFIRMACAO"
+            doc["entry_preparation"] = {
+                "status": "PREPARADA",
+                "seconds_before_close": 0,
+                "prepared_at": iso_now(),
+                "reason": "PURPLE AI confirmou os critérios solicitados; aguardando autorização do operador.",
+            }
+            doc["expires_at"] = (utc_now() + timedelta(seconds=TIMEFRAME_SECONDS["M1"])).isoformat()
+            await db.signals.insert_one(doc)
+            execution.update({
+                "status": "AGUARDANDO_CONFIRMACAO",
+                "signal_id": doc["id"],
+                "message": "Oportunidade confirmada; aguardando sua aprovação no painel de sinais.",
+            })
+        else:
+            execution.update({
+                "status": "ANALISE_ONLY",
+                "message": "Modo manual: oportunidade identificada, mas nenhuma ordem ou aprovação automática foi criada.",
+            })
+    elif not execution_ready:
+        execution.update({
+            "status": "CRITERIOS_NAO_ATINGIDOS",
+            "message": (
+                requested_reason if not requested_passed
+                else "O motor principal, a qualidade, a confiança mínima ou a confirmação final ainda não aprovaram a entrada."
+            ),
+        })
+    elif state.get("paused"):
+        execution.update({"status": "BLOQUEADO", "message": "Robô pausado; nenhuma ordem foi enviada."})
+
     return {
         "asset": matched_asset,
         "interpreted_strategy": intent,
         "strategy_findings": _assistant_strategy_findings(intent, indicators, candles),
+        "requested_strategy_passed": bool(requested_passed),
+        "requested_strategy_reason": requested_reason,
         "requested_asset": asset.upper(),
         "broker": session.broker,
         "account_type": session.account_type,
@@ -2458,7 +2616,7 @@ async def assistant_scan(
         "candles_analyzed": len(candles),
         "qualified": bool(quality.get("qualified")),
         "quality_reason": quality.get("reason"),
-        "direction": str(analysis.get("direction") or "NEUTRO").upper(),
+        "direction": direction,
         "candidate_direction": str(analysis.get("candidate_direction") or indicators.get("candidate_direction") or "NEUTRO").upper(),
         "ready": bool(analysis.get("ready")),
         "entry_confirmed": bool(analysis.get("entry_confirmed")),
@@ -2466,14 +2624,17 @@ async def assistant_scan(
         "candidate_stage": indicators.get("candidate_stage"),
         "indicators": {
             key: indicators.get(key) for key in (
-                "rsi", "rsi_direction", "kdj_k", "kdj_d", "kdj_j",
-                "kdj_fast_direction", "ema9", "ema20",
-                "rsi_kdj_j_cross_priority", "final_entry_confirmation",
+                "rsi", "rsi_direction", "rsi_status", "rsi_kdj_bullish_alignment",
+                "rsi_kdj_bearish_alignment", "kdj_k", "kdj_d", "kdj_j",
+                "kdj_direction", "kdj_fast_direction", "ema9", "ema20",
+                "rsi_kdj_j_cross_priority", "reversal_alert_status",
+                "reversal_alert_direction", "final_entry_confirmation",
                 "final_entry_confirmation_reason",
             ) if key in indicators
         },
         "three_candle_check": analysis.get("three_candle_check") or indicators.get("three_candle_check"),
-        "orders_sent": False,
+        "execution": execution,
+        "orders_sent": bool(execution.get("order_id")),
         "source": "candles da corretora conectada",
     }
 
