@@ -2264,6 +2264,11 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         and np.isfinite(rsi_ma_previous)
         and rsi_ma_value > rsi_ma_previous
     )
+    rsi_ma_falling = bool(
+        np.isfinite(rsi_ma_value)
+        and np.isfinite(rsi_ma_previous)
+        and rsi_ma_value < rsi_ma_previous
+    )
     rsi_near_oversold = bool(20.0 <= rsi_value <= 28.0)
     rsi_near_oversold_falling = bool(rsi_near_oversold and rsi_falling)
     rsi_near_oversold_rising = bool(rsi_near_oversold and rsi_rising)
@@ -2318,10 +2323,20 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     rsi_50_call_aligned = bool(
         rsi_at_50_zone and kdj_oversold and kdj_flow_bull and rsi_ma_rising
     )
+    # Na faixa de 50, K descendente + média do RSI descendente indica pressão
+    # vendedora de curto prazo, mesmo que a tendência maior ainda seja de alta.
+    rsi_50_put_aligned = bool(
+        rsi_at_50_zone and kdj_flow_bear and rsi_ma_falling
+    )
     rsi_bull = bool(
         rsi_50_call_aligned
         if rsi_at_50_zone
         else ((rsi_value < 49.5 and rsi_rising) or (rsi_value <= 10.0 and rsi_rising))
+    )
+    rsi_bear = bool(
+        rsi_50_put_aligned
+        if rsi_at_50_zone
+        else ((rsi_value > 50.5 and rsi_falling) or (rsi_value >= 90.0 and rsi_falling))
     )
 
     confirms_for = {
@@ -2966,6 +2981,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         "rsi_ma": round(rsi_ma_value, 2) if np.isfinite(rsi_ma_value) else None,
         "rsi_ma_direction": "UP" if rsi_ma_rising else "DOWN",
         "rsi_50_call_aligned": bool(rsi_50_call_aligned),
+        "rsi_50_put_aligned": bool(rsi_50_put_aligned),
         "rsi_status": (
             "SOBRECOMPRA" if rsi_value >= 90 else
             "SOBREVENDA" if rsi_value <= 10 else
