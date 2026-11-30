@@ -1233,7 +1233,7 @@ def analyze_candles(candles: list[dict]) -> dict:
         "reversal_alert_direction": reversal_alert_direction,
         "reversal_alert_status": (
             "CONFIRMED" if reversal_alert_confirmed
-            else "WAIT" if reversal_alert_active else "INACTIVE"
+            else "WAIT_NEXT_CANDLE" if reversal_alert_active else "INACTIVE"
         ),
         "reversal_alert_confirmations": int(reversal_alert_confirmations),
         "reversal_alert_evidence": reversal_alert_evidence,
@@ -2537,16 +2537,40 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     # Reversão direcional: avalia CALL e PUT em paralelo, sem exigir que
     # todos os filtros coincidam. RSI, KDJ, pilha EMA, preço/estrutura e
     # fluxo/volume são evidências; o fluxo OHLCV é estimado, não book real.
-    kdj_reversal_put = bool(
-        k_now < k_previous and (k_now <= d_now or k_previous >= d_previous)
-    )
-    kdj_reversal_call = bool(
-        k_now > k_previous and (k_now >= d_now or k_previous <= d_previous)
-    )
-    rsi_reversal_put = bool((85.0 <= rsi_value <= 90.0) or rsi_value < 50.0)
-    rsi_reversal_call = bool(rsi_value <= 15.0 or rsi_value > 50.0)
+    # Cruzamento real de K sobre D: não basta K apenas estar caindo/subindo.
+    kdj_reversal_put = bool(k_previous >= d_previous and k_now < d_now)
+    kdj_reversal_call = bool(k_previous <= d_previous and k_now > d_now)
+    # Extremos RSI definidos para esta estratégia: sobrecompra >= 90,
+    # sobrevenda <= 10. Valores apenas acima/abaixo de 50 não são gatilhos.
+    rsi_reversal_put = bool(rsi_value >= 90.0)
+    rsi_reversal_call = bool(rsi_value <= 10.0)
     ema_stack_bull = bool(ma9_value > ma21_value > ma100_value)
     ema_stack_bear = bool(ma9_value < ma21_value < ma100_value)
+
+    # A reversão é disparada no candle anterior (RSI extremo + cruzamento K/D)
+    # e só é confirmada pelo candle seguinte, fechado na direção contrária.
+    rsi_overbought_trigger_previous = bool(rsi_previous >= 90.0)
+    rsi_oversold_trigger_previous = bool(rsi_previous <= 10.0)
+    k_before_previous = float(k.iloc[i - 2])
+    d_before_previous = float(d.iloc[i - 2])
+    kdj_cross_down_previous = bool(
+        k_before_previous >= d_before_previous and k_previous < d_previous
+    )
+    kdj_cross_up_previous = bool(
+        k_before_previous <= d_before_previous and k_previous > d_previous
+    )
+    ema_stack_bull_previous = bool(
+        float(ma9.iloc[ip]) > float(ma21.iloc[ip]) > float(ma100.iloc[ip])
+    )
+    ema_stack_bear_previous = bool(
+        float(ma9.iloc[ip]) < float(ma21.iloc[ip]) < float(ma100.iloc[ip])
+    )
+    next_candle_confirms_put = bool(
+        last_close < last_open and last_close < previous_price
+    )
+    next_candle_confirms_call = bool(
+        last_close > last_open and last_close > previous_price
+    )
 
     structure_tolerance = max(atr_value * 0.65, abs(price) * 0.0001)
     last_swing_high = float(market_structure["last_swing_high"])
@@ -2641,24 +2665,36 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         and (bullish_flow_evidence or bullish_volume_evidence)
     )
     reversal_alert_active = bool(
-        (ema_stack_bull and rsi_reversal_put and kdj_reversal_put)
-        or (ema_stack_bear and rsi_reversal_call and kdj_reversal_call)
+        (ema_stack_bull_previous and rsi_overbought_trigger_previous and kdj_cross_down_previous)
+        or (ema_stack_bear_previous and rsi_oversold_trigger_previous and kdj_cross_up_previous)
     )
     reversal_alert_direction = (
-        "PUT" if ema_stack_bull and rsi_reversal_put and kdj_reversal_put
-        else "CALL" if ema_stack_bear and rsi_reversal_call and kdj_reversal_call
+        "PUT" if ema_stack_bull_previous and rsi_overbought_trigger_previous and kdj_cross_down_previous
+        else "CALL" if ema_stack_bear_previous and rsi_oversold_trigger_previous and kdj_cross_up_previous
         else "NEUTRO"
     )
     reversal_alert_confirmed = bool(
-        (reversal_alert_direction == "PUT" and reversal_put)
-        or (reversal_alert_direction == "CALL" and reversal_call)
+        (reversal_alert_direction == "PUT" and next_candle_confirms_put)
+        or (reversal_alert_direction == "CALL" and next_candle_confirms_call)
     )
+    if reversal_alert_confirmed and reversal_alert_direction == "PUT":
+        reversal_put = True
+    elif reversal_alert_confirmed and reversal_alert_direction == "CALL":
+        reversal_call = True
 
     mean_reversion_direction = "NEUTRO"
     mean_reversion_confirmations = 0
     signal_mode = "NONE"
     entry_conflict = bool((flow_call and reversal_put) or (flow_put and reversal_call))
-    if flow_call and not reversal_put:
+    if reversal_alert_confirmed:
+        direction = reversal_alert_direction
+        signal_mode = "DIRECTIONAL_REVERSAL_ALERT"
+        mean_reversion_direction = reversal_alert_direction
+        confirm_count = (
+            reversal_put_confirmations if reversal_alert_direction == "PUT"
+            else reversal_call_confirmations
+        )
+    elif flow_call and not reversal_put:
         direction = "CALL"
         signal_mode = "FLOW"
         confirm_count = flow_call_confirmations
@@ -2811,9 +2847,9 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
 
     # Alerta ainda não confirmado é informativo: não bloqueia o scanner nem
     # apaga o candidato principal. Quando a reversão confirma, ela prevalece.
-    if entry_conflict and not (reversal_put or reversal_call):
-        entry_filter_reasons.append("CONFLITO_ENTRE_FLUXO_E_REVERSAO")
     entry_context_warnings = []
+    if entry_conflict and not (reversal_put or reversal_call):
+        entry_context_warnings.append("CONFLITO_ENTRE_FLUXO_E_REVERSAO_PONTUADO")
     if reversal_alert_active:
         entry_context_warnings.append(
             "ALERTA_DIRECIONAL_POSSIVEL_REVERSAO_" + reversal_alert_direction
@@ -2908,25 +2944,12 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
 
 
         if opposing_force_detected:
-            resumed_in_candidate_direction = bool(
-                last_candle_direction == direction
-                and candle_body_ratio >= 0.15
-                and aligned_strength >= opposing_strength + 5
-                and candle_strength_direction == direction
-            )
-            if resumed_in_candidate_direction:
-                final_confirmation_status = "CONFIRMED_AFTER_OPPOSING_FORCE"
-                final_confirmation_reason = (
-                    "RETOMADA_CONFIRMADA_NO_CANDLE_FECHADO"
-                )
-                final_confirmation_passed = True
-            else:
-                final_confirmation_status = "WAIT"
-                final_confirmation_reason = (
-                    "FORCA_CONTRARIA_AGUARDANDO_FECHAMENTO_E_RETOMADA"
-                )
-                final_confirmation_passed = False
-                entry_filter_reasons.append("CONFIRMACAO_FINAL_AGUARDANDO_VELA")
+            # Força oposta reduz a confiança e aparece como aviso; não é trava.
+            brain_score = max(0, brain_score - 8)
+            entry_context_warnings.append("FORCA_CONTRARIA_PONTUADA")
+            final_confirmation_status = "APPROVED"
+            final_confirmation_reason = "FORCA_CONTRARIA_PONTUADA_SEM_BLOQUEIO"
+            final_confirmation_passed = True
         elif direction != "NEUTRO":
             final_confirmation_status = "APPROVED"
             final_confirmation_reason = "SEM_CONFLITO_DE_FORCA_CONTRARIA"
@@ -2974,7 +2997,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     )
 
     indicators = {
-        "strategy_version": "V6_SOFT_STRENGTH_SCORING",
+        "strategy_version": "V9_RSI90_10_KDJ_CROSS_NEXT_CANDLE",
         "price_action_pattern": advanced_structure["price_action_pattern"],
         "price_action_direction": advanced_structure["price_action_direction"],
         "bos_choch": advanced_structure["bos_choch"],
@@ -3135,6 +3158,12 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         "reversal_call_confirmations": int(reversal_call_confirmations),
         "reversal_put_confirmations": int(reversal_put_confirmations),
         "reversal_alert_active": bool(reversal_alert_active),
+        "rsi_overbought_trigger_previous": rsi_overbought_trigger_previous,
+        "rsi_oversold_trigger_previous": rsi_oversold_trigger_previous,
+        "kdj_cross_down_previous": kdj_cross_down_previous,
+        "kdj_cross_up_previous": kdj_cross_up_previous,
+        "next_candle_confirms_put": next_candle_confirms_put,
+        "next_candle_confirms_call": next_candle_confirms_call,
         "reversal_alert_direction": reversal_alert_direction,
         "reversal_alert_status": (
             "CONFIRMED" if reversal_alert_confirmed
@@ -3197,14 +3226,14 @@ def analyze_candles(candles: list[dict]) -> dict:
         return result
 
     indicators = dict(result.get("indicators") or {})
-    indicators["strategy_version"] = "V8_RSI_KDJ_NEXT_CANDLE_REVERSAL"
+    indicators["strategy_version"] = "V9_RSI90_10_KDJ_CROSS_NEXT_CANDLE"
     indicators["candidate_discovery_active"] = True
     indicators["entry_authorization_separate"] = True
     indicators["primary_strategy"] = "FLOW_CONTEXT_WITH_EMA_SPREAD_AND_CANDLE_STRENGTH"
     indicators["soft_strength_scoring_active"] = True
     indicators["ema_is_confirmation_not_direction_gate"] = True
     indicators["macd_is_entry_confirmation"] = False
-    indicators["legacy_filters_active"] = False
+    indicators["legacy_filters_active"] = True
     indicators["rsi_kdj_next_candle_reversal"] = True
     indicators["other_indicators_are_confirmation_only"] = True
     indicators["entry_filter_reasons"] = list(
