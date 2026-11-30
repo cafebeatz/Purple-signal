@@ -242,8 +242,8 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
           <label>Etapas Soros<select id="soros-steps" class="field mt-1"><option value="1">Soros 1</option><option value="2">Soros 2</option><option value="3">Soros 3</option></select></label>
         </div>
         <div class="ps-action-grid">
-          <button id="scan-start" class="btn btn-primary" type="button" disabled><i data-lucide="scan-search"></i> INICIAR SCANNER</button>
-          <button id="market-refresh" class="btn btn-secondary" type="button" disabled><i data-lucide="refresh-cw"></i> ATUALIZAR MERCADO</button>
+          <button id="scan-start" class="btn btn-primary" type="button" disabled><i data-lucide="power"></i> LIGAR SCANNER</button>
+          <button id="market-refresh" class="btn btn-secondary" type="button" disabled><i data-lucide="refresh-cw"></i> VARREDURA DE MERCADO</button>
           <button id="scan-stop" class="btn btn-danger hidden" type="button"><i data-lucide="square"></i> Parar scanner</button>
           <button id="robot-start" class="btn btn-auto" type="button" disabled><i data-lucide="play"></i> Ativar Semiautomático</button>
           <button id="robot-pause" class="btn btn-secondary" type="button" disabled><i data-lucide="pause"></i> Pausar</button>
@@ -442,11 +442,11 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
   $('market-refresh').addEventListener('click',async()=>{
     const button=$('market-refresh');
     button.disabled=true;
-    $('scan-message').textContent='Consultando novamente os ativos disponíveis na corretora...';
+    $('scan-message').textContent='Executando varredura de mercado: consultando novamente os ativos disponíveis na corretora...';
     try{
       const result=await api('/broker/refresh-assets',{method:'POST'});
       $('scan-message').textContent='Mercado atualizado: '+result.total+' ativos · '+result.open+' mercado aberto · '+result.otc+' OTC · '+result.crypto+' cripto.';
-      toast('Lista de ativos atualizada pela corretora.');
+      toast('Varredura de mercado concluída: lista de ativos atualizada pela corretora.');
       await refreshScan();
     }catch(err){
       $('scan-message').textContent='Falha ao atualizar o mercado: '+err.message;
@@ -495,22 +495,35 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
   $('progression-mode').addEventListener('change',()=>{$('soros-steps').disabled=$('progression-mode').value!=='soros'});
   $('soros-steps').disabled=$('progression-mode').value!=='soros';
   $('scan-start').addEventListener('click',async()=>{
+    const button=$('scan-start');
+    button.disabled=true;
     try{
-      await saveConfig();
-      const result=await api('/scan/start',{method:'POST',body:JSON.stringify({
-        timeframe:$('timeframe').value,min_confidence:Number($('confidence').value),auto_trade:false,amount:Number($('robot-amount').value),target_gain:Number($('target-gain').value),max_loss:Number($('max-loss').value),progression_mode:$('progression-mode').value,soros_steps:Number($('soros-steps').value)
-      })});
-      scanning=true;activeRobotMode='semi';$('robot-mode').value='semi';updateScanUI();updateRobotUI();$('scan-message').textContent=result.message||'Scanner iniciado pelo servidor.';toast('Scanner iniciado em modo semiautomático.');
-      await refreshScan();
-    }catch(err){$('scan-message').textContent=err.message;toast('Não foi possível iniciar: '+err.message)}
+      if(scanning){
+        const result=await api('/scan/stop',{method:'POST'});
+        scanning=false;robotActive=false;robotPaused=false;activeRobotMode=null;closeApprovalModal();
+        $('scan-message').textContent=result.message||'Scanner desligado.';
+        toast('Scanner desligado. Ordens já abertas não são encerradas por este comando.');
+      }else{
+        await saveConfig();
+        const result=await api('/scan/start',{method:'POST',body:JSON.stringify({
+          timeframe:$('timeframe').value,min_confidence:Number($('confidence').value),auto_trade:false,amount:Number($('robot-amount').value),target_gain:Number($('target-gain').value),max_loss:Number($('max-loss').value),progression_mode:$('progression-mode').value,soros_steps:Number($('soros-steps').value)
+        })});
+        scanning=true;robotActive=false;robotPaused=false;activeRobotMode='semi';$('robot-mode').value='semi';
+        $('scan-message').textContent=result.message||'Scanner ligado pelo servidor.';
+        toast('Scanner ligado em modo semiautomático.');
+        await refreshScan();
+      }
+      updateScanUI();updateRobotUI();
+    }catch(err){$('scan-message').textContent=err.message;toast('Não foi possível alterar o scanner: '+err.message)}
+    finally{button.disabled=!brokerConnected}
   });
-  $('scan-stop').addEventListener('click',async()=>{
-    try{const result=await api('/scan/stop',{method:'POST'});scanning=false;activeRobotMode=null;closeApprovalModal();updateScanUI();updateRobotUI();$('scan-message').textContent=result.message||'Scanner parado pelo servidor.';toast('Scanner parado.')}
-    catch(err){$('scan-message').textContent=err.message}
-  });
+  $('scan-stop').classList.add('hidden');
   function updateScanUI(){
-    $('scan-start').classList.toggle('hidden',scanning);$('scan-stop').classList.toggle('hidden',!scanning);
-    $('scan-start').disabled=!brokerConnected||scanning;
+    const button=$('scan-start');
+    button.innerHTML=scanning?'<i data-lucide="power-off"></i> DESLIGAR SCANNER':'<i data-lucide="power"></i> LIGAR SCANNER';
+    button.disabled=!brokerConnected;
+    $('scan-stop').classList.add('hidden');
+    if(window.lucide)lucide.createIcons();
   }
   function normalizeRanking(data){
     if(Array.isArray(data))return data;
