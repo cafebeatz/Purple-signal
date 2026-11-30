@@ -2546,16 +2546,19 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     flow_call = flow_call_confirmations >= 3
     flow_put = flow_put_confirmations >= 3
 
-    # Reversão antecipada: KDJ vira primeiro; RSI cruza 45/55;
-    # EMA9 ainda preserva a ordem anterior; estrutura confirma a região.
+    # Reversão direcional: avalia CALL e PUT em paralelo, sem exigir que
+    # todos os filtros coincidam. RSI, KDJ, pilha EMA, preço/estrutura e
+    # fluxo/volume são evidências; o fluxo OHLCV é estimado, não book real.
     kdj_reversal_put = bool(
         k_now < k_previous and (k_now <= d_now or k_previous >= d_previous)
     )
     kdj_reversal_call = bool(
         k_now > k_previous and (k_now >= d_now or k_previous <= d_previous)
     )
-    rsi_reversal_put = bool(rsi_previous >= 45 and rsi_value < 45)
-    rsi_reversal_call = bool(rsi_previous <= 55 and rsi_value > 55)
+    rsi_reversal_put = bool((85.0 <= rsi_value <= 90.0) or rsi_value < 50.0)
+    rsi_reversal_call = bool(rsi_value <= 15.0 or rsi_value > 50.0)
+    ema_stack_bull = bool(ma9_value > ma21_value > ma100_value)
+    ema_stack_bear = bool(ma9_value < ma21_value < ma100_value)
 
     structure_tolerance = max(atr_value * 0.65, abs(price) * 0.0001)
     last_swing_high = float(market_structure["last_swing_high"])
@@ -2568,22 +2571,100 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         last_swing_low > 0
         and -structure_tolerance <= price - last_swing_low <= structure_tolerance
     )
+    last_three = df.tail(3)
+    bearish_sequence = bool(
+        len(last_three) == 3
+        and int((last_three.close < last_three.open).sum()) >= 2
+    )
+    bullish_sequence = bool(
+        len(last_three) == 3
+        and int((last_three.close > last_three.open).sum()) >= 2
+    )
+    bearish_price_evidence = bool(bearish_reversal_candle or bearish_sequence)
+    bullish_price_evidence = bool(bullish_reversal_candle or bullish_sequence)
+    bearish_structure_evidence = bool(
+        near_resistance or market_structure["lower_high"]
+        or market_structure["lower_low"]
+        or market_structure["direction"] == "PUT"
+    )
+    bullish_structure_evidence = bool(
+        near_support or market_structure["higher_low"]
+        or market_structure["higher_high"]
+        or market_structure["direction"] == "CALL"
+    )
+    bearish_flow_evidence = bool(
+        flow_direction == "PUT" or flow <= -0.08
+        or flow_data["market_flow"] <= -0.08
+    )
+    bullish_flow_evidence = bool(
+        flow_direction == "CALL" or flow >= 0.08
+        or flow_data["market_flow"] >= 0.08
+    )
+    bearish_volume_evidence = bool(
+        flow_data["volume_available"]
+        and (
+            flow_data["candle_volume_flow"] <= -0.08
+            or flow_data["market_volume_flow"] <= -0.08
+        )
+    )
+    bullish_volume_evidence = bool(
+        flow_data["volume_available"]
+        and (
+            flow_data["candle_volume_flow"] >= 0.08
+            or flow_data["market_volume_flow"] >= 0.08
+        )
+    )
+
     reversal_put_conditions = {
-        "kdj_fast_turn_down": kdj_reversal_put,
-        "rsi_cross_below_45": rsi_reversal_put,
-        "ema9_still_above_ema21": bool(ma9_value > ma21_value),
-        "resistance_or_lower_high": bool(near_resistance or market_structure["lower_high"]),
+        "kdj_turn_down": kdj_reversal_put,
+        "rsi_85_90_or_below_50": rsi_reversal_put,
+        "ema9_21_100_bull_stack": ema_stack_bull,
+        "bearish_price_or_structure": bool(
+            bearish_price_evidence or bearish_structure_evidence
+        ),
+        "bearish_flow_or_volume": bool(
+            bearish_flow_evidence or bearish_volume_evidence
+        ),
     }
     reversal_call_conditions = {
-        "kdj_fast_turn_up": kdj_reversal_call,
-        "rsi_cross_above_55": rsi_reversal_call,
-        "ema9_still_below_ema21": bool(ma9_value < ma21_value),
-        "support_or_higher_low": bool(near_support or market_structure["higher_low"]),
+        "kdj_turn_up": kdj_reversal_call,
+        "rsi_oversold_or_above_50": rsi_reversal_call,
+        "ema9_21_100_bear_stack": ema_stack_bear,
+        "bullish_price_or_structure": bool(
+            bullish_price_evidence or bullish_structure_evidence
+        ),
+        "bullish_flow_or_volume": bool(
+            bullish_flow_evidence or bullish_volume_evidence
+        ),
     }
     reversal_put_confirmations = sum(reversal_put_conditions.values())
     reversal_call_confirmations = sum(reversal_call_conditions.values())
-    reversal_put = reversal_put_confirmations == 4
-    reversal_call = reversal_call_confirmations == 4
+    # 3 de 5, com KDJ + evidência de preço/estrutura + fluxo/volume.
+    reversal_put = bool(
+        reversal_put_confirmations >= 3
+        and kdj_reversal_put
+        and (bearish_price_evidence or bearish_structure_evidence)
+        and (bearish_flow_evidence or bearish_volume_evidence)
+    )
+    reversal_call = bool(
+        reversal_call_confirmations >= 3
+        and kdj_reversal_call
+        and (bullish_price_evidence or bullish_structure_evidence)
+        and (bullish_flow_evidence or bullish_volume_evidence)
+    )
+    reversal_alert_active = bool(
+        (ema_stack_bull and rsi_reversal_put and kdj_reversal_put)
+        or (ema_stack_bear and rsi_reversal_call and kdj_reversal_call)
+    )
+    reversal_alert_direction = (
+        "PUT" if ema_stack_bull and rsi_reversal_put and kdj_reversal_put
+        else "CALL" if ema_stack_bear and rsi_reversal_call and kdj_reversal_call
+        else "NEUTRO"
+    )
+    reversal_alert_confirmed = bool(
+        (reversal_alert_direction == "PUT" and reversal_put)
+        or (reversal_alert_direction == "CALL" and reversal_call)
+    )
 
     mean_reversion_direction = "NEUTRO"
     mean_reversion_confirmations = 0
@@ -2692,15 +2773,17 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         brain_score = max(0, min(97, brain_score))
 
     entry_filter_reasons = []
-    if reversal_alert_active and not reversal_alert_confirmed:
-        entry_filter_reasons.append("ALERTA_REVERSAO_AGUARDANDO_FLUXO_E_FORCA_DA_VELA")
-    if entry_conflict:
+    # Alerta ainda não confirmado é informativo: não bloqueia o scanner nem
+    # apaga o candidato principal. Quando a reversão confirma, ela prevalece.
+    if entry_conflict and not (reversal_put or reversal_call):
         entry_filter_reasons.append("CONFLITO_ENTRE_FLUXO_E_REVERSAO")
     entry_context_warnings = []
     if reversal_alert_active:
         entry_context_warnings.append(
             "ALERTA_DIRECIONAL_POSSIVEL_REVERSAO_" + reversal_alert_direction
         )
+        if not reversal_alert_confirmed:
+            entry_context_warnings.append("ALERTA_AGUARDANDO_CONFIRMacao_PRECO_FLUXO")
     if direction != "NEUTRO":
         if market_structure["direction"] not in ("NEUTRO", direction):
             entry_context_warnings.append("ESTRUTURA_CONTRARIA")
@@ -3001,6 +3084,22 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         "reversal_put_conditions": reversal_put_conditions,
         "reversal_call_confirmations": int(reversal_call_confirmations),
         "reversal_put_confirmations": int(reversal_put_confirmations),
+        "reversal_alert_active": bool(reversal_alert_active),
+        "reversal_alert_direction": reversal_alert_direction,
+        "reversal_alert_status": (
+            "CONFIRMED" if reversal_alert_confirmed
+            else "WAIT" if reversal_alert_active else "INACTIVE"
+        ),
+        "reversal_alert_confirmations": int(
+            reversal_put_confirmations if reversal_alert_direction == "PUT"
+            else reversal_call_confirmations if reversal_alert_direction == "CALL"
+            else 0
+        ),
+        "reversal_alert_evidence": (
+            reversal_put_conditions if reversal_alert_direction == "PUT"
+            else reversal_call_conditions if reversal_alert_direction == "CALL"
+            else {}
+        ),
         "reversal_near_support": bool(near_support),
         "reversal_near_resistance": bool(near_resistance),
         "mean_reversion_direction": mean_reversion_direction,
