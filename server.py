@@ -1680,16 +1680,16 @@ async def _scan_loop(user_id: str) -> None:
                                     else "AGUARDANDO_CONSENSO_2_DE_3" if not is_ready
                                     else "AGUARDANDO_DADOS"
                                 ),
-                                "scanner_score": float(scan_quality.get("score") or 0),
-                            "scanner_snapshot": {
-                                "qualified": bool(scan_quality.get("qualified")),
-                                "score": float(scan_quality.get("score") or 0),
-                                "direction_bias": str(scan_quality.get("direction_bias") or "NEUTRO"),
-                                "criteria": scan_quality.get("criteria") or {},
-                                "reason": str(scan_quality.get("reason") or ""),
-                                "source": "OHLCV_ESTIMADO",
-                            },
-                            **analysis,
+                                    "scanner_score": float(scan_quality.get("score") or 0),
+                                "scanner_snapshot": {
+                                    "qualified": bool(scan_quality.get("qualified")),
+                                    "score": float(scan_quality.get("score") or 0),
+                                    "direction_bias": str(scan_quality.get("direction_bias") or "NEUTRO"),
+                                    "criteria": scan_quality.get("criteria") or {},
+                                    "reason": str(scan_quality.get("reason") or ""),
+                                    "source": "OHLCV_ESTIMADO",
+                                },
+                                **analysis,
                             }
                             ranking_results.append(item)
                             if is_candidate:
