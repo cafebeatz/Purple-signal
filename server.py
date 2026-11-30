@@ -459,7 +459,9 @@ def _analyze_with_confirmed_momentum_reversal(candles: list[dict]) -> dict:
     opposite_score = indicators.get(opposite_score_key)
     if opposite_score is not None:
         try:
-            analysis["confidence"] = int(max(0, min(97, float(opposite_score))))
+            # candidate_score_* usa pesos pequenos (0–17); converte para a
+            # mesma escala percentual usada pelo limite de confiança do scanner.
+            analysis["confidence"] = int(max(0, min(88, 30 + float(opposite_score) * 4)))
         except (TypeError, ValueError):
             pass
 
