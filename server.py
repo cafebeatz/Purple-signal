@@ -2198,7 +2198,11 @@ async def scan_state(user=Depends(get_current_user)):
     }
     wins = await db.signals.count_documents({**session_query, "result": "WIN"})
     losses = await db.signals.count_documents({**session_query, "result": "LOSS"})
-    pending = await db.signals.count_documents({**session_query, "result": "PENDENTE"})
+    pending = await db.signals.count_documents({
+        **session_query,
+        "result": "PENDENTE",
+        "approval_status": {"$nin": ["REJEITADO", "EXPIRADO"]},
+    })
     total = wins + losses
 
     session = _BROKER_SESSIONS.get(user_id)
@@ -2543,9 +2547,8 @@ async def signals_history(
     stats_cursor = db.signals.find(query, {"_id": 0}).sort("ts", DESCENDING)
     all_session_items = await stats_cursor.to_list(length=5000)
 
-    # O histórico apresenta todos os sinais persistidos da sessão, não apenas
-    # ordens com order_id. Isso mantém visíveis falhas, bloqueios, rejeições,
-    # envios indeterminados e sinais ainda aguardando confirmação.
+    # O histórico contém operações válidas e sinais ativos; rejeições e expirações
+    # anteriores ao envio são excluídas no próprio filtro do banco.
     history_items = all_session_items
 
     # A fila de aprovação continua separada para preservar o fluxo semiautomático.
@@ -2619,6 +2622,7 @@ async def signals_archive(
         "user_id": user["id"],
         "session_id": {"$exists": True},
         "result": {"$nin": ["REJEITADO", "FALHA", "DESCARTADO", "EXPIRADO"]},
+        "approval_status": {"$nin": ["REJEITADO", "EXPIRADO"]},
     }
 
     if session_id:
