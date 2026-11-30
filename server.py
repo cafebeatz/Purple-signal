@@ -24,6 +24,7 @@ load_dotenv(ROOT_DIR / ".env")
 
 import asyncio
 import hmac
+import math
 import logging
 import os
 import re
