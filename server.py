@@ -2334,6 +2334,7 @@ async def reset_learning_brain(payload: SignalHistoryResetIn, user=Depends(get_c
     if payload.confirmation != "ZERAR APRENDIZAGEM":
         raise HTTPException(status_code=400, detail="Confirmação inválida.")
     deleted = await db.strategy_brain_events.delete_many({"user_id": user["id"]})
+    _QUANTUM_BRAIN_CACHE.pop(user["id"], None)
     return {
         "ok": True,
         "deleted_learning_events": deleted.deleted_count,
