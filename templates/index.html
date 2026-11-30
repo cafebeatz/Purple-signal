@@ -540,11 +540,11 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
     try{
       await saveConfig();
       const market=await api('/broker/refresh-assets',{method:'POST'});
-      $('scan-message').textContent='Ativos atualizados: '+market.total+' · consultando candles fechados M1 e aplicando estratégia CALL/PUT com consenso de 2 em 3 análises...';
+      $('scan-message').textContent='Ativos atualizados: '+market.total+' · procurando condições CALL/PUT e candidatos em formação; 2 de 3 análises identificam entrada...';
       const result=await api('/scan/start',{method:'POST',body:JSON.stringify({
         timeframe:'M1',min_confidence:Number($('confidence').value),auto_trade:false,amount:Number($('robot-amount').value),target_gain:Number($('target-gain').value),max_loss:Number($('max-loss').value),progression_mode:$('progression-mode').value,soros_steps:Number($('soros-steps').value)
       })});
-      scanning=true;activeRobotMode='semi';$('robot-mode').value='semi';updateScanUI();updateRobotUI();$('scan-message').textContent=result.message||'Varredura completa iniciada pelo servidor.';toast('Varredura completa iniciada: todos os ativos serão analisados em M1 com três candles fechados e consenso 2 de 3.');
+      scanning=true;activeRobotMode='semi';$('robot-mode').value='semi';updateScanUI();updateRobotUI();$('scan-message').textContent=result.message||'Varredura completa iniciada pelo servidor.';toast('Varredura completa iniciada: todos os ativos serão avaliados para CALL/PUT, incluindo condições em formação.');
       await refreshScan();
     }catch(err){$('scan-message').textContent=err.message;toast('Não foi possível executar a varredura: '+err.message)}
     finally{button.disabled=!brokerConnected||scanning}
