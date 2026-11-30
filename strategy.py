@@ -1250,7 +1250,8 @@ def analyze_candles(candles: list[dict]) -> dict:
         "reversal_alert_direction": reversal_alert_direction,
         "reversal_alert_status": (
             "CONFIRMED" if reversal_alert_confirmed
-            else "WAIT_NEXT_CANDLE" if reversal_alert_active
+            else "WAIT_NEXT_CANDLE" if reversal_alert_waiting_next_candle
+            else "NOT_CONFIRMED" if reversal_alert_active
             else "INACTIVE"
         ),
         "reversal_alert_evidence": reversal_alert_evidence,
