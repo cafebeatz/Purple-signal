@@ -437,13 +437,17 @@ def _analyze_last_three_closed(candles: list[dict]) -> dict:
         str(indicators.get("reversal_alert_status") or "").upper() == "CONFIRMED"
         and latest_direction in {"CALL", "PUT"}
     )
-    # Reversão prioritária RSI extremo + linha J cruzando K e D já está
-    # confirmada na leitura atual; não exigir consenso adicional de candles.
+    # O cruzamento conjunto RSI + linha J sobre K e D é um gatilho prioritário
+    # confirmado na leitura atual; não exige consenso 2-de-3 adicional.
+    rsi_kdj_j_priority = bool(
+        indicators.get("rsi_kdj_j_cross_priority")
+        and latest_direction in {"CALL", "PUT"}
+    )
     consensus_passed = bool(
         has_candidate
         and latest_direction == candidate_direction
         and ready_flags[-1]
-        and (len(matching) >= 2 or reversal_confirmed)
+        and (len(matching) >= 2 or reversal_confirmed or rsi_kdj_j_priority)
     )
 
     matching_confidences = [
