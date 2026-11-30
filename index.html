@@ -615,6 +615,7 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
         $('max-loss').value=s.max_loss??0;
         $('progression-mode').value=s.progression_mode||'none';
         $('soros-steps').value=String(s.soros_steps||1);
+        $('soros-steps').disabled=$('progression-mode').value!=='soros';
       }
       $('daily-profit').textContent=fmt(s.daily_profit??0,2);$('risk-status').textContent=s.risk_halted?'BLOQUEADO':'Normal';$('risk-status').className='block text-base mt-1 '+(s.risk_halted?'text-rose-300':'text-emerald-300');$('daily-profit-side').textContent=fmt(s.daily_profit??0,2);$('risk-status-side').textContent=s.risk_halted?'BLOQUEADO':'NORMAL';$('robot-status-note').textContent=s.risk_reason||s.message||'Proteção diária ativa conforme configuração.';
       $('scan-message').textContent=s.message|| (scanning?'Scanner ativo no servidor.':'Scanner parado.');
