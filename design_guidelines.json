@@ -47,7 +47,7 @@
   },
   "strategy_engine_details": {
     "strategy_name": "Estratégia Didi Fluxo MACD + RSI",
-    "direction_rule": "Cruzamento Média Móvel 9 (MA9) x 21 (MA21)",
+    "direction_rule": "Cruzamento Média Móvel 9 (MA9) x 20 (MA20)",
     "trigger_rule": "Cruzamento das linhas MACD (Histograma + Sinal)",
     "confirmation_rules": [
       "RSI (14) na zona de confirmação de força",
@@ -104,7 +104,7 @@
     "Ensure all user-facing UI text is written in natural Portuguese (pt-BR).",
     "Use Lucide icons (lucide-react) or @phosphor-icons/react for indicators: TrendingUp, TrendingDown, Zap, ShieldCheck, RefreshCw, Radio, Activity, Cpu, Sliders, Play, Square, User, Lock, CheckCircle, AlertTriangle.",
     "Implement Sonner toasts for connection status changes (e.g., 'Conectado à IQ Option com sucesso', 'Sinal detectado: EUR/USD CALL').",
-    "Include a dynamic simulated real-time market engine when live broker connection is in demo mode or active scanning mode, computing live MA9, MA21, MACD, RSI, and Didi Needle indicators across major forex pairs (EUR/USD, GBP/USD, USD/JPY, AUD/CAD, EUR/JPY, etc.).",
+    "Include a dynamic simulated real-time market engine when live broker connection is in demo mode or active scanning mode, computing live MA9, MA20, MACD, RSI, and Didi Needle indicators across major forex pairs (EUR/USD, GBP/USD, USD/JPY, AUD/CAD, EUR/JPY, etc.).",
     "Ensure every interactive element has its corresponding data-testid attribute."
   ]
 }
