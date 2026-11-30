@@ -437,8 +437,8 @@ def _analyze_last_three_closed(candles: list[dict]) -> dict:
         str(indicators.get("reversal_alert_status") or "").upper() == "CONFIRMED"
         and latest_direction in {"CALL", "PUT"}
     )
-    # Reversão RSI extremo + cruzamento K/D já foi confirmada pelo candle
-    # imediatamente seguinte; não exigir um segundo candle de consenso.
+    # Reversão prioritária RSI extremo + linha J cruzando K e D já está
+    # confirmada na leitura atual; não exigir consenso adicional de candles.
     consensus_passed = bool(
         has_candidate
         and latest_direction == candidate_direction
