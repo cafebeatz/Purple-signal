@@ -27,7 +27,8 @@ DEFAULT_ASSETS = [
     "EURJPY", "EURGBP", "GBPJPY", "EURCHF", "AUDJPY", "AUDCAD", "CADJPY",
     "EURUSD-OTC", "GBPUSD-OTC", "USDJPY-OTC", "AUDCAD-OTC", "EURJPY-OTC",
 ]
-MAX_REAL_ASSETS = 60
+# Mantido como constante legada para compatibilidade; a descoberta não limita a lista.
+MAX_REAL_ASSETS = None
 TIMEFRAME_SECONDS = {"M1": 60, "M5": 300, "M15": 900}
 SIM_PAYOUT = 0.85
 @dataclass
@@ -149,14 +150,15 @@ def is_crypto_asset(asset: str) -> bool:
 
 
 def split_assets_by_market(assets: list[str]) -> dict[str, list[str]]:
-    # open e otc continuam sendo os grupos operacionais originais.
-    # crypto é uma categoria adicional/subconjunto, nunca substitui ativos.
+    """Separa os ativos em categorias exclusivas, sem duplicar criptomoedas."""
     grouped = {"open": [], "otc": [], "crypto": []}
     for asset in sorted(set(str(a).strip() for a in assets if str(a).strip())):
-        market = market_type_for_asset(asset)
-        grouped[market].append(asset)
-        if is_crypto_asset(asset):
+        if "OTC" in asset.upper():
+            grouped["otc"].append(asset)
+        elif is_crypto_asset(asset):
             grouped["crypto"].append(asset)
+        else:
+            grouped["open"].append(asset)
     return grouped
 
 
@@ -187,25 +189,24 @@ async def connect_broker(broker: str, email: str, password: str, account_type: s
         if supplied_groups:
             grouped = split_assets_by_market(
                 list(supplied_groups.get("open") or []) +
-                list(supplied_groups.get("otc") or [])
+                list(supplied_groups.get("otc") or []) +
+                list(supplied_groups.get("crypto") or [])
             )
         else:
             grouped = split_assets_by_market(list(res.get("assets") or []))
 
-        # Limite independente por mercado para preservar espaço para os dois.
-        session.market_assets = {
-            "open": grouped["open"][:MAX_REAL_ASSETS],
-            "otc": grouped["otc"][:MAX_REAL_ASSETS],
-            # Categoria adicional; não retira o ativo de open/otc nem do scanner.
-            "crypto": grouped["crypto"][:MAX_REAL_ASSETS],
-        }
+        # Não limitar a quantidade: utilizar todos os ativos binários/turbo
+        # confirmados e disponibilizados pela API da corretora.
+        session.market_assets = grouped
         session.assets = list(dict.fromkeys(
-            session.market_assets["open"] + session.market_assets["otc"]
+            session.market_assets["open"] + session.market_assets["otc"] +
+            session.market_assets["crypto"]
         ))
         logger.info(
-            "Ativos confirmados de %s: total=%d, mercado_aberto=%d, otc=%d",
+            "Ativos confirmados de %s: total=%d, mercado_aberto=%d, otc=%d, cripto=%d",
             _broker_name(broker), len(session.assets),
-            len(session.market_assets["open"]), len(session.market_assets["otc"])
+            len(session.market_assets["open"]), len(session.market_assets["otc"]),
+            len(session.market_assets["crypto"])
         )
         if not session.assets:
             session.message = (
@@ -323,18 +324,18 @@ async def refresh_market_assets(session: BrokerSession) -> dict:
         if not response.get("ok"):
             raise RuntimeError(str(response.get("error") or "A corretora não confirmou a lista de ativos."))
         grouped = split_assets_by_market(list(response.get("assets") or []))
-    session.market_assets = {
-        "open": grouped["open"][:MAX_REAL_ASSETS],
-        "otc": grouped["otc"][:MAX_REAL_ASSETS],
-        "crypto": grouped["crypto"][:MAX_REAL_ASSETS],
-    }
-    session.assets = list(dict.fromkeys(session.market_assets["open"] + session.market_assets["otc"]))
+    session.market_assets = grouped
+    session.assets = list(dict.fromkeys(
+        session.market_assets["open"] + session.market_assets["otc"] +
+        session.market_assets["crypto"]
+    ))
     return {
         "total": len(session.assets),
         "open": len(session.market_assets["open"]),
         "otc": len(session.market_assets["otc"]),
         "crypto": len(session.market_assets["crypto"]),
         "assets": list(session.assets),
+        "assets_by_market": {key: list(value) for key, value in session.market_assets.items()},
         "simulated": session.simulated,
     }
 
