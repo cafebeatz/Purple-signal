@@ -2320,6 +2320,18 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     kdj_bull = kdj_flow_bull
     kdj_bear = kdj_flow_bear
     kdj_direction = "CALL" if kdj_bull else ("PUT" if kdj_bear else "NEUTRO")
+
+    # Gatilho prioritário de reversão nos extremos do RSI.
+    # A média rápida precisa começar a virar; não exige cruzamento EMA 9/20
+    # nem que os candles anteriores já tenham mudado de direção.
+    fast_ma_turning_up = bool(ma9_value > ma9_previous_bar)
+    fast_ma_turning_down = bool(ma9_value < ma9_previous_bar)
+    rsi_extreme_call_trigger = bool(
+        rsi_value <= 12.0 and rsi_rising and kdj_flow_bull and fast_ma_turning_up
+    )
+    rsi_extreme_put_trigger = bool(
+        rsi_value >= 90.0 and rsi_falling and kdj_flow_bear and fast_ma_turning_down
+    )
     rsi_50_call_aligned = bool(
         rsi_at_50_zone and kdj_oversold and kdj_flow_bull and rsi_ma_rising
     )
@@ -2718,7 +2730,12 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         bearish_reversal_confirmed_after_bull_ema
         or bullish_reversal_confirmed_after_bear_ema
     )
-    if staged_opposite_reversal_confirmed:
+    if rsi_extreme_call_trigger or rsi_extreme_put_trigger:
+        direction = "CALL" if rsi_extreme_call_trigger else "PUT"
+        signal_mode = "RSI_EXTREME_KDJ_FAST_MA_REVERSAL"
+        confirm_count = 3
+        mean_reversion_direction = direction
+    elif staged_opposite_reversal_confirmed:
         direction = (
             "PUT" if bearish_reversal_confirmed_after_bull_ema else "CALL"
         )
@@ -3148,6 +3165,10 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         "ema20_retest_tolerance": round(ema20_retest_tolerance, 8),
         "early_rsi_kdj_reversal_call": bool(rsi_kdj_bullish_alignment),
         "early_rsi_kdj_reversal_put": bool(rsi_kdj_bearish_alignment),
+        "rsi_extreme_call_trigger": bool(rsi_extreme_call_trigger),
+        "rsi_extreme_put_trigger": bool(rsi_extreme_put_trigger),
+        "fast_ma_turning_up": bool(fast_ma_turning_up),
+        "fast_ma_turning_down": bool(fast_ma_turning_down),
         "ema_bull_with_bearish_momentum": bool(ema_bull_with_bearish_momentum),
         "ema_bear_with_bullish_momentum": bool(ema_bear_with_bullish_momentum),
         "staged_opposite_reversal_waiting": bool(
