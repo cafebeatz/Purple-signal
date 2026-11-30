@@ -2225,6 +2225,13 @@ def _analyze_breakout_ma_rsi(candles: list[dict]) -> dict:
     }
 
 def _analyze_legacy_filters(candles: list[dict]) -> dict:
+    # Estado padrão defensivo: scanner nunca deve falhar por variável de
+    # reversão não inicializada, mesmo em caminhos sem gatilho RSI/KDJ.
+    reversal_alert_waiting_next_candle = False
+    reversal_alert_active = False
+    reversal_alert_confirmed = False
+    reversal_alert_direction = "NEUTRO"
+
     if not isinstance(candles, (list, tuple)) or len(candles) < 100:
         return {"ready": False, "reason": "Candles insuficientes para EMA 100"}
 
