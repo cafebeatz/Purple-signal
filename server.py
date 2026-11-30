@@ -1620,7 +1620,8 @@ async def _scan_loop(user_id: str) -> None:
                                 else "PUT_IDENTIFICADO" if is_confirmed and direction == "PUT"
                                 else "CALL_EM_FORMACAO" if is_candidate and direction == "CALL"
                                 else "PUT_EM_FORMACAO" if is_candidate and direction == "PUT"
-                                else "AGUARDANDO_CONSENSO_2_DE_3" if is_ready
+                                else "SEM_CONFLUENCIA" if indicators.get("candidate_stage") == "SEM_CONFLUENCIA"
+                                else "AGUARDANDO_CONSENSO_2_DE_3" if not is_ready
                                 else "AGUARDANDO_DADOS"
                             ),
                             **analysis,
@@ -1729,7 +1730,7 @@ async def _scan_loop(user_id: str) -> None:
                     f"(Mercado Aberto: {len(session.market_assets.get('open', []))}; "
                     f"OTC: {len(session.market_assets.get('otc', []))}; "
                     f"Cripto: {len(session.market_assets.get('crypto', []))}); "
-                    "aguardando confirmação técnica para gerar sinais."
+                    "sem confluência CALL/PUT suficiente nesta rodada; a varredura continuará procurando condições."
                     if ranking_results else "Aguardando candles confirmados da corretora..."
                 )
 
