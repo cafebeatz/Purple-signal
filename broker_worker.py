@@ -219,6 +219,25 @@ def worker_main(conn, broker: str, email: str, password: str, account_type: str)
             if op == "close":
                 logger.info("Comando de encerramento recebido")
                 break
+            if op == "refresh_assets":
+                refreshed_assets = _open_assets(client)
+                if refreshed_assets:
+                    active_asset_names = list(dict.fromkeys(refreshed_assets))
+                    crypto_bases = ("BTC", "ETH", "LTC", "XRP", "BCH", "ETC", "DASH", "EOS",
+                                    "ADA", "SOL", "DOGE", "DOT", "LINK", "TRX", "XLM", "NEO",
+                                    "ZEC", "BNB")
+                    is_crypto = lambda a: str(a).upper().replace("-OTC", "").replace("_", "").replace("/", "").replace("-", "").startswith(crypto_bases)
+                    assets_by_market = {
+                        "open": [a for a in active_asset_names if "OTC" not in a.upper()],
+                        "otc": [a for a in active_asset_names if "OTC" in a.upper()],
+                        "crypto": [a for a in active_asset_names if is_crypto(a)],
+                    }
+                    conn.send({"ok": True, "assets": active_asset_names, "assets_by_market": assets_by_market})
+                    logger.info("Lista de ativos atualizada manualmente: total=%d, aberto=%d, OTC=%d",
+                                len(active_asset_names), len(assets_by_market["open"]), len(assets_by_market["otc"]))
+                else:
+                    conn.send({"ok": False, "error": "A corretora não retornou ativos ativos nesta atualização."})
+                continue
             if op == "candles_many":
                 out = {}
                 for asset in cmd["assets"]:
