@@ -334,6 +334,27 @@ def _start_new_session(state: dict, reason: str) -> None:
     state["message"] = reason
 
 
+async def _ensure_session_can_reset(user_id: str) -> None:
+    """Impede separar uma sessão enquanto houver execução ainda não resolvida."""
+    active = await db.signals.count_documents({
+        "user_id": user_id,
+        "$or": [
+            {"approval_status": {"$in": ["AGUARDANDO_CONFIRMACAO", "EXECUTANDO"]}},
+            {"trade.status": {"$in": ["ABERTA", "EXECUTANDO"]}},
+        ],
+    })
+    if active:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"Nova sessão bloqueada: existem {active} sinais aguardando confirmação "
+                "ou operações em andamento. Resolva essas operações antes de iniciar o novo teste."
+            ),
+        )
+
+
+
+
 def _session_out(session: BrokerSession) -> dict:
     return {
         "broker": session.broker,
@@ -2176,16 +2197,20 @@ async def robot_pause(user=Depends(get_current_user)):
 async def robot_reset(user=Depends(get_current_user)):
     user_id = user["id"]
     state = _state(user_id)
+    await _ensure_session_can_reset(user_id)
 
-    # O reset cria uma sessão nova. A sessão anterior permanece no arquivo.
-    _start_new_session(state, "Placar reiniciado: nova sessão")
+    # Nova sessão lógica: preserva os registros anteriores e a aprendizagem.
+    # A proteção diária de risco continua acumulada para não contornar limites.
+    _start_new_session(state, "Novo teste do robô iniciado")
+    state["progression_level"] = 0
+    state["progression_profit_pool"] = 0.0
     await _refresh_risk_state(user_id)
 
     return {
         "ok": True,
         "session_id": state["session_id"],
         "session_started_at": state["session_started_at"],
-        "message": "Nova sessão criada. O placar desta sessão começa do zero.",
+        "message": "Novo teste iniciado. Placar da sessão zerado; histórico anterior e aprendizagem preservados.",
     }
 
 
@@ -2194,9 +2219,13 @@ async def session_start(
     payload: SessionStartIn,
     user=Depends(get_current_user),
 ):
-    state = _state(user["id"])
+    user_id = user["id"]
+    await _ensure_session_can_reset(user_id)
+    state = _state(user_id)
     _start_new_session(state, payload.reason)
-    await _refresh_risk_state(user["id"])
+    state["progression_level"] = 0
+    state["progression_profit_pool"] = 0.0
+    await _refresh_risk_state(user_id)
     return {
         "ok": True,
         "session_id": state["session_id"],
