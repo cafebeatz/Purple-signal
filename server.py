@@ -378,7 +378,7 @@ def _session_out(session: BrokerSession) -> dict:
 # ---------------------------------------------------------------------------
 
 def _analyze_last_three_closed(candles: list[dict]) -> dict:
-    """Confirma 2 de 3 análises e preserva candidatos que estejam em WAIT."""
+    """Descobre candidatos em 1/3, 2/3 ou 3/3; só 2/3 recentes identificam entrada."""
     if len(candles) < 102:
         return {
             "ready": False, "direction": "NEUTRO", "confidence": 0,
@@ -386,6 +386,7 @@ def _analyze_last_three_closed(candles: list[dict]) -> dict:
             "indicators": {},
             "three_candle_check": {
                 "ready": False, "required": 2, "available": min(len(candles), 3),
+                "consensus_passed": False,
                 "reason": "São necessários ao menos 102 candles fechados para preservar o contexto da EMA 100."
             },
         }
@@ -411,12 +412,27 @@ def _analyze_last_three_closed(candles: list[dict]) -> dict:
     ready_flags = [bool(a.get("ready")) for a in analyses]
     latest = dict(analyses[-1])
     latest_direction = directions[-1]
+
+    # A leitura mais recente prevalece; se ela ainda estiver neutra, conserva-se
+    # o candidato direcional mais recente das duas análises anteriores.
+    candidate_direction = latest_direction
+    if candidate_direction not in {"CALL", "PUT"}:
+        candidate_direction = next(
+            (direction for direction in reversed(directions[:-1]) if direction in {"CALL", "PUT"}),
+            "NEUTRO",
+        )
+
     matching = [
         i for i, direction in enumerate(directions)
-        if ready_flags[i] and direction == latest_direction
+        if ready_flags[i] and direction == candidate_direction
     ]
-    agreed = (
-        latest_direction in {"CALL", "PUT"}
+    has_candidate = (
+        candidate_direction in {"CALL", "PUT"}
+        and bool(matching)
+    )
+    consensus_passed = bool(
+        has_candidate
+        and latest_direction == candidate_direction
         and ready_flags[-1]
         and len(matching) >= 2
     )
@@ -425,31 +441,55 @@ def _analyze_last_three_closed(candles: list[dict]) -> dict:
         float(analyses[i].get("confidence") or 0) for i in matching
     ]
     indicators = dict(latest.get("indicators") or {})
-    final_status = str(indicators.get("final_entry_confirmation", "NO_CANDIDATE")).upper()
-    waiting_final = agreed and final_status == "WAIT"
+    final_status = str(
+        indicators.get("final_entry_confirmation", "NO_CANDIDATE")
+    ).upper()
+    final_passed = bool(indicators.get("final_entry_confirmation_passed"))
+    final_status_approved = final_status in {
+        "APPROVED", "CONFIRMED_AFTER_OPPOSING_FORCE"
+    }
+    entry_confirmed = bool(
+        consensus_passed and final_passed and final_status_approved
+    )
+    waiting_final = bool(has_candidate and not entry_confirmed)
 
-    # WAIT continua sendo candidato válido para o scanner, mas nunca é autorização
-    # para enviar ordem. A autorização final permanece explícita nos indicadores.
-    latest["ready"] = bool(agreed)
-    latest["direction"] = latest_direction if agreed else "NEUTRO"
-    latest["candidate_direction"] = latest_direction if agreed else "NEUTRO"
-    latest["confidence"] = round(min(matching_confidences), 2) if agreed else 0
-    latest["pending_final_confirmation"] = bool(waiting_final)
-    latest["indicators"] = indicators
-    latest["three_candle_check"] = {
-        "ready": bool(agreed), "required": 2, "available": 3,
-        "directions": directions, "all_ready": all(ready_flags),
+    latest["ready"] = bool(has_candidate)
+    latest["direction"] = candidate_direction if has_candidate else "NEUTRO"
+    latest["candidate_direction"] = candidate_direction if has_candidate else "NEUTRO"
+    latest["confidence"] = (
+        round(min(matching_confidences), 2)
+        if consensus_passed and matching_confidences
+        else round(matching_confidences[-1], 2)
+        if matching_confidences else 0
+    )
+    latest["pending_final_confirmation"] = waiting_final
+    latest["entry_confirmed"] = entry_confirmed
+    indicators["candidate_direction"] = latest["candidate_direction"]
+    indicators["candidate_stage"] = (
+        "IDENTIFICADO" if entry_confirmed
+        else "EM_FORMACAO" if has_candidate
+        else "SEM_CONFLUENCIA"
+    )
+    indicators["three_candle_check"] = {
+        "ready": bool(has_candidate),
+        "consensus_passed": bool(consensus_passed),
+        "required": 2,
+        "available": 3,
+        "directions": directions,
+        "all_ready": all(ready_flags),
         "matching_count": len(matching),
         "candle_timestamps": [int(c.get("ts", 0)) for c in candles[-3:]],
         "reason": (
-            "Candidato consistente; aguardando confirmação final em candle fechado."
-            if waiting_final else
-            "Maioria de 2 das 3 análises, incluindo a mais recente."
-            if agreed else
-            "A análise mais recente não tem concordância suficiente."
+            "Entrada identificada: 2 de 3 análises concordam e a confirmação técnica passou."
+            if entry_confirmed else
+            "Candidato encontrado; aguardando confluência de 2 das 3 análises e confirmação final."
+            if has_candidate else
+            "Ainda não há confluência direcional suficiente entre as condições analisadas."
         ),
     }
+    latest["indicators"] = indicators
     return latest
+
 
 
 def _signal_doc(
@@ -1531,9 +1571,11 @@ async def _scan_loop(user_id: str) -> None:
                         final_passed = bool(
                             indicators.get("final_entry_confirmation_passed")
                         )
+                        three_candle_check = indicators.get("three_candle_check") or {}
                         is_confirmed = bool(
                             is_candidate
                             and direction in {"CALL", "PUT"}
+                            and bool(three_candle_check.get("consensus_passed"))
                             and final_passed
                             and final_status in {"APPROVED", "CONFIRMED_AFTER_OPPOSING_FORCE"}
                         )
@@ -1552,7 +1594,7 @@ async def _scan_loop(user_id: str) -> None:
                             ],
                             "signal_ready": is_candidate,
                             "entry_confirmed": is_confirmed,
-                            "candidate_stage": indicators.get("candidate_stage") or ("IDENTIFICADO" if is_confirmed else "EM_FORMACAO"),
+                            "candidate_stage": "IDENTIFICADO" if is_confirmed else "EM_FORMACAO" if is_candidate else "SEM_CONFLUENCIA",
                             "candidate_score_call": int(indicators.get("candidate_score_call") or 0),
                             "candidate_score_put": int(indicators.get("candidate_score_put") or 0),
                             "status": (
