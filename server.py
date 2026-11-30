@@ -799,6 +799,12 @@ async def _execute_revaluation_order(
             "settled_at": None if sent or indeterminate else iso_now(),
         }},
     )
+    if not sent and not indeterminate and not trade.get("order_id"):
+        await db.signals.delete_one({
+            "id": signal_id, "user_id": user_id,
+            "approval_status": _order_approval_status(sent, trade),
+            "trade.order_id": {"$in": [None, ""]},
+        })
 
 
 def _mark_order_blocked(doc: dict, code: str, message: str, amount: float | None = None) -> None:
@@ -2438,20 +2444,25 @@ async def confirm_signal(signal_id: str, user=Depends(get_current_user)):
                   "expires_at": doc.get("expires_at"), "approved_at": iso_now()}},
     )
     if not executed:
+        if not trade.get("order_id") and str(trade.get("status") or "").upper() != "ENVIO_INDETERMINADO":
+            await db.signals.delete_one({
+                "id": signal_id, "user_id": user_id,
+                "trade.order_id": {"$in": [None, ""]},
+                "approval_status": {"$ne": "ENVIO_INDETERMINADO"},
+            })
         raise HTTPException(status_code=409, detail=state.get("message", "A ordem não foi enviada."))
     return {"ok": True, "approval_status": approval_status, "trade": trade, "message": "Confirmação registrada e ordem enviada."}
 
 
 @api.post("/signals/{signal_id}/reject")
 async def reject_signal(signal_id: str, payload: Optional[SignalDecisionIn] = None, user=Depends(get_current_user)):
-    saved = await db.signals.update_one(
-        {"id": signal_id, "user_id": user["id"], "result": "PENDENTE", "approval_status": "AGUARDANDO_CONFIRMACAO"},
-        {"$set": {"result": "REJEITADO", "approval_status": "REJEITADO",
-                  "rejected_at": iso_now(), "rejection_reason": payload.reason if payload else None}},
-    )
-    if saved.modified_count != 1:
-        raise HTTPException(status_code=409, detail="Sinal não está mais aguardando confirmação.")
-    return {"ok": True, "approval_status": "REJEITADO", "message": "Sinal rejeitado; nenhuma ordem foi enviada."}
+    removed = await db.signals.delete_one({
+        "id": signal_id, "user_id": user["id"], "result": "PENDENTE",
+        "approval_status": "AGUARDANDO_CONFIRMACAO", "trade.order_id": {"$in": [None, ""]},
+    })
+    if removed.deleted_count != 1:
+        raise HTTPException(status_code=409, detail="Sinal não está mais aguardando confirmação ou já possui envio de ordem.")
+    return {"ok": True, "discarded": True, "message": "Sinal descartado e removido das listas recentes e dos históricos; nenhuma ordem foi enviada."}
 
 
 @api.post("/signals/reset-study")
@@ -2510,6 +2521,7 @@ async def signals_history(
     query = {
         "user_id": user["id"],
         "session_id": state["session_id"],
+        "result": {"$nin": ["REJEITADO", "FALHA", "DESCARTADO"]},
     }
     stats_cursor = db.signals.find(query, {"_id": 0}).sort("ts", DESCENDING)
     all_session_items = await stats_cursor.to_list(length=5000)
@@ -2541,7 +2553,10 @@ async def signals_sessions(
     limit: int = Query(default=100, ge=1, le=500),
 ):
     pipeline = [
-        {"$match": {"user_id": user["id"], "session_id": {"$exists": True}}},
+        {"$match": {
+            "user_id": user["id"], "session_id": {"$exists": True},
+            "result": {"$nin": ["REJEITADO", "FALHA", "DESCARTADO"]},
+        }},
         {
             "$group": {
                 "_id": "$session_id",
@@ -2585,6 +2600,7 @@ async def signals_archive(
     query: dict = {
         "user_id": user["id"],
         "session_id": {"$exists": True},
+        "result": {"$nin": ["REJEITADO", "FALHA", "DESCARTADO"]},
     }
 
     if session_id:
