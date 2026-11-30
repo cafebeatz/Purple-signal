@@ -2139,6 +2139,15 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     k_previous, d_previous = float(k.iloc[ip]), float(d.iloc[ip])
     k_before_previous = float(k.iloc[i - 2])
     j_previous = float(j.iloc[ip])
+    j_before_previous = float(j.iloc[i - 2])
+    j_crosses_up_kd = bool(
+        j_previous <= min(k_previous, d_previous)
+        and j_now > max(k_now, d_now)
+    )
+    j_crosses_down_kd = bool(
+        j_previous >= max(k_previous, d_previous)
+        and j_now < min(k_now, d_now)
+    )
     fast_stoch_val, slow_stoch_val = float(fast_stoch.iloc[i]), float(
         slow_stoch.iloc[i]
     )
@@ -2405,15 +2414,13 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         and price_rejecting_ema20_call
     )
 
-    # Reversão antecipada exige RSI e KDJ na mesma direção e reação do preço.
-    # Não exige que as médias já tenham cruzado ou mudado de inclinação.
-    rsi_kdj_bullish_alignment = bool(
-        rsi_rising and kdj_flow_bull
-        and (bullish_reversal_candle or price > previous_price)
-    )
-    rsi_kdj_bearish_alignment = bool(
-        rsi_falling and kdj_flow_bear
-        and (bearish_reversal_candle or price < previous_price)
+    # Gatilho principal: RSI e linha J precisam concordar.
+    # J deve cruzar K e D juntos; não há exigência de RSI em 10/90,
+    # nem confirmação por candle, EMA ou fluxo.
+    rsi_kdj_bullish_alignment = bool(rsi_rising and j_crosses_up_kd)
+    rsi_kdj_bearish_alignment = bool(rsi_falling and j_crosses_down_kd)
+    rsi_kdj_j_priority = bool(
+        rsi_kdj_bullish_alignment or rsi_kdj_bearish_alignment
     )
 
     # Divergência forte entre EMA e momentum: bloqueia a direção das médias
@@ -2696,7 +2703,15 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         bearish_reversal_confirmed_after_bull_ema
         or bullish_reversal_confirmed_after_bear_ema
     )
-    if rsi_extreme_call_trigger or rsi_extreme_put_trigger:
+    if rsi_kdj_bullish_alignment:
+        direction = "CALL"
+        signal_mode = "RSI_KDJ_J_CROSS"
+        confirm_count = 2
+    elif rsi_kdj_bearish_alignment:
+        direction = "PUT"
+        signal_mode = "RSI_KDJ_J_CROSS"
+        confirm_count = 2
+    elif rsi_extreme_call_trigger or rsi_extreme_put_trigger:
         direction = "CALL" if rsi_extreme_call_trigger else "PUT"
         signal_mode = "RSI_EXTREME_KDJ_FAST_MA_REVERSAL"
         confirm_count = 3
@@ -2731,17 +2746,6 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         direction = "CALL"
         signal_mode = "RSI50_EMA20_REJECTION"
         confirm_count = 3
-    elif rsi_kdj_bullish_alignment:
-        # Prioridade direcional: RSI subindo + KDJ K subindo = avaliar CALL,
-        # mesmo com EMA/fluxo ainda descendentes (possível virada do mercado).
-        direction = "CALL"
-        signal_mode = "RSI_KDJ_DIRECTIONAL_ALIGNMENT"
-        confirm_count = 2
-    elif rsi_kdj_bearish_alignment:
-        # RSI caindo + KDJ K caindo = avaliar PUT, mesmo com EMA/fluxo ascendentes.
-        direction = "PUT"
-        signal_mode = "RSI_KDJ_DIRECTIONAL_ALIGNMENT"
-        confirm_count = 2
     elif pullback_ema20_call:
         direction = "CALL"
         signal_mode = "EMA20_PULLBACK"
@@ -2925,9 +2929,13 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
             entry_context_warnings.append("ESTRUTURA_ALINHADA")
         if pullback_data["detected"] and pullback_data["direction"] == direction:
             entry_context_warnings.append("PULLBACK_CONFIRMADO")
-    if staged_opposite_reversal_waiting and not staged_opposite_reversal_confirmed:
+    if (
+        staged_opposite_reversal_waiting
+        and not staged_opposite_reversal_confirmed
+        and not rsi_kdj_j_priority
+    ):
         entry_filter_reasons.append("DIVERGENCIA_EMA_RSI_KDJ_AGUARDANDO_CANDLE_CONFIRMADOR")
-    if reversal_alert_active and not reversal_alert_confirmed:
+    if reversal_alert_active and not reversal_alert_confirmed and not rsi_kdj_j_priority:
         # Durante o candle de confirmação, não autoriza nem a direção original
         # nem a reversão antecipada: aguarda o fechamento do próximo candle.
         entry_filter_reasons.append("REVERSAO_AGUARDANDO_FECHAMENTO_DO_PROXIMO_CANDLE")
@@ -3131,6 +3139,9 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         "ema20_retest_tolerance": round(ema20_retest_tolerance, 8),
         "early_rsi_kdj_reversal_call": bool(rsi_kdj_bullish_alignment),
         "early_rsi_kdj_reversal_put": bool(rsi_kdj_bearish_alignment),
+        "rsi_kdj_j_cross_priority": bool(rsi_kdj_j_priority),
+        "kdj_j_cross_up_k_and_d": bool(j_crosses_up_kd),
+        "kdj_j_cross_down_k_and_d": bool(j_crosses_down_kd),
         "rsi_extreme_call_trigger": bool(rsi_extreme_call_trigger),
         "rsi_extreme_put_trigger": bool(rsi_extreme_put_trigger),
         "fast_ma_turning_up": bool(fast_ma_turning_up),
