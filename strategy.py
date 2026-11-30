@@ -997,7 +997,6 @@ def analyze_candles(candles: list[dict]) -> dict:
         if signal_mode in ("MEAN_REVERSION", "DIRECTIONAL_REVERSAL_ALERT"):
             brain_score += 3
         brain_score = max(0, min(97, brain_score))
-
         # Absorção contrária reduz a confiança, mas não veta o candidato.
 
     entry_filter_reasons = []
@@ -1997,8 +1996,7 @@ def _advanced_structure_v5(df: pd.DataFrame, atr_value: float) -> dict:
 
     if last_hi is not None and h[last] > last_hi + tol and c[last] < last_hi:
         out["liquidity_sweep"], out["liquidity_sweep_direction"] = (
-            "BUY_SIDE_SWEEP",
-            "PUT",
+            "BUY_SIDE_SWEEP",            "PUT",
         )
         out["sweep_level"] = float(last_hi)
     elif last_lo is not None and l[last] < last_lo - tol and c[last] > last_lo:
@@ -2290,9 +2288,12 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     )
     rsi_value = float(rsi14.iloc[i])
     rsi_previous = float(rsi14.iloc[ip])
+    rsi_before_previous = float(rsi14.iloc[i - 2])
     cog_value = float(cog_series.iloc[i])
     k_now, d_now, j_now = float(k.iloc[i]), float(d.iloc[i]), float(j.iloc[i])
     k_previous, d_previous = float(k.iloc[ip]), float(d.iloc[ip])
+    k_before_previous = float(k.iloc[i - 2])
+    j_previous = float(j.iloc[ip])
     fast_stoch_val, slow_stoch_val = float(fast_stoch.iloc[i]), float(
         slow_stoch.iloc[i]
     )
@@ -2387,8 +2388,12 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         and float(macd_hist.iloc[i]) <= float(macd_hist.iloc[ip])
     )
 
-    rsi_bull = rsi_value >= 45
-    rsi_bear = rsi_value <= 55
+    # RSI 14 preservado: momentum comprador abaixo de 49 subindo;
+    # momentum vendedor acima de 51 caindo. Extremos 23/77 reforçam retorno à média.
+    rsi_rising = rsi_value > rsi_previous
+    rsi_falling = rsi_value < rsi_previous
+    rsi_bull = bool(rsi_value < 49.0 and rsi_rising)
+    rsi_bear = bool(rsi_value > 51.0 and rsi_falling)
     adx_confirms = adx_value >= 16
 
     ma9_previous_bar = float(ma9.iloc[ip])
@@ -2422,8 +2427,12 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     )
     ema_direction = "CALL" if ma_bull else ("PUT" if ma_bear else "NEUTRO")
 
-    kdj_flow_bull = k_now > k_previous and k_now >= d_now
-    kdj_flow_bear = k_now < k_previous and k_now <= d_now
+    # A linha rápida K define o gatilho direcional; não exige cruzamento K/D.
+    kdj_flow_bull = bool(k_now > k_previous)
+    kdj_flow_bear = bool(k_now < k_previous)
+    # A linha J identifica os extremos próprios do KDJ.
+    kdj_overbought = bool(104.0 <= j_now <= 134.0)
+    kdj_oversold = bool(j_now <= 2.0)
     kdj_bull = kdj_flow_bull
     kdj_bear = kdj_flow_bear
     kdj_direction = "CALL" if kdj_bull else ("PUT" if kdj_bear else "NEUTRO")
@@ -2524,13 +2533,13 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     market_structure = _market_structure_analysis(df, atr_value)
 
     flow_call_conditions = {
-        "rsi_above_45": bool(rsi_value > 45),
+        "rsi_below_49_turning_up": bool(rsi_bull),
         "kdj_fast_turning_up": bool(kdj_flow_bull),
         "ema9_21_turning_up": bool(ema_flow_bull),
         "ema100_uptrend": bool(ema100_bull),
     }
     flow_put_conditions = {
-        "rsi_below_55": bool(rsi_value < 55),
+        "rsi_above_51_turning_down": bool(rsi_bear),
         "kdj_fast_turning_down": bool(kdj_flow_bear),
         "ema9_21_turning_down": bool(ema_flow_bear),
         "ema100_downtrend": bool(ema100_bear),
@@ -2547,27 +2556,27 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     # Reversão direcional: avalia CALL e PUT em paralelo, sem exigir que
     # todos os filtros coincidam. RSI, KDJ, pilha EMA, preço/estrutura e
     # fluxo/volume são evidências; o fluxo OHLCV é estimado, não book real.
-    # Cruzamento real de K sobre D: não basta K apenas estar caindo/subindo.
-    kdj_reversal_put = bool(k_previous >= d_previous and k_now < d_now)
-    kdj_reversal_call = bool(k_previous <= d_previous and k_now > d_now)
-    # Extremos RSI definidos para esta estratégia: sobrecompra >= 90,
-    # sobrevenda <= 10. Valores apenas acima/abaixo de 50 não são gatilhos.
-    rsi_reversal_put = bool(rsi_value >= 90.0)
-    rsi_reversal_call = bool(rsi_value <= 10.0)
+    # Retorno à média: RSI extremo alinhado ao extremo J do KDJ e à direção da linha K.
+    kdj_reversal_put = bool(kdj_flow_bear and kdj_overbought)
+    kdj_reversal_call = bool(kdj_flow_bull and kdj_oversold)
+    rsi_reversal_put = bool(rsi_value >= 77.0 and rsi_falling)
+    rsi_reversal_call = bool(rsi_value <= 23.0 and rsi_rising)
     ema_stack_bull = bool(ma9_value > ma21_value > ma100_value)
     ema_stack_bear = bool(ma9_value < ma21_value < ma100_value)
 
     # A reversão é disparada no candle anterior (RSI extremo + cruzamento K/D)
     # e só é confirmada pelo candle seguinte, fechado na direção contrária.
-    rsi_overbought_trigger_previous = bool(rsi_previous >= 90.0)
-    rsi_oversold_trigger_previous = bool(rsi_previous <= 10.0)
-    k_before_previous = float(k.iloc[i - 2])
-    d_before_previous = float(d.iloc[i - 2])
+    rsi_overbought_trigger_previous = bool(
+        rsi_previous >= 77.0 and rsi_previous < rsi_before_previous
+    )
+    rsi_oversold_trigger_previous = bool(
+        rsi_previous <= 23.0 and rsi_previous > rsi_before_previous
+    )
     kdj_cross_down_previous = bool(
-        k_before_previous >= d_before_previous and k_previous < d_previous
+        k_previous < k_before_previous and 104.0 <= j_previous <= 134.0
     )
     kdj_cross_up_previous = bool(
-        k_before_previous <= d_before_previous and k_previous > d_previous
+        k_previous > k_before_previous and j_previous <= 2.0
     )
     ema_stack_bull_previous = bool(
         float(ma9.iloc[ip]) > float(ma21.iloc[ip]) > float(ma100.iloc[ip])
@@ -2638,8 +2647,8 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     )
 
     reversal_put_conditions = {
-        "kdj_turn_down": kdj_reversal_put,
-        "rsi_85_90_or_below_50": rsi_reversal_put,
+        "kdj_fast_down_in_overbought_extreme": kdj_reversal_put,
+        "rsi_77_plus_turning_down": rsi_reversal_put,
         "ema9_21_100_bull_stack": ema_stack_bull,
         "bearish_price_or_structure": bool(
             bearish_price_evidence or bearish_structure_evidence
@@ -2649,8 +2658,8 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         ),
     }
     reversal_call_conditions = {
-        "kdj_turn_up": kdj_reversal_call,
-        "rsi_oversold_or_above_50": rsi_reversal_call,
+        "kdj_fast_up_in_oversold_extreme": kdj_reversal_call,
+        "rsi_23_or_lower_turning_up": rsi_reversal_call,
         "ema9_21_100_bear_stack": ema_stack_bear,
         "bullish_price_or_structure": bool(
             bullish_price_evidence or bullish_structure_evidence
@@ -2997,8 +3006,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         float(macd_line.iloc[ip]) >= float(macd_signal.iloc[ip]) and macd_bear
     )
     di_cross_up = (
-        float(plus_di_series.iloc[ip]) <= float(minus_di_series.iloc[ip])
-        and extra_dmi_bull
+        float(plus_di_series.iloc[ip]) <= float(minus_di_series.iloc[ip])        and extra_dmi_bull
         if "extra_dmi_bull" in locals()
         else dp > dm
     )
@@ -3125,19 +3133,20 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         ),
         "rsi": round(rsi_value, 2),
         "rsi_status": (
-            "SOBRECOMPRA"
-            if rsi_value >= 90
-            else "SOBREVENDA"
-            if rsi_value <= 10
-            else "COMPRA"
-            if rsi_bull
-            else "VENDA"
-            if rsi_bear
-            else "NEUTRO"
+            "SOBRECOMPRA" if rsi_value >= 77 else
+            "SOBREVENDA" if rsi_value <= 23 else
+            "COMPRA" if rsi_bull else
+            "VENDA" if rsi_bear else "NEUTRO"
         ),
         "rsi_period": 14,
-        "rsi_overbought": 90,
-        "rsi_oversold": 10,
+        "rsi_overbought": 77,
+        "rsi_oversold": 23,
+        "rsi_direction": "UP" if rsi_rising else "DOWN" if rsi_falling else "FLAT",
+        "kdj_fast_direction": "UP" if kdj_flow_bull else "DOWN" if kdj_flow_bear else "FLAT",
+        "kdj_overbought": bool(kdj_overbought),
+        "kdj_oversold": bool(kdj_oversold),
+        "kdj_overbought_range": [104, 134],
+        "kdj_oversold_level": 2,
         "rsi_overbought_range": [90, 93],
         "rsi_oversold_range": [9, 11],
         "adx": round(adx_value, 2),
