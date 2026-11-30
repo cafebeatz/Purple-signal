@@ -959,9 +959,13 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
     try{
       const cfg={auto_trade:true,password,amount:Number($('robot-amount').value),target_gain:Number($('target-gain').value),max_loss:Number($('max-loss').value),progression_mode:$('progression-mode').value,soros_steps:Number($('soros-steps').value)};
       const r=await api('/robot/start',{method:'POST',body:JSON.stringify(cfg)});
-      robotActive=true;robotPaused=false;activeRobotMode='auto';$('robot-auth-modal').classList.add('hidden');$('robot-password').value='';$('scan-message').textContent=r.message||'Auto-trade autorizado pelo servidor.';toast(r.message||'Auto-trade ativado.');await refreshScan();
+      robotActive=true;robotPaused=false;scanning=true;activeRobotMode='auto';
+      $('robot-auth-modal').classList.add('hidden');$('robot-password').value='';
+      $('scan-message').textContent=r.message||'Auto-trade autorizado pelo servidor.';
+      updateRobotUI();toast(r.message||'Auto-trade ativado.');
+      try{await refreshScan()}catch(refreshError){$('scan-message').textContent='Automático autorizado; atualizando painel: '+refreshError.message}
     }catch(err){$('robot-auth-message').textContent=err.message;$('scan-message').textContent=err.message;toast(err.message)}
-    finally{btn.disabled=false;btn.textContent='Autorizar e ativar'}
+    finally{btn.disabled=false;btn.textContent='Autorizar e ativar';updateRobotUI()}
   });
   $('robot-pause').addEventListener('click',async()=>{try{const r=await api('/robot/pause',{method:'POST'});robotPaused=r.paused;$('scan-message').textContent=r.message;await refreshScan()}catch(e){toast(e.message)}});
   $('robot-stop').addEventListener('click',async()=>{
