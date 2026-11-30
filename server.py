@@ -2608,7 +2608,7 @@ async def assistant_scan(
                 "status": "ANALISE_ONLY",
                 "message": "Modo manual: oportunidade identificada, mas nenhuma ordem ou aprovação automática foi criada.",
             })
-    elif not execution_ready:
+    elif not execution_ready and execution.get("status") != "DUPLICADO":
         execution.update({
             "status": "CRITERIOS_NAO_ATINGIDOS",
             "message": (
