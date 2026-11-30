@@ -2432,9 +2432,14 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
 
     market_structure = _market_structure_analysis(df, atr_value)
 
-    # A posição e a inclinação das EMA 9/20 definem a direção vigente.
-    # Não exige cruzamento na vela atual: o alinhamento já formado continua válido.
-    rsi_kdj_ema_call_trigger = bool(ma_bull and kdj_flow_bull and rsi_bull)
+    # A EMA 9/20 orienta o contexto, mas não bloqueia a exceção RSI 50 + KDJ
+    # em sobrevenda: com RSI alinhado e KDJ virando para cima, libera CALL
+    # mesmo que as EMAs ainda estejam neutras ou apontando para baixo.
+    rsi_50_kdj_call_override = bool(rsi_50_call_aligned)
+    rsi_kdj_ema_call_trigger = bool(
+        (ma_bull and kdj_flow_bull and rsi_bull)
+        or rsi_50_kdj_call_override
+    )
     rsi_kdj_ema_put_trigger = bool(ma_bear and kdj_flow_bear and rsi_bear)
     flow_call_conditions = {
         "ema9_20_rsi_kdj_aligned": rsi_kdj_ema_call_trigger,
