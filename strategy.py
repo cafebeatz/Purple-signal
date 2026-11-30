@@ -2538,9 +2538,10 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
 
     market_structure = _market_structure_analysis(df, atr_value)
 
-    # O cruzamento EMA 9/20 só gera gatilho quando RSI e KDJ estão alinhados.
-    rsi_kdj_ema_call_trigger = bool(ema_cross_up and kdj_flow_bull and rsi_bull)
-    rsi_kdj_ema_put_trigger = bool(ema_cross_down and kdj_flow_bear and rsi_bear)
+    # A posição e a inclinação das EMA 9/20 definem a direção vigente.
+    # Não exige cruzamento na vela atual: o alinhamento já formado continua válido.
+    rsi_kdj_ema_call_trigger = bool(ma_bull and kdj_flow_bull and rsi_bull)
+    rsi_kdj_ema_put_trigger = bool(ma_bear and kdj_flow_bear and rsi_bear)
     flow_call_conditions = {
         "ema9_20_rsi_kdj_aligned": rsi_kdj_ema_call_trigger,
         "kdj_fast_turning_up": bool(kdj_flow_bull),
