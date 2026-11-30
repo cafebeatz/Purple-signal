@@ -837,10 +837,16 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
     }catch(err){$('history-body').innerHTML=`<tr><td colspan="7" class="text-rose-300">${escapeHtml(err.message)}</td></tr>`}
   }
   function checkPendingApproval(items){
-    if(activeRobotMode!=='semi'||!scanning||!brokerConnected)return;
+    if(activeRobotMode!=='semi'||!scanning)return;
+    const list=Array.isArray(items)?items:[];
     const now=Date.now();
+    const isPending=x=>{
+      const result=String(x?.result??x?.status??'PENDENTE').toUpperCase();
+      const approval=String(x?.approval_status??x?.approval??'').toUpperCase();
+      return result==='PENDENTE'&&['AGUARDANDO_CONFIRMACAO','AGUARDANDO_APROVACAO'].includes(approval);
+    };
     let pending=pendingApprovalSignalId
-      ?items.find(x=>x.id===pendingApprovalSignalId&&x.result==='PENDENTE'&&x.approval_status==='AGUARDANDO_CONFIRMACAO')
+      ?list.find(x=>String(x.id??x.signal_id??'')===String(pendingApprovalSignalId)&&isPending(x))
       :null;
     if(pendingApprovalSignalId&&!pending){
       pendingApprovalSignalId=null;
@@ -848,13 +854,17 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
       $('signal-approval-modal').classList.add('hidden');
     }
     if(!pending){
-      pending=items.find(x=>x.result==='PENDENTE'&&x.approval_status==='AGUARDANDO_CONFIRMACAO'&&x.id&&!deferredApprovalIds.has(x.id)&&(!x.expires_at||new Date(x.expires_at).getTime()>now));
+      pending=list.find(x=>{
+        const id=x?.id??x?.signal_id;
+        return isPending(x)&&id&&!deferredApprovalIds.has(id)&&
+          (!x.expires_at||new Date(x.expires_at).getTime()>now);
+      });
     }
     if(!pending)return;
-    pendingApprovalSignalId=pending.id;
-    const dir=String(pending.direction||'').toUpperCase();
+    pendingApprovalSignalId=pending.id??pending.signal_id;
+    const dir=String(pending.direction||pending.action||'').toUpperCase();
     const prep=pending.entry_preparation||{};
-    approvalPrepared=prep.status==='PREPARADA';
+    approvalPrepared=String(prep.status||'').toUpperCase()==='PREPARADA';
     $('approval-asset').textContent=getAsset(pending);
     $('approval-direction').textContent=directionLabel(dir);
     $('approval-direction').className=directionClass(dir);
@@ -862,13 +872,15 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
     $('approval-price').textContent=pending.price==null?'—':fmt(pending.price,5);
     $('approval-amount').textContent=fmt(pending.trade_amount??$('robot-amount').value,2);
     $('approval-expiry').textContent='Preparação: 20s antes do fechamento';
-    $('signal-approval-summary').textContent=`Sinal identificado: ${getAsset(pending)} em ${directionLabel(dir)}, confiança ${pending.confidence??'—'}%. A janela de confirmação já foi aberta.`;
-    $('signal-approval-confirm').disabled=!approvalPrepared||approvalActionBusy;
-    $('signal-approval-message').textContent=approvalPrepared
-      ?'Ordem pré-validada. Confirme para enviar agora à corretora; a expiração M1 começa após o aceite.'
-      :prep.status==='AGUARDANDO_CONFIRMACAO_TECNICA'
-        ?'Sinal encontrado. O sistema está revalidando fluxo e direção; o envio será liberado quando a preparação estiver aprovada.'
-        :'Sinal encontrado. A ordem será preparada 20 segundos antes do fechamento da vela. Você já pode acompanhar esta janela.';
+    $('signal-approval-summary').textContent=`Sinal identificado: ${getAsset(pending)} em ${directionLabel(dir)}, confiança ${pending.confidence??'—'}%. A janela de confirmação está aberta.`;
+    $('signal-approval-confirm').disabled=!approvalPrepared||approvalActionBusy||!brokerConnected;
+    $('signal-approval-message').textContent=!brokerConnected
+      ?'Sinal pendente identificado. Conecte e autentique a corretora para liberar o envio; você pode recusar ou adiar este sinal.'
+      :approvalPrepared
+        ?'Ordem pré-validada. Confirme para enviar agora à corretora; a expiração M1 começa após o aceite.'
+        :String(prep.status||'').toUpperCase()==='AGUARDANDO_CONFIRMACAO_TECNICA'
+          ?'Sinal encontrado. O sistema está revalidando fluxo e direção; o envio será liberado quando a preparação estiver aprovada.'
+          :'Sinal encontrado. A ordem será preparada 20 segundos antes do fechamento da vela. Você já pode acompanhar esta janela.';
     $('signal-approval-modal').classList.remove('hidden');
     if(window.lucide)lucide.createIcons();
   }
