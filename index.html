@@ -242,7 +242,8 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
           <label>Etapas Soros<select id="soros-steps" class="field mt-1"><option value="1">Soros 1</option><option value="2">Soros 2</option><option value="3">Soros 3</option></select></label>
         </div>
         <div class="ps-action-grid">
-          <button id="scan-start" class="btn btn-primary" type="button" disabled><i data-lucide="scan-search"></i> FAZER VARREDURA</button>
+          <button id="scan-start" class="btn btn-primary" type="button" disabled><i data-lucide="scan-search"></i> INICIAR SCANNER</button>
+          <button id="market-refresh" class="btn btn-secondary" type="button" disabled><i data-lucide="refresh-cw"></i> ATUALIZAR MERCADO</button>
           <button id="scan-stop" class="btn btn-danger hidden" type="button"><i data-lucide="square"></i> Parar scanner</button>
           <button id="robot-start" class="btn btn-auto" type="button" disabled><i data-lucide="play"></i> Ativar Semiautomático</button>
           <button id="robot-pause" class="btn btn-secondary" type="button" disabled><i data-lucide="pause"></i> Pausar</button>
@@ -419,6 +420,7 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
     $('broker-connect').classList.toggle('hidden',brokerConnected);
     $('broker-disconnect').classList.toggle('hidden',!brokerConnected);
     $('scan-start').disabled=!brokerConnected||scanning;
+    $('market-refresh').disabled=!brokerConnected;
     $('refresh-balance').disabled=!brokerConnected;
     if(data.balance!==undefined){$('balance').textContent=`${fmt(data.balance,2)} ${safe(data.currency||'')}`;$('balance-note').textContent=`Conta ${safe(data.account_type||$('account-type').value).toUpperCase()} · resposta da API`}
     else if(!brokerConnected){$('balance').textContent='—';$('balance-note').textContent='Nenhum saldo confirmado'}
@@ -436,6 +438,20 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
   $('refresh-balance').addEventListener('click',async()=>{
     try{const s=await api('/broker/refresh-balance',{method:'POST'});const x=s.session||s;if(x.balance!==undefined)updateBrokerUI(x);else toast('A API não retornou o saldo.')}
     catch(err){toast(err.message)}
+  });
+  $('market-refresh').addEventListener('click',async()=>{
+    const button=$('market-refresh');
+    button.disabled=true;
+    $('scan-message').textContent='Consultando novamente os ativos disponíveis na corretora...';
+    try{
+      const result=await api('/broker/refresh-assets',{method:'POST'});
+      $('scan-message').textContent='Mercado atualizado: '+result.total+' ativos · '+result.open+' mercado aberto · '+result.otc+' OTC · '+result.crypto+' cripto.';
+      toast('Lista de ativos atualizada pela corretora.');
+      await refreshScan();
+    }catch(err){
+      $('scan-message').textContent='Falha ao atualizar o mercado: '+err.message;
+      toast(err.message);
+    }finally{button.disabled=!brokerConnected}
   });
 
   function readConfig(){return {
