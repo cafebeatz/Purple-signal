@@ -28,12 +28,6 @@ def rsi(series: pd.Series, period: int = 14) -> pd.Series:
     return (100 - 100 / (1 + rs)).fillna(50)
 
 
-def macd(series: pd.Series, fast: int = 12, slow: int = 26, signal: int = 9):
-    line = ema(series, fast) - ema(series, slow)
-    signal_line = ema(line, signal)
-    return line, signal_line, line - signal_line
-
-
 def kdj_custom(high: pd.Series, low: pd.Series, close: pd.Series, period: int = 21):
     lowest = low.rolling(period, min_periods=period).min()
     highest = high.rolling(period, min_periods=period).max()
@@ -581,7 +575,6 @@ def analyze_candles(candles: list[dict]) -> dict:
 
     close, high, low = df.close, df.high, df.low
     ma9, ma21, ma100 = ema(close, 9), ema(close, 20), ema(close, 100)
-    macd_line, macd_signal, macd_hist = macd(close)
     
     rsi14 = rsi(close, 14)
     cog_series = center_of_gravity(close, period=10)
@@ -664,14 +657,6 @@ def analyze_candles(candles: list[dict]) -> dict:
         "LATERAL"
     )
 
-    macd_bull = (
-        float(macd_line.iloc[i]) > float(macd_signal.iloc[i])
-        and float(macd_hist.iloc[i]) >= float(macd_hist.iloc[ip])
-    )
-    macd_bear = (
-        float(macd_line.iloc[i]) < float(macd_signal.iloc[i])
-        and float(macd_hist.iloc[i]) <= float(macd_hist.iloc[ip])
-    )
     
     rsi_bull = rsi_value <= 10 or (rsi_value < 45 and cog_value > 0)
     rsi_bear = rsi_value >= 90 or (rsi_value > 55 and cog_value < 0)
@@ -695,11 +680,11 @@ def analyze_candles(candles: list[dict]) -> dict:
 
     confirms_for = {
         "CALL": [
-            macd_bull, rsi_bull, adx_confirms,
+            rsi_bull, adx_confirms,
             kdj_bull, ma_bull, ema100_bull,
         ],
         "PUT": [
-            macd_bear, rsi_bear, adx_confirms,
+            rsi_bear, adx_confirms,
             kdj_bear, ma_bear, ema100_bear,
         ],
     }
@@ -795,7 +780,7 @@ def analyze_candles(candles: list[dict]) -> dict:
         and bullish_reversal_candle
     ):
         mean_reversion_confirmations = sum(
-            [macd_bull, rsi_value < 50, kdj_bull]
+            [rsi_value < 50, kdj_bull]
         )
         if mean_reversion_confirmations >= 2:
             mean_reversion_direction = "CALL"
@@ -806,7 +791,7 @@ def analyze_candles(candles: list[dict]) -> dict:
         and bearish_reversal_candle
     ):
         mean_reversion_confirmations = sum(
-            [macd_bear, rsi_value > 50, kdj_bear]
+            [rsi_value > 50, kdj_bear]
         )
         if mean_reversion_confirmations >= 2:
             mean_reversion_direction = "PUT"
@@ -988,7 +973,7 @@ def analyze_candles(candles: list[dict]) -> dict:
         if pullback_data["detected"] and pullback_data["direction"] == direction:
             entry_context_warnings.append("PULLBACK_CONFIRMADO")
 
-        # MACD, EMA100, ADX, fluxo, estrutura e volatilidade
+        # EMA100, ADX, fluxo, estrutura e volatilidade
         # qualificam a confiança; não anulam uma direção já identificada.
         direction_sign = 1.0 if direction == "CALL" else -1.0
         if confirm_count < 2:
@@ -1095,14 +1080,6 @@ def analyze_candles(candles: list[dict]) -> dict:
             brain_score = min(97, brain_score + 2)
     confidence = int(brain_score) if direction != "NEUTRO" else 0
 
-    macd_cross_up = (
-        float(macd_line.iloc[ip]) <= float(macd_signal.iloc[ip])
-        and macd_bull
-    )
-    macd_cross_down = (
-        float(macd_line.iloc[ip]) >= float(macd_signal.iloc[ip])
-        and macd_bear
-    )
     indicators = {
         "strategy_version": "V5_CLEAN_INDICATORS",
         "price_action_pattern": advanced_structure["price_action_pattern"],
@@ -1212,14 +1189,6 @@ def analyze_candles(candles: list[dict]) -> dict:
             else "INACTIVE"
         ),
         "reversal_alert_evidence": reversal_alert_evidence,
-        "macd": round(float(macd_line.iloc[i]), 6),
-        "macd_signal": round(float(macd_signal.iloc[i]), 6),
-        "macd_status": (
-            "COMPRA" if macd_cross_up else
-            "VENDA" if macd_cross_down else
-            "ALTA" if macd_bull else
-            "BAIXA"
-        ),
         "rsi": round(rsi_value, 2),
         "rsi_status": (
             "SOBRECOMPRA" if rsi_value >= 90 else
@@ -1305,12 +1274,6 @@ def rsi(series: pd.Series, period: int = 14) -> pd.Series:
     ).mean()
     rs = avg_gain / avg_loss.replace(0, np.nan)
     return (100 - 100 / (1 + rs)).fillna(50)
-
-
-def macd(series: pd.Series, fast: int = 12, slow: int = 26, signal: int = 9):
-    line = ema(series, fast) - ema(series, slow)
-    signal_line = ema(line, signal)
-    return line, signal_line, line - signal_line
 
 
 def kdj_custom(
@@ -2132,7 +2095,6 @@ def _analyze_breakout_ma_rsi(candles: list[dict]) -> dict:
         "entry_filter_reasons": [] if direction in ("CALL", "PUT") else [
             "ROMPIMENTO_MA_RSI_NAO_ALINHADOS"
         ],
-        "macd_status": "NAO_UTILIZADO",
         "flow_direction": "NAO_UTILIZADO",
         "signal_mode": "BREAKOUT" if direction in ("CALL", "PUT") else "NONE",
         "brain_score": int(confidence),
@@ -2185,7 +2147,6 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
 
     close, high, low = df.close, df.high, df.low
     ma9, ma21, ma100 = ema(close, 9), ema(close, 20), ema(close, 100)
-    macd_line, macd_signal, macd_hist = macd(close)
 
     rsi14 = rsi(close, 14)
     cog_series = center_of_gravity(close, period=10)
@@ -2290,14 +2251,6 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         else "LATERAL"
     )
 
-    macd_bull = (
-        float(macd_line.iloc[i]) > float(macd_signal.iloc[i])
-        and float(macd_hist.iloc[i]) >= float(macd_hist.iloc[ip])
-    )
-    macd_bear = (
-        float(macd_line.iloc[i]) < float(macd_signal.iloc[i])
-        and float(macd_hist.iloc[i]) <= float(macd_hist.iloc[ip])
-    )
 
     # RSI 14 preservado. Entre 20 e 28, a direção é avaliada:
     # subindo favorece CALL; caindo permanece em observação perto da sobrevenda,
@@ -2356,7 +2309,6 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
 
     confirms_for = {
         "CALL": [
-            macd_bull,
             rsi_bull,
             adx_confirms,
             kdj_bull,
@@ -2364,7 +2316,6 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
             ema100_bull,
         ],
         "PUT": [
-            macd_bear,
             rsi_bear,
             adx_confirms,
             kdj_bear,
@@ -2744,7 +2695,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         "CALL": {
             "flow_setup": bool(flow_call),
             "reversal_setup": bool(reversal_call or reversal_alert_direction == "CALL"),
-            "ema9_21": bool(ma_bull), "macd": bool(macd_bull),
+            "ema9_21": bool(ma_bull),
             "rsi": bool(rsi_bull), "kdj": bool(kdj_bull),
             "ema100": ema100_direction == "CALL",
             "trend": trend_direction == "CALL",
@@ -2756,7 +2707,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         "PUT": {
             "flow_setup": bool(flow_put),
             "reversal_setup": bool(reversal_put or reversal_alert_direction == "PUT"),
-            "ema9_21": bool(ma_bear), "macd": bool(macd_bear),
+            "ema9_21": bool(ma_bear),
             "rsi": bool(rsi_bear), "kdj": bool(kdj_bear),
             "ema100": ema100_direction == "PUT",
             "trend": trend_direction == "PUT",
@@ -2767,7 +2718,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         },
     }
     candidate_weights = {
-        "flow_setup": 2, "reversal_setup": 2, "ema9_21": 2, "macd": 2,
+        "flow_setup": 2, "reversal_setup": 2, "ema9_21": 2,
         "rsi": 1, "kdj": 1, "ema100": 1, "trend": 2,
         "flow_pressure": 2, "structure": 2, "candle_pressure": 1,
         "pullback": 1,
@@ -2907,12 +2858,6 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         if advanced_structure["liquidity_sweep_direction"] == direction:
             brain_score = min(97, brain_score + 2)
     confidence = int(brain_score) if direction != "NEUTRO" else 0
-    macd_cross_up = (
-        float(macd_line.iloc[ip]) <= float(macd_signal.iloc[ip]) and macd_bull
-    )
-    macd_cross_down = (
-        float(macd_line.iloc[ip]) >= float(macd_signal.iloc[ip]) and macd_bear
-    )
     indicators = {
         "strategy_version": "V11_EMA9_20_RSI50_90_10_KDJ_ALIGNMENT",
         "price_action_pattern": advanced_structure["price_action_pattern"],
@@ -2994,40 +2939,12 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
             else ma_bear if candidate_direction == "PUT"
             else False
         ),
-        "macd_confirmation_passed": bool(
-            macd_bull if candidate_direction == "CALL"
-            else macd_bear if candidate_direction == "PUT"
-            else False
-        ),
-        "ema_macd_confirmation": {
-            "ema": bool(
-                ma_bull if candidate_direction == "CALL"
-                else ma_bear if candidate_direction == "PUT"
-                else False
-            ),
-            "macd": bool(
-                macd_bull if candidate_direction == "CALL"
-                else macd_bear if candidate_direction == "PUT"
-                else False
-            ),
-        },
         "ema100_direction": ema100_direction,
         "ema100_filter": ema100_direction,
         "kdj_k": round(k_now, 2),
         "kdj_d": round(d_now, 2),
         "kdj_j": round(j_now, 2),
         "kdj_direction": kdj_direction,
-        "macd": round(float(macd_line.iloc[i]), 6),
-        "macd_signal": round(float(macd_signal.iloc[i]), 6),
-        "macd_status": (
-            "COMPRA"
-            if macd_cross_up
-            else "VENDA"
-            if macd_cross_down
-            else "ALTA"
-            if macd_bull
-            else "BAIXA"
-        ),
         "rsi": round(rsi_value, 2),
         "rsi_status": (
             "SOBRECOMPRA" if rsi_value >= 90 else
@@ -3131,7 +3048,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
 def analyze_candles(candles: list[dict]) -> dict:
     """Estratégia principal: rompimento, pullback e retorno à EMA 21.
 
-    As EMAs e o MACD são confirmações, não filtros obrigatórios de tendência
+    As EMAs são confirmações, não filtros obrigatórios de tendência
     para definir o lado. A análise legada consolidada identifica o contexto,
     inclui fluxo/estrutura/rompimentos e os setups de pullback e reversão à
     média; os filtros clássicos continuam validando a entrada.
@@ -3147,7 +3064,6 @@ def analyze_candles(candles: list[dict]) -> dict:
     indicators["primary_strategy"] = "FLOW_CONTEXT_WITH_EMA_SPREAD_AND_CANDLE_STRENGTH"
     indicators["soft_strength_scoring_active"] = True
     indicators["ema_is_confirmation_not_direction_gate"] = True
-    indicators["macd_is_entry_confirmation"] = False
     indicators["legacy_filters_active"] = True
     indicators["rsi_kdj_next_candle_reversal"] = True
     indicators["other_indicators_are_confirmation_only"] = True
