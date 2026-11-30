@@ -1058,6 +1058,8 @@ def analyze_candles(candles: list[dict]) -> dict:
 
     entry_filter_reasons = []
     entry_context_warnings = []
+    if reversal_alert_active and not reversal_alert_confirmed:
+        entry_filter_reasons.append("REVERSAO_AGUARDANDO_EVIDENCIAS_DE_PRECO_E_FLUXO")
     if absorption_conflict:
         entry_context_warnings.append("ABSORCAO_CONTRA_DIRECAO_PENALIZADA")
     if direction != "NEUTRO":
