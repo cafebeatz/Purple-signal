@@ -2273,16 +2273,31 @@ async def robot_start(
         raise HTTPException(status_code=401, detail="Senha geral do modo automático inválida.")
 
     state = _state(user_id)
+    session = _BROKER_SESSIONS.get(user_id)
+    if not session or not session.connected:
+        raise HTTPException(status_code=400, detail="A sessão da corretora não está conectada. Reconecte antes de ativar o automático.")
+    if not session.assets:
+        raise HTTPException(status_code=409, detail="A corretora não confirmou ativos disponíveis. Atualize os ativos antes de ativar o automático.")
+    if state.get("risk_halted"):
+        raise HTTPException(status_code=423, detail="Robô bloqueado pela proteção diária: " + state["risk_reason"])
+
     if state["running"]:
-        if state.get("risk_halted"):
-            raise HTTPException(status_code=423, detail="Robô bloqueado pela proteção diária: " + state["risk_reason"])
         state.update({"auto_trade": True, "paused": False, "amount": payload.amount,
                       "target_gain": payload.target_gain, "max_loss": payload.max_loss,
                       "progression_mode": payload.progression_mode,
                       "soros_steps": payload.soros_steps,
                       "progression_level": 0, "progression_profit_pool": 0.0,
                       "timeframe": "M1"})
-        return {"ok": True, "message": "Robô automático autorizado e ativado", "running": True}
+        # Recupera o scanner se o estado persistido em memória disser running,
+        # mas a task tiver terminado/perdido. Evita ativação "fantasma".
+        task = _SCAN_TASKS.get(user_id)
+        if task is None or task.done():
+            state["candles"] = {}
+            state["live_candles"] = {}
+            state["candle_fetch_ts"] = {}
+            state["message"] = "Autorização aceita; recuperando o processo de varredura automática..."
+            await _start_scan_task(user_id)
+        return {"ok": True, "message": "Modo automático autorizado; scanner ativo em M1.", "running": True}
 
     return await _start_scan_with_config(
         user_id, timeframe="M1", min_confidence=state["min_confidence"],
