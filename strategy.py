@@ -2863,8 +2863,10 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
             entry_context_warnings.append("ESTRUTURA_ALINHADA")
         if pullback_data["detected"] and pullback_data["direction"] == direction:
             entry_context_warnings.append("PULLBACK_CONFIRMADO")
-    if reversal_alert_active and not reversal_alert_confirmed and reversal_alert_direction == direction:
-        entry_filter_reasons.append("REVERSAO_AGUARDANDO_EVIDENCIAS_DE_PRECO_E_FLUXO")
+    if reversal_alert_active and not reversal_alert_confirmed:
+        # Durante o candle de confirmação, não autoriza nem a direção original
+        # nem a reversão antecipada: aguarda o fechamento do próximo candle.
+        entry_filter_reasons.append("REVERSAO_AGUARDANDO_FECHAMENTO_DO_PROXIMO_CANDLE")
     if direction == "NEUTRO":
         entry_filter_reasons.append("DIRECAO_NAO_CONFIRMADA")
     else:
