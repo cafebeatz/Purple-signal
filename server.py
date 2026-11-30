@@ -1475,63 +1475,42 @@ async def _scan_loop(user_id: str) -> None:
 
                 for asset in batch:
                     incoming = batch_data.get(asset) or []
-                    forming_candles = []
                     if not incoming:
                         progress["errors"] += 1
                     else:
                         fetch_times[asset] = fetched_at
                         asset_now_ts = int(utc_now().timestamp())
                         incoming_closed = [
-                            c for c in incoming
-                            if int(c.get("ts", 0)) + tf_seconds <= asset_now_ts
+                            candle for candle in incoming
+                            if int(candle.get("ts", 0)) + tf_seconds <= asset_now_ts
                         ]
                         forming_candles = [
-                            c for c in incoming
-                            if int(c.get("ts", 0)) > 0
-                            and int(c.get("ts", 0)) <= asset_now_ts
-                            and int(c.get("ts", 0)) + tf_seconds > asset_now_ts
+                            candle for candle in incoming
+                            if int(candle.get("ts", 0)) > 0
+                            and int(candle.get("ts", 0)) <= asset_now_ts
+                            and int(candle.get("ts", 0)) + tf_seconds > asset_now_ts
                         ]
                         candle_cache[asset] = _merge_candles(
                             candle_cache.get(asset, []), incoming_closed, 120
                         )
-
-                    closed = candle_cache.get(asset, [])
-                    if closed:
-                        # Analisa também a vela M1 ainda em formação. O cache
-                        # histórico continua contendo somente velas fechadas.
                         forming = max(
                             forming_candles,
                             key=lambda candle: int(candle.get("ts", 0)),
                             default=None,
                         )
-                        live_candle_used = bool(
-                            forming and int(forming.get("ts", 0)) >= int(closed[-1].get("ts", 0))
-                        )
-                        if live_candle_used:
-                            live_candles = _merge_candles(closed, [forming], 120)
-                            state.setdefault("live_candles", {})[asset] = live_candles
-                            analysis = analyze_candles(live_candles)
-                            live_indicators = dict(analysis.get("indicators") or {})
-                            live_indicators["entry_mode"] = "INTRABAR"
-                            live_indicators["forming_candle_ts"] = int(forming["ts"])
-                            analysis["indicators"] = live_indicators
-                            analysis["pending_final_confirmation"] = not bool(
-                                live_indicators.get("final_entry_confirmation_passed")
+                        if forming:
+                            state.setdefault("live_candles", {})[asset] = _merge_candles(
+                                candle_cache.get(asset, []), [forming], 120
                             )
-                            analysis["three_candle_check"] = {
-                                "ready": bool(analysis.get("ready")),
-                                "required": 1,
-                                "available": 1,
-                                "reason": "Confirmação intrabar: inclui a vela M1 em formação; não aguarda o fechamento.",
-                            }
-                            signal_candle_ts = int(forming["ts"])
                         else:
-                            # Não mascara ausência de candle em formação como se fosse intrabar.
                             state.setdefault("live_candles", {}).pop(asset, None)
-                            live_candles = closed
-                            analysis = _analyze_last_three_closed(closed)
-                            signal_candle_ts = int(closed[-1]["ts"])
 
+                    closed = candle_cache.get(asset, [])
+                    if closed:
+                        # A estratégia e o consenso 2-de-3 usam exclusivamente
+                        # candles M1 fechados. Vela em formação fica só para exibição.
+                        analysis = _analyze_last_three_closed(closed)
+                        signal_candle_ts = int(closed[-1].get("ts", 0))
                         direction = str(analysis.get("direction", "NEUTRO")).upper()
                         is_ready = bool(analysis.get("ready"))
                         indicators = analysis.get("indicators") or {}
@@ -1545,11 +1524,14 @@ async def _scan_loop(user_id: str) -> None:
                             analysis["direction"] = direction
                         analysis["candidate_direction"] = candidate_direction
                         is_candidate = is_ready and candidate_direction in {"CALL", "PUT"}
-                        final_status = str(indicators.get("final_entry_confirmation", "")).upper()
-                        final_passed = bool(indicators.get("final_entry_confirmation_passed"))
-                        is_confirmed = (
-                            live_candle_used
-                            and is_ready
+                        final_status = str(
+                            indicators.get("final_entry_confirmation", "")
+                        ).upper()
+                        final_passed = bool(
+                            indicators.get("final_entry_confirmation_passed")
+                        )
+                        is_confirmed = bool(
+                            is_candidate
                             and direction in {"CALL", "PUT"}
                             and final_passed
                             and final_status in {"APPROVED", "CONFIRMED_AFTER_OPPOSING_FORCE"}
@@ -1563,21 +1545,16 @@ async def _scan_loop(user_id: str) -> None:
                                 else ("OTC" if market_type_for_asset(asset) == "otc" else "Mercado Aberto")
                             ),
                             "candle_ts": signal_candle_ts,
-                            "candle_close_at": (
-                                signal_candle_ts + tf_seconds
-                                if live_candle_used
-                                else int(utc_now().timestamp()) + tf_seconds
-                            ),
-                            "confirmation_candle_timestamps": (
-                                [int(c.get("ts", 0)) for c in closed[-2:]] + ([signal_candle_ts] if live_candle_used else [])
-                            ),
+                            "candle_close_at": int(utc_now().timestamp()) + tf_seconds,
+                            "confirmation_candle_timestamps": [
+                                int(candle.get("ts", 0)) for candle in closed[-3:]
+                            ],
                             "signal_ready": is_candidate,
                             "entry_confirmed": is_confirmed,
                             "status": (
-                                "CONFIRMADO_INTRABAR" if is_confirmed
-                                else "SINAL_IDENTIFICADO_AGUARDANDO_PREPARACAO" if is_candidate
-                                else "AGUARDANDO_VELA_EM_FORMACAO" if is_ready and not live_candle_used
-                                else "AGUARDANDO_CONFIRMACAO_FINAL" if is_ready
+                                "CONFIRMADO_CANDLES_FECHADOS" if is_confirmed
+                                else "CANDIDATO_2_DE_3_AGUARDANDO_PREPARACAO" if is_candidate
+                                else "AGUARDANDO_CONSENSO_2_DE_3" if is_ready
                                 else "AGUARDANDO_DADOS"
                             ),
                             **analysis,
@@ -1763,6 +1740,12 @@ async def _start_scan_with_config(
 
     if new_session:
         _start_new_session(state, "Nova sessão iniciada")
+
+    # Uma nova ativação inicia uma varredura realmente completa: não reutiliza
+    # candles nem timestamps antigos como se fossem dados recém-consultados.
+    state["candles"] = {}
+    state["live_candles"] = {}
+    state["candle_fetch_ts"] = {}
 
     state.update(
         {
