@@ -1552,9 +1552,14 @@ async def _scan_loop(user_id: str) -> None:
                             ],
                             "signal_ready": is_candidate,
                             "entry_confirmed": is_confirmed,
+                            "candidate_stage": indicators.get("candidate_stage") or ("IDENTIFICADO" if is_confirmed else "EM_FORMACAO"),
+                            "candidate_score_call": int(indicators.get("candidate_score_call") or 0),
+                            "candidate_score_put": int(indicators.get("candidate_score_put") or 0),
                             "status": (
-                                "CONFIRMADO_CANDLES_FECHADOS" if is_confirmed
-                                else "CANDIDATO_2_DE_3_AGUARDANDO_PREPARACAO" if is_candidate
+                                "CALL_IDENTIFICADO" if is_confirmed and direction == "CALL"
+                                else "PUT_IDENTIFICADO" if is_confirmed and direction == "PUT"
+                                else "CALL_EM_FORMACAO" if is_candidate and direction == "CALL"
+                                else "PUT_EM_FORMACAO" if is_candidate and direction == "PUT"
                                 else "AGUARDANDO_CONSENSO_2_DE_3" if is_ready
                                 else "AGUARDANDO_DADOS"
                             ),
@@ -1619,7 +1624,7 @@ async def _scan_loop(user_id: str) -> None:
             state["best"] = signal_results[0] if signal_results else None
 
             best = state["best"]
-            if best and float(best.get("confidence") or 0) >= state["min_confidence"]:
+            if best and bool(best.get("entry_confirmed")) and float(best.get("confidence") or 0) >= state["min_confidence"]:
                 last_candle = state["last_signal_candle"].get(best["asset"])
                 same = await db.signals.find_one(
                     {
@@ -1644,6 +1649,11 @@ async def _scan_loop(user_id: str) -> None:
                         f"{best['direction']} ({best['confidence']}%) — preparando entrada."
                     )
 
+            elif best:
+                state["message"] = (
+                    f"Candidato {best['direction']} em formação: {best['asset']} "
+                    f"({best['confidence']}%). Aguardando confirmação técnica final; nenhuma ordem foi autorizada."
+                )
             elif not signal_results:
                 state["message"] = (
                     f"Scanner analisando {len(ranking_results)} ativo(s) "
@@ -2025,6 +2035,48 @@ async def scan_start(
         new_session=True,
         progression_mode=payload.progression_mode,
         soros_steps=payload.soros_steps,
+    )
+
+
+@api.post("/scan/rescan")
+async def scan_rescan(user=Depends(get_current_user)):
+    """Executa uma nova varredura completa sem apagar sessão nem histórico."""
+    user_id = user["id"]
+    state = _state(user_id)
+    session = _BROKER_SESSIONS.get(user_id)
+    if not session or not session.connected:
+        raise HTTPException(status_code=400, detail="Conecte uma corretora antes de iniciar uma nova varredura.")
+
+    await _refresh_risk_state(user_id)
+    if state.get("auto_trade") and state.get("risk_halted"):
+        raise HTTPException(status_code=423, detail="Nova varredura automática indisponível: proteção diária ativada.")
+
+    # Interrompe o ciclo anterior e descarta apenas cache/resultados de scanner.
+    # A sessão, o histórico, as operações e a deduplicação por candle são preservados.
+    await _stop_scan(user_id)
+    state["candles"] = {}
+    state["live_candles"] = {}
+    state["candle_fetch_ts"] = {}
+    state["ranking"] = []
+    state["best"] = None
+    state["scan_progress"] = {
+        "total": len(session.assets), "fetched": 0, "analyzed": 0,
+        "remaining": len(session.assets), "errors": 0,
+    }
+    state["message"] = "Nova varredura solicitada; atualizando e reavaliando os ativos disponíveis."
+
+    return await _start_scan_with_config(
+        user_id,
+        timeframe="M1",
+        min_confidence=int(state.get("min_confidence") or 60),
+        auto_trade=bool(state.get("auto_trade")),
+        amount=float(state.get("amount") or 0),
+        target_gain=float(state.get("target_gain") or 0),
+        max_loss=float(state.get("max_loss") or 0),
+        new_session=False,
+        progression_mode=str(state.get("progression_mode") or "none"),
+        soros_steps=int(state.get("soros_steps") or 1),
+        auto_authorized=bool(state.get("auto_trade")),
     )
 
 
