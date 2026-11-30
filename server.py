@@ -2376,28 +2376,22 @@ async def signals_history(
     stats_cursor = db.signals.find(query, {"_id": 0}).sort("ts", DESCENDING)
     all_session_items = await stats_cursor.to_list(length=5000)
 
-    # O histórico operacional mostra exclusivamente ordens efetivamente abertas
-    # ou já fechadas. Sinais sem ordem, recusados e envios não conciliados ficam fora.
-    operational_items = []
-    for item in all_session_items:
-        trade = item.get("trade") or {}
-        order_id = trade.get("order_id")
-        trade_status = str(trade.get("status") or "").strip().upper()
-        if order_id not in (None, "", False) and trade_status in {"ABERTA", "FECHADA"}:
-            operational_items.append(item)
+    # O histórico apresenta todos os sinais persistidos da sessão, não apenas
+    # ordens com order_id. Isso mantém visíveis falhas, bloqueios, rejeições,
+    # envios indeterminados e sinais ainda aguardando confirmação.
+    history_items = all_session_items
 
-    # A fila de aprovação é separada do histórico para o modo semiautomático
-    # continuar recebendo sinais que ainda aguardam decisão do usuário.
+    # A fila de aprovação continua separada para preservar o fluxo semiautomático.
     pending_approvals = [
-        item for item in all_session_items
+        item for item in history_items
         if item.get("result") == "PENDENTE"
         and item.get("approval_status") == "AGUARDANDO_CONFIRMACAO"
     ]
 
     return {
-        "items": operational_items[:limit],
+        "items": history_items[:limit],
         "pending_approvals": pending_approvals,
-        "stats": _history_stats(operational_items),
+        "stats": _history_stats(history_items),
         "session_id": state["session_id"],
         "session_started_at": state["session_started_at"],
     }
