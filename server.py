@@ -441,6 +441,14 @@ def _analyze_last_three_closed(candles: list[dict]) -> dict:
         float(analyses[i].get("confidence") or 0) for i in matching
     ]
     indicators = dict(latest.get("indicators") or {})
+    if has_candidate:
+        candidate_source = dict(analyses[matching[-1]].get("indicators") or {})
+        for key in (
+            "candidate_score_call", "candidate_score_put",
+            "candidate_conditions_call", "candidate_conditions_put",
+        ):
+            if key in candidate_source:
+                indicators[key] = candidate_source[key]
     final_status = str(
         indicators.get("final_entry_confirmation", "NO_CANDIDATE")
     ).upper()
@@ -488,6 +496,7 @@ def _analyze_last_three_closed(candles: list[dict]) -> dict:
         ),
     }
     latest["indicators"] = indicators
+    latest["three_candle_check"] = indicators["three_candle_check"]
     return latest
 
 
