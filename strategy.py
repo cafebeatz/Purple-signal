@@ -1189,9 +1189,6 @@ def analyze_candles(candles: list[dict]) -> dict:
         ),
         "reversal_alert_evidence": reversal_alert_evidence,
         "rsi": round(rsi_value, 2),
-        "rsi_ma": round(rsi_ma_value, 2) if np.isfinite(rsi_ma_value) else None,
-        "rsi_ma_direction": "UP" if rsi_ma_rising else "DOWN",
-        "rsi_50_call_aligned": bool(rsi_50_call_aligned),
         "rsi_status": (
             "SOBRECOMPRA" if rsi_value >= 90 else
             "SOBREVENDA" if rsi_value <= 10 else
@@ -2966,6 +2963,9 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         "kdj_j": round(j_now, 2),
         "kdj_direction": kdj_direction,
         "rsi": round(rsi_value, 2),
+        "rsi_ma": round(rsi_ma_value, 2) if np.isfinite(rsi_ma_value) else None,
+        "rsi_ma_direction": "UP" if rsi_ma_rising else "DOWN",
+        "rsi_50_call_aligned": bool(rsi_50_call_aligned),
         "rsi_status": (
             "SOBRECOMPRA" if rsi_value >= 90 else
             "SOBREVENDA" if rsi_value <= 10 else
