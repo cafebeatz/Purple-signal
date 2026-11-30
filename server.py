@@ -2047,7 +2047,10 @@ async def scan_rescan(user=Depends(get_current_user)):
     if not session or not session.connected:
         raise HTTPException(status_code=400, detail="Conecte uma corretora antes de iniciar uma nova varredura.")
 
+    was_running = bool(state.get("running"))
     await _refresh_risk_state(user_id)
+    if state.get("auto_trade") and not was_running:
+        raise HTTPException(status_code=403, detail="O modo automático foi interrompido. Reautorize-o antes de reiniciar a varredura.")
     if state.get("auto_trade") and state.get("risk_halted"):
         raise HTTPException(status_code=423, detail="Nova varredura automática indisponível: proteção diária ativada.")
 
