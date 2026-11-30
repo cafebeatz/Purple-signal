@@ -238,9 +238,11 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
           <label>Valor por ordem<input id="robot-amount" class="field mt-1" type="number" min="1" max="10000" step="0.01" value="2"></label>
           <label>Meta diária<input id="target-gain" class="field mt-1" type="number" min="0" step="0.01" value="0"></label>
           <label class="ps-span-2">Limite de perda diária<input id="max-loss" class="field mt-1" type="number" min="0" step="0.01" value="0"></label>
+          <label>Progressão<select id="progression-mode" class="field mt-1"><option value="none">Sem Gale / Soros</option><option value="gale">Gale 1 · uma recuperação</option><option value="soros">Soros</option></select></label>
+          <label>Etapas Soros<select id="soros-steps" class="field mt-1"><option value="1">Soros 1</option><option value="2">Soros 2</option><option value="3">Soros 3</option></select></label>
         </div>
         <div class="ps-action-grid">
-          <button id="scan-start" class="btn btn-primary" type="button" disabled><i data-lucide="scan-search"></i> Scanner</button>
+          <button id="scan-start" class="btn btn-primary" type="button" disabled><i data-lucide="scan-search"></i> FAZER VARREDURA</button>
           <button id="scan-stop" class="btn btn-danger hidden" type="button"><i data-lucide="square"></i> Parar scanner</button>
           <button id="robot-start" class="btn btn-auto" type="button" disabled><i data-lucide="play"></i> Ativar Semiautomático</button>
           <button id="robot-pause" class="btn btn-secondary" type="button" disabled><i data-lucide="pause"></i> Pausar</button>
@@ -440,7 +442,9 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
     min_confidence:Number($('confidence').value),
     amount:Number($('robot-amount').value),
     target_gain:Number($('target-gain').value),
-    max_loss:Number($('max-loss').value)
+    max_loss:Number($('max-loss').value),
+    progression_mode:$('progression-mode').value,
+    soros_steps:Number($('soros-steps').value)
   }}
   async function saveConfig(){
     if(!authenticated)return;
@@ -470,12 +474,14 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
     scheduleConfigSave();
     if(selectedAsset)await refreshChart();
   });
-  ['robot-amount','target-gain','max-loss'].forEach(id=>$(id).addEventListener('change',scheduleConfigSave));
+  ['robot-amount','target-gain','max-loss','progression-mode','soros-steps'].forEach(id=>$(id).addEventListener('change',scheduleConfigSave));
+  $('progression-mode').addEventListener('change',()=>{$('soros-steps').disabled=$('progression-mode').value!=='soros'});
+  $('soros-steps').disabled=$('progression-mode').value!=='soros';
   $('scan-start').addEventListener('click',async()=>{
     try{
       await saveConfig();
       const result=await api('/scan/start',{method:'POST',body:JSON.stringify({
-        timeframe:$('timeframe').value,min_confidence:Number($('confidence').value),auto_trade:false,amount:Number($('robot-amount').value),target_gain:Number($('target-gain').value),max_loss:Number($('max-loss').value)
+        timeframe:$('timeframe').value,min_confidence:Number($('confidence').value),auto_trade:false,amount:Number($('robot-amount').value),target_gain:Number($('target-gain').value),max_loss:Number($('max-loss').value),progression_mode:$('progression-mode').value,soros_steps:Number($('soros-steps').value)
       })});
       scanning=true;activeRobotMode='semi';$('robot-mode').value='semi';updateScanUI();updateRobotUI();$('scan-message').textContent=result.message||'Scanner iniciado pelo servidor.';toast('Scanner iniciado em modo semiautomático.');
       await refreshScan();
@@ -607,6 +613,8 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
         $('robot-amount').value=s.amount??$('robot-amount').value;
         $('target-gain').value=s.target_gain??0;
         $('max-loss').value=s.max_loss??0;
+        $('progression-mode').value=s.progression_mode||'none';
+        $('soros-steps').value=String(s.soros_steps||1);
       }
       $('daily-profit').textContent=fmt(s.daily_profit??0,2);$('risk-status').textContent=s.risk_halted?'BLOQUEADO':'Normal';$('risk-status').className='block text-base mt-1 '+(s.risk_halted?'text-rose-300':'text-emerald-300');$('daily-profit-side').textContent=fmt(s.daily_profit??0,2);$('risk-status-side').textContent=s.risk_halted?'BLOQUEADO':'NORMAL';$('robot-status-note').textContent=s.risk_reason||s.message||'Proteção diária ativa conforme configuração.';
       $('scan-message').textContent=s.message|| (scanning?'Scanner ativo no servidor.':'Scanner parado.');
@@ -803,7 +811,7 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
       if(scanning)return;
       try{
         await saveConfig();
-        const result=await api('/scan/start',{method:'POST',body:JSON.stringify({timeframe:'M1',min_confidence:Number($('confidence').value),auto_trade:false,amount:Number($('robot-amount').value),target_gain:Number($('target-gain').value),max_loss:Number($('max-loss').value)})});
+        const result=await api('/scan/start',{method:'POST',body:JSON.stringify({timeframe:'M1',min_confidence:Number($('confidence').value),auto_trade:false,amount:Number($('robot-amount').value),target_gain:Number($('target-gain').value),max_loss:Number($('max-loss').value),progression_mode:$('progression-mode').value,soros_steps:Number($('soros-steps').value)})});
         scanning=true;robotActive=false;activeRobotMode='semi';updateRobotUI();
         $('scan-message').textContent=result.message||'Modo semiautomático ativado.';toast('Semiautomático ativado. Cada ordem aguardará sua confirmação.');
         await refreshScan();
@@ -818,7 +826,7 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
     e.preventDefault();const password=$('robot-password').value;if(!password){$('robot-auth-message').textContent='Digite a senha geral para continuar.';return}
     const btn=$('robot-auth-submit');btn.disabled=true;btn.textContent='Validando…';$('robot-auth-message').textContent='Validando autorização com o servidor…';
     try{
-      const cfg={auto_trade:true,password,amount:Number($('robot-amount').value),target_gain:Number($('target-gain').value),max_loss:Number($('max-loss').value)};
+      const cfg={auto_trade:true,password,amount:Number($('robot-amount').value),target_gain:Number($('target-gain').value),max_loss:Number($('max-loss').value),progression_mode:$('progression-mode').value,soros_steps:Number($('soros-steps').value)};
       const r=await api('/robot/start',{method:'POST',body:JSON.stringify(cfg)});
       robotActive=true;robotPaused=false;activeRobotMode='auto';$('robot-auth-modal').classList.add('hidden');$('robot-password').value='';$('scan-message').textContent=r.message||'Auto-trade autorizado pelo servidor.';toast(r.message||'Auto-trade ativado.');await refreshScan();
     }catch(err){$('robot-auth-message').textContent=err.message;$('scan-message').textContent=err.message;toast(err.message)}
