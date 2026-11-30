@@ -1,6 +1,10 @@
-"""Purple Signal — estratégia consolidada v5 (Modificada).
+"""Purple Signal — estratégia consolidada V7.
 
-Base: Refatorada com KDJ 21, RSI 14 com extremos 90/10, integração de Centro de Gravidade e Estocástico Dual. O Didi Index agora atua exclusivamente como filtro de confirmação de gatilho. """
+Combina contexto de fluxo estimado por OHLCV, tendência, estrutura, pullback,
+retorno à EMA 21 e reversão. EMA 9/21, MACD, RSI, KDJ, ADX e Didi entram
+como confirmações/pontuação; o Didi também participa da validação direcional.
+As três últimas velas são analisadas como confirmação, não como sinal isolado.
+"""
 from __future__ import annotations
 
 from typing import Literal
@@ -608,7 +612,7 @@ def _advanced_structure_v5(df: pd.DataFrame, atr_value: float) -> dict:
 Direction = Literal["CALL", "PUT", "NEUTRO"]
 
 
-def analyze_candles(candles: list[dict]) -> dict:
+def _analyze_candles_v6_reference(candles: list[dict]) -> dict:
     if not isinstance(candles, (list, tuple)) or len(candles) < 100:
         return {"ready": False, "reason": "Candles insuficientes para EMA 100"}
 
@@ -3091,8 +3095,8 @@ def analyze_candles(candles: list[dict]) -> dict:
     indicators["soft_strength_scoring_active"] = True
     indicators["three_candle_confirmation_active"] = True
     indicators["adx_strength_confirmation_active"] = True
-    indicators["ema_is_confirmation_not_direction_gate"] = False
-    indicators["macd_is_entry_confirmation"] = False
+    indicators["ema_is_confirmation_not_direction_gate"] = True
+    indicators["macd_is_entry_confirmation"] = True
     indicators["legacy_filters_active"] = True
     indicators["entry_filter_reasons"] = list(
         indicators.get("entry_filter_reasons") or []
