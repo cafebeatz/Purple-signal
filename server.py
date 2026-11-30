@@ -369,7 +369,9 @@ def _session_out(session: BrokerSession) -> dict:
             "open": len(session.market_assets.get("open", [])),
             "otc": len(session.market_assets.get("otc", [])),
             "crypto": len(session.market_assets.get("crypto", [])),
+            "total": len(session.assets),
         },
+        "assets_by_market": {key: list(value) for key, value in session.market_assets.items()},
     }
 
 
