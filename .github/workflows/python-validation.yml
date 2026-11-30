@@ -14,9 +14,15 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Install test dependencies
-        run: python -m pip install --upgrade pip numpy pandas pytest
+      - name: Install runtime and test dependencies
+        run: python -m pip install --upgrade pip numpy pandas pytest fastapi motor bcrypt pyjwt python-dotenv "pydantic[email]" pymongo
       - name: Compile backend modules
         run: python -m compileall -q server.py strategy.py broker.py broker_worker.py market_news.py scanner.py
+      - name: Import backend without connecting to MongoDB
+        env:
+          MONGO_URL: mongodb://127.0.0.1:27017
+          DB_NAME: purple_signal_ci
+          JWT_SECRET: ci-only-placeholder
+        run: python -c "import server; assert server.app.title == 'Purple Signal Analyst'"
       - name: Run strategy smoke tests
         run: python -m pytest -q tests
