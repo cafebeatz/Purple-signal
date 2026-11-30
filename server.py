@@ -459,6 +459,15 @@ def _analyze_last_three_closed(candles: list[dict]) -> dict:
     entry_confirmed = bool(
         consensus_passed and final_passed and final_status_approved
     )
+    if has_candidate and not consensus_passed and final_status_approved:
+        final_status = "WAIT"
+        indicators["final_entry_confirmation"] = "WAIT"
+        indicators["final_entry_confirmation_reason"] = "CONSENSO_2_DE_3_EM_FORMACAO"
+    indicators["three_candle_entry_consensus_passed"] = bool(consensus_passed)
+    indicators["final_entry_confirmation_passed"] = bool(entry_confirmed)
+    indicators["entry_filter_passed"] = bool(
+        indicators.get("entry_filter_passed") and consensus_passed and final_passed
+    )
     waiting_final = bool(has_candidate and not entry_confirmed)
 
     latest["ready"] = bool(has_candidate)
