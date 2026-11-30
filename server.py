@@ -2521,6 +2521,22 @@ async def assistant_scan(
         "order_id": None,
     }
 
+    duplicate_signal = None
+    if execution_ready and not state.get("paused"):
+        duplicate_signal = await db.signals.find_one({
+            "user_id": user_id,
+            "session_id": state["session_id"],
+            "asset": matched_asset,
+            "candle_ts": int(candles[-1].get("ts") or 0),
+        }, {"_id": 0, "id": 1, "approval_status": 1})
+        if duplicate_signal:
+            execution_ready = False
+            execution.update({
+                "status": "DUPLICADO",
+                "signal_id": duplicate_signal.get("id"),
+                "message": "Este ativo já gerou uma oportunidade neste candle. Nenhuma ordem duplicada foi enviada.",
+            })
+
     if execution_ready and not state.get("paused"):
         best = {
             "asset": matched_asset,
