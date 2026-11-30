@@ -2343,7 +2343,7 @@ def _assistant_strategy_intent(request_text: str) -> dict:
         mode = "COMBINADA" if len(selected) > 1 else selected[0].upper()
     periods = []
     if "media" in normalized or "ema" in normalized or "sma" in normalized:
-        periods = sorted({int(value) for value in re.findall(r"(?<!\\d)(\\d{1,3})(?!\\d)", normalized) if 2 <= int(value) <= 200})
+        periods = sorted({int(value) for value in re.findall(r"(?<!\d)(\d{1,3})(?!\d)", normalized) if 2 <= int(value) <= 200})
         if not periods:
             periods = [9, 20]
     return {
