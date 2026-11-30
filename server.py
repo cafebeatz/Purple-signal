@@ -2208,17 +2208,37 @@ async def reset_signal_study(payload: SignalHistoryResetIn, user=Depends(get_cur
     if payload.confirmation != "ZERAR HISTORICO DE SINAIS":
         raise HTTPException(status_code=400, detail="Confirmação inválida.")
     user_id = user["id"]
-    # Remove somente os registros de estudo do usuário atual; usuários, sessões
-    # da corretora, configurações e código permanecem intactos. Nunca roda no startup.
+
+    # Não apaga registros que ainda podem ser necessários para acompanhar
+    # uma ordem aberta ou uma aprovação manual pendente.
+    active_records = await db.signals.count_documents({
+        "user_id": user_id,
+        "$or": [
+            {"approval_status": {"$in": ["AGUARDANDO_CONFIRMACAO", "EXECUTANDO"]}},
+            {"trade.status": "ABERTA"},
+        ],
+    })
+    if active_records:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Limpeza bloqueada: existem {active_records} sinais aguardando confirmação ou ordens abertas. Finalize ou resolva essas operações antes de apagar o histórico.",
+        )
+
+    # Apaga todo o histórico de sinais (sessão atual e arquivo antigo) e
+    # eventos de aprendizagem deste usuário. Mantém conta, credenciais,
+    # preferências e configurações do robô.
     deleted_signals = await db.signals.delete_many({"user_id": user_id})
     deleted_brain = await db.strategy_brain_events.delete_many({"user_id": user_id})
     state = _state(user_id)
-    _start_new_session(state, "Novo estudo iniciado: histórico antigo de sinais zerado")
-    return {"ok": True, "deleted_signals": deleted_signals.deleted_count,
-            "deleted_learning_events": deleted_brain.deleted_count,
-            "session_id": state["session_id"],
-            "message": "Histórico antigo do usuário removido; novo estudo iniciado."}
-
+    _start_new_session(state, "Histórico completo zerado: novo ciclo iniciado")
+    await _refresh_risk_state(user_id)
+    return {
+        "ok": True,
+        "deleted_signals": deleted_signals.deleted_count,
+        "deleted_learning_events": deleted_brain.deleted_count,
+        "session_id": state["session_id"],
+        "message": "Histórico atual e arquivado removido. Conta e configurações preservadas; novo ciclo iniciado.",
+    }
 
 @api.get("/signals/history")
 async def signals_history(
