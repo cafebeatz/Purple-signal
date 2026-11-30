@@ -312,6 +312,33 @@ async def get_candles_many(
                 if on_asset is not None:
                     await on_asset(asset, candles)
     return result
+async def refresh_market_assets(session: BrokerSession) -> dict:
+    """Consulta novamente os ativos disponíveis na corretora sem reiniciar a sessão."""
+    if not session.connected:
+        raise ConnectionError("Corretora desconectada. Conecte antes de atualizar o mercado.")
+    if session.simulated:
+        grouped = split_assets_by_market(session.assets)
+    else:
+        response = await _call(session, {"op": "refresh_assets"}, timeout=45.0)
+        if not response.get("ok"):
+            raise RuntimeError(str(response.get("error") or "A corretora não confirmou a lista de ativos."))
+        grouped = split_assets_by_market(list(response.get("assets") or []))
+    session.market_assets = {
+        "open": grouped["open"][:MAX_REAL_ASSETS],
+        "otc": grouped["otc"][:MAX_REAL_ASSETS],
+        "crypto": grouped["crypto"][:MAX_REAL_ASSETS],
+    }
+    session.assets = list(dict.fromkeys(session.market_assets["open"] + session.market_assets["otc"]))
+    return {
+        "total": len(session.assets),
+        "open": len(session.market_assets["open"]),
+        "otc": len(session.market_assets["otc"]),
+        "crypto": len(session.market_assets["crypto"]),
+        "assets": list(session.assets),
+        "simulated": session.simulated,
+    }
+
+
 async def get_candles(session: BrokerSession, asset: str, timeframe: str, count: int = 120) -> list[dict]:
     return (await get_candles_many(session, [asset], timeframe, count)).get(asset, [])
 async def place_trade(session: BrokerSession, asset: str, direction: str, amount: float, timeframe: str) -> str:
