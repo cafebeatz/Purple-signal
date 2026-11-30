@@ -1589,7 +1589,7 @@ def _adx(high: pd.Series, low: pd.Series, close: pd.Series, period: int = 14):
         .mean()
         .fillna(0)
     )
-    return adx, positive_directional_component, negative_directional_component, atr
+    return adx, atr
 
 
 def _flow_diagnostics(
