@@ -206,7 +206,28 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
       .ps-top-status .ps-chip{font-size:8px}
     }
 
-  </style>
+  
+/* PURPLE SIGNAL — layout vertical e tela exclusiva de conexão */
+.ps-layout{display:grid!important;grid-template-columns:minmax(0,1fr)!important;gap:12px!important;align-items:stretch!important}
+.ps-rail{position:relative!important;top:auto!important;min-height:0!important;width:100%;flex-direction:row!important;justify-content:flex-start!important;align-items:center!important;flex-wrap:wrap!important;padding:9px!important}
+.ps-rail-link{width:auto!important;min-width:40px;min-height:40px;padding:0 12px;display:inline-flex!important;align-items:center;justify-content:center;gap:8px}
+.ps-rail-link span{display:inline!important;position:static!important;background:transparent!important;border:0!important;padding:0!important;font-size:10px!important}
+.ps-rail-spacer,.ps-rail-core{display:none!important}
+.ps-left-column,.ps-center-column,.ps-right-column{display:contents!important;min-width:0}
+#broker-view{display:none!important}
+.ps-layout.broker-mode>#broker-view{display:block!important}
+.ps-layout.broker-mode>.ps-left-column,
+.ps-layout.broker-mode>.ps-center-column,
+.ps-layout.broker-mode>.ps-right-column{display:none!important}
+.ps-broker-view{width:100%;max-width:none}
+.ps-broker-view>#broker-panel,.ps-broker-view>.ps-balance-card{margin-top:12px}
+@media(max-width:850px){
+  .ps-layout{grid-template-columns:minmax(0,1fr)!important}
+  .ps-rail{position:relative!important;flex-direction:row!important;justify-content:flex-start!important}
+  .ps-rail-link{width:auto!important}
+}
+
+</style>
 </head>
 <body>
   <section id="auth-panel" class="min-h-screen flex items-center justify-center p-4">
@@ -228,7 +249,6 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
     <div class="ps-brand"><div class="ps-brand-mark ps-brand-brain" aria-label="Cérebro digital PURPLE SIGNAL"><i data-lucide="brain-circuit"></i></div><div><div class="ps-brand-name">PURPLE <span>SIGNAL</span></div><small>INTELLIGENCE TRADING SYSTEM</small></div></div>
     <div class="ps-top-status">
       <span class="ps-chip"><span id="api-dot" class="dot"></span><span id="api-status">API aguardando</span></span>
-      <span class="ps-chip"><span id="broker-dot" class="dot"></span><span id="broker-status">Corretora desconectada</span></span>
       <button id="logout" class="btn btn-secondary text-xs" type="button"><i data-lucide="log-out"></i> Sair</button>
     </div>
   </header>
@@ -240,10 +260,12 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
       <a href="#chart-panel" class="ps-rail-link" title="Gráfico"><i data-lucide="candlestick-chart"></i><span>Gráfico</span></a>
       <a href="#robot-panel" class="ps-rail-link" title="Robô"><i data-lucide="bot"></i><span>Robô</span></a>
       <a href="#history-panel" class="ps-rail-link" title="Histórico"><i data-lucide="history"></i><span>Histórico</span></a>
+      <a href="#broker-view" class="ps-rail-link" title="Conexão com a corretora"><i data-lucide="plug-zap"></i><span>Conexão</span></a>
       <div class="ps-rail-spacer"></div><div class="ps-rail-core"><span></span> SENTINELA</div>
     </nav>
 
-    <aside class="ps-left-column">
+    <section id="broker-view" class="ps-card ps-broker-view" aria-label="Conexão com a corretora">
+      <div class="ps-section-head"><div><span class="ps-kicker">CONTA E INTEGRAÇÃO</span><h2>Conexão com a corretora</h2><p>Gerencie a corretora, autenticação e saldo nesta aba separada do dashboard.</p></div><span class="ps-chip"><span id="broker-dot" class="dot"></span><span id="broker-status">Corretora desconectada</span></span></div>
       <section class="ps-card" id="broker-panel">
         <div class="ps-card-title"><i data-lucide="plug-zap"></i><h2>Conexão da corretora</h2></div>
         <form id="broker-form" class="ps-form-stack">
@@ -256,6 +278,15 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
         </form>
         <p id="broker-message" class="ps-help" aria-live="polite">Aguardando conexão confirmada pelo servidor.</p>
       </section>
+      <section class="ps-card ps-balance-card">
+        <div class="ps-card-title"><i data-lucide="wallet"></i><h2>Saldo da corretora</h2></div>
+        <div id="balance" class="ps-balance-value">—</div><div id="balance-note" class="ps-help">Nenhum saldo confirmado</div>
+        <button id="refresh-balance" class="btn btn-secondary w-full mt-3" type="button" disabled>Atualizar saldo</button>
+      </section>
+    </section>
+
+    <aside class="ps-left-column">
+
 
       <section class="ps-card" id="robot-panel">
         <div class="ps-card-title"><i data-lucide="sliders-horizontal"></i><h2>Configuração e execução</h2></div>
@@ -286,11 +317,7 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
         <div id="robot-auth-note" class="ps-auth-note">No semiautomático, cada sinal abre uma janela para você autorizar ou recusar a ordem.</div>
       </section>
 
-      <section class="ps-card ps-balance-card">
-        <div class="ps-card-title"><i data-lucide="wallet"></i><h2>Saldo da corretora</h2></div>
-        <div id="balance" class="ps-balance-value">—</div><div id="balance-note" class="ps-help">Nenhum saldo confirmado</div>
-        <button id="refresh-balance" class="btn btn-secondary w-full mt-3" type="button" disabled>Atualizar saldo</button>
-      </section>
+
     </aside>
 
     <section class="ps-center-column" id="overview-panel">
@@ -958,7 +985,7 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
   updateRobotUI();
   checkAuth().then(ok=>{if(ok){refreshAll().then(startPolling)}});
   window.addEventListener('resize',()=>{if(chartPayload)drawMarketChart()});
-  document.querySelectorAll('.ps-rail-link').forEach(link=>link.addEventListener('click',()=>{document.querySelectorAll('.ps-rail-link').forEach(x=>x.classList.remove('active'));link.classList.add('active');const center=document.querySelector('.ps-center-column');const layout=document.querySelector('.ps-layout');const target=link.getAttribute('href');center.classList.toggle('news-view',target==='#market-news-panel');layout.classList.toggle('news-mode',target==='#market-news-panel');if(target==='#history-panel'){center.classList.add('history-view');center.classList.remove('news-view');layout.classList.remove('news-mode');document.getElementById('history-panel').scrollIntoView({behavior:'smooth',block:'start'});}else{center.classList.remove('history-view');if(target==='#market-news-panel'){window.scrollTo({top:0,behavior:'smooth'});}}}));
+  document.querySelectorAll('.ps-rail-link').forEach(link=>link.addEventListener('click',()=>{document.querySelectorAll('.ps-rail-link').forEach(x=>x.classList.remove('active'));link.classList.add('active');const center=document.querySelector('.ps-center-column');const layout=document.querySelector('.ps-layout');const target=link.getAttribute('href');const brokerMode=target==='#broker-view';layout.classList.toggle('broker-mode',brokerMode);center.classList.toggle('news-view',target==='#market-news-panel');layout.classList.toggle('news-mode',target==='#market-news-panel');if(target==='#history-panel'){center.classList.add('history-view');center.classList.remove('news-view');layout.classList.remove('news-mode');document.getElementById('history-panel').scrollIntoView({behavior:'smooth',block:'start'});}else{center.classList.remove('history-view');if(target==='#market-news-panel'||brokerMode){window.scrollTo({top:0,behavior:'smooth'});}}}));
   if(window.lucide)lucide.createIcons();
 })();
 </script>
