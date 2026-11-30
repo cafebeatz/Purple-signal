@@ -176,7 +176,24 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
 
       .ps-news-item{padding:11px;margin:8px 0;border:1px solid rgba(139,92,246,.2);border-radius:10px;background:rgba(4,8,20,.55)}
     .ps-news-item strong{display:block;color:#e9ddff;font-size:12px}.ps-news-item p{margin-top:5px;color:#aeb8d1;font-size:11px}.ps-news-item small{display:block;margin-top:7px;color:#67e8f9;font-size:9px}.ps-chip-error{border-color:rgba(251,191,36,.45)!important;color:#fcd34d!important}
-</style>
+
+    /* Organização dos atalhos — identidade roxa original preservada */
+    .ps-launchpad{margin-bottom:14px}
+    .ps-launch-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin-top:12px}
+    .ps-launch-tile{min-width:0;display:flex;align-items:center;gap:10px;padding:12px;border:1px solid rgba(168,85,247,.25);border-radius:12px;background:linear-gradient(125deg,rgba(30,19,54,.86),rgba(8,10,25,.9));color:#eee7ff;text-decoration:none;transition:border-color .18s,transform .18s,background .18s}
+    .ps-launch-tile:hover{border-color:#a855f7;background:linear-gradient(125deg,rgba(61,30,99,.7),rgba(12,13,32,.95));transform:translateY(-1px)}
+    .ps-launch-icon{width:36px;height:36px;flex:0 0 36px;display:grid;place-items:center;border-radius:10px;background:rgba(168,85,247,.15);color:#c084fc}
+    .ps-launch-icon svg{width:18px;height:18px}
+    .ps-launch-tile>span:nth-child(2){min-width:0;flex:1}
+    .ps-launch-tile strong,.ps-launch-tile small{display:block}
+    .ps-launch-tile strong{font-size:11px;font-weight:850}
+    .ps-launch-tile small{font-size:9px;line-height:1.4;color:#a99cbd;margin-top:4px}
+    .ps-launch-tile>b{font-size:17px;color:#c084fc;white-space:nowrap}
+    .ps-launch-primary{border-color:rgba(168,85,247,.55);box-shadow:inset 0 0 22px rgba(126,34,206,.09)}
+    .ps-launch-unavailable{opacity:.68;cursor:not-allowed}
+    .ps-launch-unavailable>b{font-size:8px;letter-spacing:.08em;color:#f5c76b}
+    @media(max-width:560px){.ps-launch-grid{grid-template-columns:1fr}.ps-launch-tile{padding:11px}}
+\n  </style>
 </head>
 <body>
   <section id="auth-panel" class="min-h-screen flex items-center justify-center p-4">
@@ -268,6 +285,18 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
         <div class="ps-hero-copy"><span class="ps-kicker"><i></i> CENTRAL DE INTELIGÊNCIA</span><h1>Leitura de mercado.<br><em>Execução com disciplina.</em></h1><p>O Sentinela acompanha os sinais emitidos pela estratégia e a proteção da banca. Os dados exibidos vêm da API do Purple Signal.</p><small id="hero-meta" class="ps-help">Nenhum sinal confirmado</small></div>
         <div class="ps-sentinel"><div class="ps-orbit ps-orbit-a"></div><div class="ps-orbit ps-orbit-b"></div><div class="ps-sentinel-symbol">◈</div><strong>SENTINELA <b>IA</b></strong><small>MONITORAMENTO ATIVO</small></div>
         <div class="ps-hero-readouts"><div><span>ATIVO EM FOCO</span><strong id="hero-asset">Aguardando scanner</strong></div><div><span>DIREÇÃO</span><strong id="hero-direction">—</strong></div><div><span>CONFIANÇA</span><strong id="hero-confidence">Confiança: —</strong></div></div>
+      </section>
+
+      <section class="ps-card ps-launchpad" id="signal-hub" aria-label="Acessos rápidos">
+        <div class="ps-section-head"><div><span class="ps-kicker">CENTRAL DE COMANDO</span><h2>Acessos rápidos</h2><p>Atalhos para as funções existentes do Purple Signal.</p></div><span class="ps-chip">PURPLE SIGNAL</span></div>
+        <div class="ps-launch-grid">
+          <a class="ps-launch-tile ps-launch-primary" href="#robot-panel"><span class="ps-launch-icon"><i data-lucide="radio-tower"></i></span><span><strong>Gerador de Entradas</strong><small>Configurar estratégia, confiança e iniciar o scanner.</small></span><b>›</b></a>
+          <div class="ps-launch-tile ps-launch-unavailable" aria-disabled="true"><span class="ps-launch-icon"><i data-lucide="image-plus"></i></span><span><strong>Gerador por Print</strong><small>Análise por imagem ainda não possui integração com o motor do servidor.</small></span><b>EM BREVE</b></div>
+          <a class="ps-launch-tile" href="#robot-panel"><span class="ps-launch-icon"><i data-lucide="bot"></i></span><span><strong>AutoPilot</strong><small>Acessar modo automático, semiautomático e controles do robô.</small></span><b>›</b></a>
+          <a class="ps-launch-tile" href="#current-session-history"><span class="ps-launch-icon"><i data-lucide="history"></i></span><span><strong>Últimas operações</strong><small>Consultar WIN, LOSS, pendentes e resultado confirmado.</small></span><b>›</b></a>
+          <a class="ps-launch-tile" href="#chart-panel"><span class="ps-launch-icon"><i data-lucide="candlestick-chart"></i></span><span><strong>Mercado &amp; Operação</strong><small>Gráfico M1, candles e leitura técnica da estratégia.</small></span><b>›</b></a>
+          <a class="ps-launch-tile" href="#scanner-ranking"><span class="ps-launch-icon"><i data-lucide="trophy"></i></span><span><strong>Ranking de ativos</strong><small>Ver os ativos monitorados e a classificação retornada pelo scanner.</small></span><b>›</b></a>
+        </div>
       </section>
 
       <section class="ps-card" id="market-news-panel">
