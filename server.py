@@ -2205,12 +2205,11 @@ async def reject_signal(signal_id: str, payload: Optional[SignalDecisionIn] = No
 
 @api.post("/signals/reset-study")
 async def reset_signal_study(payload: SignalHistoryResetIn, user=Depends(get_current_user)):
-    if payload.confirmation != "ZERAR HISTORICO DE SINAIS":
+    """Apaga somente sinais e operações; preserva integralmente a aprendizagem."""
+    if payload.confirmation != "APAGAR HISTORICO DE OPERACOES":
         raise HTTPException(status_code=400, detail="Confirmação inválida.")
     user_id = user["id"]
 
-    # Não apaga registros que ainda podem ser necessários para acompanhar
-    # uma ordem aberta ou uma aprovação manual pendente.
     active_records = await db.signals.count_documents({
         "user_id": user_id,
         "$or": [
@@ -2224,20 +2223,30 @@ async def reset_signal_study(payload: SignalHistoryResetIn, user=Depends(get_cur
             detail=f"Limpeza bloqueada: existem {active_records} sinais aguardando confirmação ou ordens abertas. Finalize ou resolva essas operações antes de apagar o histórico.",
         )
 
-    # Apaga todo o histórico de sinais (sessão atual e arquivo antigo) e
-    # eventos de aprendizagem deste usuário. Mantém conta, credenciais,
-    # preferências e configurações do robô.
     deleted_signals = await db.signals.delete_many({"user_id": user_id})
-    deleted_brain = await db.strategy_brain_events.delete_many({"user_id": user_id})
     state = _state(user_id)
-    _start_new_session(state, "Histórico completo zerado: novo ciclo iniciado")
+    _start_new_session(state, "Histórico operacional apagado; aprendizagem preservada")
     await _refresh_risk_state(user_id)
     return {
         "ok": True,
         "deleted_signals": deleted_signals.deleted_count,
-        "deleted_learning_events": deleted_brain.deleted_count,
+        "learning_preserved": True,
         "session_id": state["session_id"],
-        "message": "Histórico atual e arquivado removido. Conta e configurações preservadas; novo ciclo iniciado.",
+        "message": f"{deleted_signals.deleted_count} registros operacionais apagados. A aprendizagem acumulada foi preservada.",
+    }
+
+
+@api.post("/brain/reset")
+async def reset_learning_brain(payload: SignalHistoryResetIn, user=Depends(get_current_user)):
+    """Zera somente a memória estatística; preserva sinais e operações."""
+    if payload.confirmation != "ZERAR APRENDIZAGEM":
+        raise HTTPException(status_code=400, detail="Confirmação inválida.")
+    deleted = await db.strategy_brain_events.delete_many({"user_id": user["id"]})
+    return {
+        "ok": True,
+        "deleted_learning_events": deleted.deleted_count,
+        "history_preserved": True,
+        "message": f"Aprendizagem zerada: {deleted.deleted_count} registros removidos. Histórico operacional preservado.",
     }
 
 @api.get("/signals/history")
