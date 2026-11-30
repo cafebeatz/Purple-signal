@@ -1021,26 +1021,12 @@ def _entry_confirmation_metrics(candles: list[dict], direction: str) -> dict:
     volume_ratio = current_volume / average_volume if average_volume > 0 else 0.0
 
     rsi_support = (rsi_value > 50) if direction == "CALL" else (rsi_value < 50)
-    rsi_direction = str(indicators.get("rsi_direction", "FLAT")).upper()
-    kdj_direction = str(indicators.get("kdj_fast_direction", "FLAT")).upper()
-    opposing_momentum = bool(
-        (direction == "CALL" and rsi_direction == "DOWN" and kdj_direction == "DOWN")
-        or (direction == "PUT" and rsi_direction == "UP" and kdj_direction == "UP")
-    )
     momentum_support = rsi_support or flow_direction == direction
     volume_support = (not volume_available) or volume_ratio >= 0.65
-    confirmed = (
-        ema_direction == direction
-        and momentum_support
-        and volume_support
-        and not opposing_momentum
-    )
+    confirmed = ema_direction == direction and momentum_support and volume_support
 
     return {
         "confirmed": bool(confirmed),
-        "opposing_momentum": opposing_momentum,
-        "rsi_direction": rsi_direction,
-        "kdj_direction": kdj_direction,
         "ema_direction": ema_direction,
         "flow_direction": flow_direction,
         "rsi": round(rsi_value, 2),
