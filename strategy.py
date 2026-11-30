@@ -1,6 +1,6 @@
 """Purple Signal — estratégia consolidada v5 (Modificada).
 
-Base: Refatorada com KDJ 21, RSI 14 com extremos 90/10, integração de Centro de Gravidade e Estocástico Dual. O Didi Index agora atua exclusivamente como filtro de confirmação de gatilho. """
+Base: KDJ 21 com linha rápida direcional e extremos J 104-134/2; RSI 14 com extremos 77/23 e direção de momentum. Períodos e demais parâmetros preservados. """
 from __future__ import annotations
 
 from typing import Literal
@@ -998,7 +998,6 @@ def analyze_candles(candles: list[dict]) -> dict:
             brain_score += 3
         brain_score = max(0, min(97, brain_score))
         # Absorção contrária reduz a confiança, mas não veta o candidato.
-
     entry_filter_reasons = []
     entry_context_warnings = []
     if absorption_conflict:
@@ -1997,8 +1996,7 @@ def _advanced_structure_v5(df: pd.DataFrame, atr_value: float) -> dict:
     if last_hi is not None and h[last] > last_hi + tol and c[last] < last_hi:
         out["liquidity_sweep"], out["liquidity_sweep_direction"] = (
             "BUY_SIDE_SWEEP",            "PUT",
-        )
-        out["sweep_level"] = float(last_hi)
+        )        out["sweep_level"] = float(last_hi)
     elif last_lo is not None and l[last] < last_lo - tol and c[last] > last_lo:
         out["liquidity_sweep"], out["liquidity_sweep_direction"] = (
             "SELL_SIDE_SWEEP",
@@ -2998,7 +2996,6 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         if advanced_structure["liquidity_sweep_direction"] == direction:
             brain_score = min(97, brain_score + 2)
     confidence = int(brain_score) if direction != "NEUTRO" else 0
-
     macd_cross_up = (
         float(macd_line.iloc[ip]) <= float(macd_signal.iloc[ip]) and macd_bull
     )
@@ -3018,7 +3015,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     )
 
     indicators = {
-        "strategy_version": "V9_RSI90_10_KDJ_CROSS_NEXT_CANDLE",
+        "strategy_version": "V10_RSI77_23_KDJ_J_EXTREMES",
         "price_action_pattern": advanced_structure["price_action_pattern"],
         "price_action_direction": advanced_structure["price_action_direction"],
         "bos_choch": advanced_structure["bos_choch"],
@@ -3248,7 +3245,7 @@ def analyze_candles(candles: list[dict]) -> dict:
         return result
 
     indicators = dict(result.get("indicators") or {})
-    indicators["strategy_version"] = "V9_RSI90_10_KDJ_CROSS_NEXT_CANDLE"
+    indicators["strategy_version"] = "V10_RSI77_23_KDJ_J_EXTREMES"
     indicators["candidate_discovery_active"] = True
     indicators["entry_authorization_separate"] = True
     indicators["primary_strategy"] = "FLOW_CONTEXT_WITH_EMA_SPREAD_AND_CANDLE_STRENGTH"
