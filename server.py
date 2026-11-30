@@ -239,6 +239,7 @@ _BROKER_SESSIONS: dict[str, BrokerSession] = {}
 _ORDER_LOCKS: dict[tuple[str, str, str, bool], asyncio.Lock] = {}
 _SCAN_TASKS: dict[str, asyncio.Task] = {}
 _SCAN_STATE: dict[str, dict] = {}
+_QUANTUM_BRAIN_CACHE: dict[str, tuple[float, dict]] = {}
 
 
 def _state(user_id: str) -> dict:
@@ -495,9 +496,13 @@ def _signal_doc(
 
 
 async def _load_quantum_brain_profile(user_id: str) -> dict:
-    """Resume resultados encerrados deste usuário, sem alterar o histórico de sinais."""
+    """Carrega uma memória única por usuário, compartilhada entre DEMO e REAL."""
+    cached = _QUANTUM_BRAIN_CACHE.get(user_id)
+    now = asyncio.get_running_loop().time()
+    if cached and now - cached[0] < 30:
+        return cached[1]
     pipeline = [
-        {"$match": {"user_id": user_id}},
+        {"$match": {"user_id": user_id, "result": {"$in": ["WIN", "LOSS", "EMPATE"]}}},
         {"$group": {
             "_id": "$pattern_key",
             "wins": {"$sum": {"$cond": [{"$eq": ["$result", "WIN"]}, 1, 0]}},
@@ -506,11 +511,65 @@ async def _load_quantum_brain_profile(user_id: str) -> dict:
         }},
     ]
     rows = await db.strategy_brain_events.aggregate(pipeline).to_list(length=5000)
-    return {str(row["_id"]): {"wins": int(row.get("wins", 0)), "losses": int(row.get("losses", 0)), "ties": int(row.get("ties", 0))} for row in rows if row.get("_id")}
+    profile = {
+        str(row["_id"]): {
+            "wins": int(row.get("wins", 0)),
+            "losses": int(row.get("losses", 0)),
+            "ties": int(row.get("ties", 0)),
+        }
+        for row in rows if row.get("_id")
+    }
+    _QUANTUM_BRAIN_CACHE[user_id] = (now, profile)
+    return profile
+
+
+def _quantum_brain_snapshot(item: dict, session: BrokerSession) -> dict:
+    """Resume o contexto técnico sem interferir nas regras que autorizam entradas."""
+    indicators = item.get("indicators") or {}
+    fields = {
+        "direction": str(item.get("direction") or "NEUTRO").upper(),
+        "signal_mode": str(indicators.get("signal_mode") or "UNKNOWN"),
+        "ema_confirmation": str(indicators.get("ema_confirmation") or "UNKNOWN"),
+        "rsi_status": str(indicators.get("rsi_status") or "UNKNOWN"),
+        "kdj_direction": str(indicators.get("kdj_direction") or "UNKNOWN"),
+        "macd_status": str(indicators.get("macd_status") or "UNKNOWN"),
+        "adx_status": str(indicators.get("adx_status") or "UNKNOWN"),
+    }
+    pattern_key = "|".join(fields.values())
+    return {
+        "pattern_key": pattern_key,
+        "features": fields,
+        "indicators": {
+            key: indicators.get(key)
+            for key in (
+                "ema9", "ema21", "ema100", "rsi", "kdj_k", "kdj_d", "kdj_j",
+                "macd", "macd_signal", "adx", "di_plus", "di_minus",
+                "entry_confirmations", "brain_score",
+            )
+            if indicators.get(key) is not None
+        },
+        "account_source": "DEMO" if session.simulated or str(session.account_type).lower() == "demo" else "REAL",
+        "asset": item.get("asset"),
+        "timeframe": item.get("timeframe"),
+        "captured_at": iso_now(),
+    }
+
+
+def _quantum_brain_adjustment(stats: dict) -> float:
+    """Pontuação conservadora: só atua após 20 resultados e nunca altera confiança."""
+    wins = int(stats.get("wins", 0))
+    losses = int(stats.get("losses", 0))
+    ties = int(stats.get("ties", 0))
+    decisive = wins + losses
+    if decisive < 20:
+        return 0.0
+    # Suavização beta simples para evitar que uma sequência curta domine o score.
+    win_rate = (wins + 2.0) / (decisive + 4.0)
+    return round(max(-5.0, min(5.0, (win_rate - 0.5) * 10.0)), 2)
 
 
 async def _record_quantum_brain_outcome(sig: dict, result: str) -> None:
-    """Um evento único por sinal; duplicatas não contam duas vezes."""
+    """Registra um único resultado na memória compartilhada DEMO+REAL."""
     snapshot = sig.get("brain_snapshot") or {}
     pattern_key = snapshot.get("pattern_key")
     if not pattern_key or result not in {"WIN", "LOSS", "EMPATE"}:
@@ -521,8 +580,13 @@ async def _record_quantum_brain_outcome(sig: dict, result: str) -> None:
             "signal_id": sig["id"], "user_id": sig["user_id"],
             "pattern_key": pattern_key, "snapshot": snapshot, "result": result,
             "asset": sig.get("asset"), "timeframe": sig.get("timeframe"),
-            "direction": sig.get("direction"), "settled_at": iso_now(),
+            "direction": sig.get("direction"), "broker": sig.get("broker"),
+            "account_type": sig.get("account_type"),
+            "simulated": bool(sig.get("simulated")),
+            "account_source": snapshot.get("account_source", "UNKNOWN"),
+            "settled_at": iso_now(),
         })
+        _QUANTUM_BRAIN_CACHE.pop(sig["user_id"], None)
     except DuplicateKeyError:
         return
 
@@ -1498,16 +1562,38 @@ async def _scan_loop(user_id: str) -> None:
                     state["scan_progress"] = dict(progress)
 
             state["candles"] = candle_cache
+            # A memória é única para DEMO e REAL. A origem é anotada, mas
+            # todos os resultados válidos contribuem para a estatística conjunta.
+            if signal_results:
+                brain_profile = await _load_quantum_brain_profile(user_id)
+                for candidate in signal_results:
+                    snapshot = _quantum_brain_snapshot(candidate, session)
+                    stats = brain_profile.get(snapshot["pattern_key"], {})
+                    adjustment = _quantum_brain_adjustment(stats)
+                    candidate["brain_snapshot"] = snapshot
+                    candidate["learning_sample_size"] = (
+                        int(stats.get("wins", 0)) + int(stats.get("losses", 0)) + int(stats.get("ties", 0))
+                    )
+                    candidate["learning_adjustment"] = adjustment
+                    candidate["learning_score"] = round(
+                        float(candidate.get("confidence") or 0) + adjustment, 2
+                    )
+                # Aplica a aprendizagem apenas à prioridade do ranking.
+                # confidence e os filtros/autorização da estratégia permanecem intactos.
             ranking_results.sort(
                 key=lambda item: (
                     bool(item.get("signal_ready")),
+                    float(item.get("learning_score", item.get("confidence") or 0)),
                     float(item.get("confidence") or 0),
                     int(item.get("candle_ts") or 0),
                 ),
                 reverse=True,
             )
             signal_results.sort(
-                key=lambda item: float(item.get("confidence") or 0),
+                key=lambda item: (
+                    float(item.get("learning_score", item.get("confidence") or 0)),
+                    float(item.get("confidence") or 0),
+                ),
                 reverse=True,
             )
             # Todos os ativos analisados ficam disponíveis no ranking.
@@ -1515,6 +1601,7 @@ async def _scan_loop(user_id: str) -> None:
                 ranking_results,
                 key=lambda item: (
                     bool(item.get("signal_ready")),
+                    float(item.get("learning_score", item.get("confidence") or 0)),
                     float(item.get("confidence") or 0),
                     int(item.get("candle_ts") or 0),
                 ),
