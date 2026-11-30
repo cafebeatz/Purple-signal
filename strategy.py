@@ -850,6 +850,122 @@ def analyze_candles(candles: list[dict]) -> dict:
         direction = "NEUTRO"
 
     diagnostics = _flow_diagnostics(df, atr_value)
+
+    # Alerta direcional de reversão: o alinhamento das EMAs define o contexto,
+    # mas não autoriza uma entrada contra a leitura de RSI/KDJ.
+    ema_stack_bull = bool(ma9_value > ma21_value > ma100_value)
+    ema_stack_bear = bool(ma9_value < ma21_value < ma100_value)
+    rsi_reversal_put_zone = bool((85.0 <= rsi_value <= 90.0) or rsi_value < 50.0)
+    rsi_reversal_call_zone = bool(rsi_value <= 15.0 or rsi_value > 50.0)
+
+    last_three_candles = df.tail(3)
+    bearish_candle_sequence = bool(
+        len(last_three_candles) == 3
+        and int((last_three_candles.close < last_three_candles.open).sum()) >= 2
+    )
+    bullish_candle_sequence = bool(
+        len(last_three_candles) == 3
+        and int((last_three_candles.close > last_three_candles.open).sum()) >= 2
+    )
+
+    bearish_price_evidence = bool(bearish_reversal_candle or bearish_candle_sequence)
+    bullish_price_evidence = bool(bullish_reversal_candle or bullish_candle_sequence)
+    bearish_flow_evidence = bool(flow_data["direction"] == "PUT" or flow <= -0.08)
+    bullish_flow_evidence = bool(flow_data["direction"] == "CALL" or flow >= 0.08)
+    bearish_volume_evidence = bool(
+        flow_data["volume_available"]
+        and (
+            flow_data["candle_volume_flow"] <= -0.08
+            or flow_data["market_volume_flow"] <= -0.08
+        )
+    )
+    bullish_volume_evidence = bool(
+        flow_data["volume_available"]
+        and (
+            flow_data["candle_volume_flow"] >= 0.08
+            or flow_data["market_volume_flow"] >= 0.08
+        )
+    )
+    bearish_strength_evidence = bool(
+        diagnostics["seller_strength_score"] >= 35
+        and diagnostics["seller_strength_score"] >= diagnostics["buyer_strength_score"] + 10
+    )
+    bullish_strength_evidence = bool(
+        diagnostics["buyer_strength_score"] >= 35
+        and diagnostics["buyer_strength_score"] >= diagnostics["seller_strength_score"] + 10
+    )
+    bearish_structure_evidence = bool(
+        market_structure["direction"] == "PUT"
+        or market_structure["lower_high"]
+        or market_structure["lower_low"]
+        or market_structure["breakout"] == "BEARISH_BOS"
+    )
+    bullish_structure_evidence = bool(
+        market_structure["direction"] == "CALL"
+        or market_structure["higher_high"]
+        or market_structure["higher_low"]
+        or market_structure["breakout"] == "BULLISH_BOS"
+    )
+
+    reversal_alert_active = bool(
+        (ema_stack_bull and rsi_reversal_put_zone and kdj_flow_bear)
+        or (ema_stack_bear and rsi_reversal_call_zone and kdj_flow_bull)
+    )
+    reversal_alert_direction = (
+        "PUT" if ema_stack_bull and rsi_reversal_put_zone and kdj_flow_bear
+        else "CALL" if ema_stack_bear and rsi_reversal_call_zone and kdj_flow_bull
+        else "NEUTRO"
+    )
+    reversal_alert_evidence = {}
+    reversal_alert_confirmations = 0
+    reversal_alert_confirmed = False
+
+    if reversal_alert_direction == "PUT":
+        reversal_alert_evidence = {
+            "price_or_candle_sequence": bearish_price_evidence,
+            "estimated_flow": bearish_flow_evidence,
+            "volume_pressure": bearish_volume_evidence,
+            "seller_candle_strength": bearish_strength_evidence,
+            "market_structure": bearish_structure_evidence,
+        }
+        reversal_alert_confirmations = sum(reversal_alert_evidence.values())
+        reversal_alert_confirmed = bool(
+            (bearish_price_evidence or bearish_structure_evidence)
+            and (bearish_flow_evidence or bearish_volume_evidence or bearish_strength_evidence)
+            and reversal_alert_confirmations >= 2
+        )
+    elif reversal_alert_direction == "CALL":
+        reversal_alert_evidence = {
+            "price_or_candle_sequence": bullish_price_evidence,
+            "estimated_flow": bullish_flow_evidence,
+            "volume_pressure": bullish_volume_evidence,
+            "buyer_candle_strength": bullish_strength_evidence,
+            "market_structure": bullish_structure_evidence,
+        }
+        reversal_alert_confirmations = sum(reversal_alert_evidence.values())
+        reversal_alert_confirmed = bool(
+            (bullish_price_evidence or bullish_structure_evidence)
+            and (bullish_flow_evidence or bullish_volume_evidence or bullish_strength_evidence)
+            and reversal_alert_confirmations >= 2
+        )
+
+    # Se houver alerta, não insistir na direção sugerida apenas pelo alinhamento
+    # das médias. A direção oposta só vira candidata após fluxo/força/preço.
+    if reversal_alert_active:
+        if reversal_alert_confirmed:
+            direction = reversal_alert_direction
+            signal_mode = "DIRECTIONAL_REVERSAL_ALERT"
+            mean_reversion_direction = reversal_alert_direction
+            mean_reversion_confirmations = reversal_alert_confirmations
+            confirm_count = reversal_alert_confirmations
+            entry_conflict = False
+        else:
+            direction = "NEUTRO"
+            signal_mode = "REVERSAL_ALERT_WAIT"
+            mean_reversion_direction = "NEUTRO"
+            mean_reversion_confirmations = reversal_alert_confirmations
+            confirm_count = 0
+
     last_candle_direction = (
         "CALL" if last_close > last_open else
         "PUT" if last_close < last_open else
@@ -1132,6 +1248,19 @@ def analyze_candles(candles: list[dict]) -> dict:
         "ema21": round(ma21_value, 6),
         "ema100": round(ma100_value, 6),
         "ema_confirmation": ema_direction,
+        "ema_stack_direction": (
+            "CALL" if ema_stack_bull else "PUT" if ema_stack_bear else "NEUTRO"
+        ),
+        "ema_stack_bullish": ema_stack_bull,
+        "ema_stack_bearish": ema_stack_bear,
+        "reversal_alert_active": reversal_alert_active,
+        "reversal_alert_direction": reversal_alert_direction,
+        "reversal_alert_status": (
+            "CONFIRMED" if reversal_alert_confirmed
+            else "WAIT" if reversal_alert_active else "INACTIVE"
+        ),
+        "reversal_alert_confirmations": int(reversal_alert_confirmations),
+        "reversal_alert_evidence": reversal_alert_evidence,
         "ema100_direction": ema100_direction,
         "ema100_filter": ema100_direction,
         "kdj_k": round(k_now, 2),
@@ -2563,6 +2692,8 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         brain_score = max(0, min(97, brain_score))
 
     entry_filter_reasons = []
+    if reversal_alert_active and not reversal_alert_confirmed:
+        entry_filter_reasons.append("ALERTA_REVERSAO_AGUARDANDO_FLUXO_E_FORCA_DA_VELA")
     if entry_conflict:
         entry_filter_reasons.append("CONFLITO_ENTRE_FLUXO_E_REVERSAO")
     entry_context_warnings = []
