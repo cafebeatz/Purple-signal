@@ -2371,7 +2371,7 @@ def _assistant_strategy_findings(intent: dict, indicators: dict, candles: list[d
             elif period == 100:
                 series = pd.Series([indicators.get("ema100")], dtype="float64")
             else:
-                series = closes.ewm(span=period, adjust=False).mean()
+                series = closes.ewm(span=period, adjust=False, min_periods=period).mean()
             value = float(series.iloc[-1])
             findings.append(f"{intent['moving_average_type']} {period}: {value:.8f}")
         if intent["moving_average_type"] == "EMA" and intent["moving_average_periods"] == [9, 20]:
