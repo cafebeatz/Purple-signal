@@ -2313,6 +2313,76 @@ async def scan_state(user=Depends(get_current_user)):
 
 
 # ---------------------------------------------------------------------------
+# Assistente conversacional: consulta pontual ao motor de estratégia
+# ---------------------------------------------------------------------------
+
+@api.get("/assistant/scan")
+async def assistant_scan(
+    asset: str = Query(min_length=2, max_length=80),
+    user=Depends(get_current_user),
+):
+    """Analisa um único ativo usando os mesmos filtros do scanner, sem enviar ordens."""
+    user_id = user["id"]
+    session = _BROKER_SESSIONS.get(user_id)
+    if not session or not session.connected:
+        raise HTTPException(status_code=409, detail="Conecte uma corretora antes de solicitar a varredura.")
+
+    requested = re.sub(r"[^A-Z0-9]", "", asset.upper())
+    matched_asset = next(
+        (item for item in session.assets
+         if re.sub(r"[^A-Z0-9]", "", str(item).upper()) == requested),
+        None,
+    )
+    if not matched_asset:
+        raise HTTPException(
+            status_code=404,
+            detail=f"{asset.upper()} não consta entre os ativos disponibilizados pela corretora conectada.",
+        )
+
+    try:
+        candles = await get_candles(session, matched_asset, "M1", count=120)
+    except Exception as exc:
+        logger.exception("Falha na varredura conversacional do ativo %s", matched_asset)
+        raise HTTPException(status_code=502, detail=f"Não foi possível consultar candles: {str(exc)[:160]}")
+
+    if not candles:
+        raise HTTPException(status_code=502, detail="A corretora não retornou candles para esse ativo.")
+
+    quality = score_asset(candles)
+    analysis = _analyze_last_three_closed(candles) if quality.get("qualified") else {
+        "ready": False, "direction": "NEUTRO", "confidence": 0, "indicators": {},
+    }
+    indicators = analysis.get("indicators") or {}
+    return {
+        "asset": matched_asset,
+        "requested_asset": asset.upper(),
+        "broker": session.broker,
+        "account_type": session.account_type,
+        "timeframe": "M1",
+        "candles_analyzed": len(candles),
+        "qualified": bool(quality.get("qualified")),
+        "quality_reason": quality.get("reason"),
+        "direction": str(analysis.get("direction") or "NEUTRO").upper(),
+        "candidate_direction": str(analysis.get("candidate_direction") or indicators.get("candidate_direction") or "NEUTRO").upper(),
+        "ready": bool(analysis.get("ready")),
+        "entry_confirmed": bool(analysis.get("entry_confirmed")),
+        "confidence": float(analysis.get("confidence") or 0),
+        "candidate_stage": indicators.get("candidate_stage"),
+        "indicators": {
+            key: indicators.get(key) for key in (
+                "rsi", "rsi_direction", "kdj_k", "kdj_d", "kdj_j",
+                "kdj_fast_direction", "ema9", "ema20",
+                "rsi_kdj_j_cross_priority", "final_entry_confirmation",
+                "final_entry_confirmation_reason",
+            ) if key in indicators
+        },
+        "three_candle_check": analysis.get("three_candle_check") or indicators.get("three_candle_check"),
+        "orders_sent": False,
+        "source": "candles da corretora conectada",
+    }
+
+
+# ---------------------------------------------------------------------------
 # Rotas de controle do robô
 # ---------------------------------------------------------------------------
 
