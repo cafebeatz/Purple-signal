@@ -2388,11 +2388,16 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         and float(macd_hist.iloc[i]) <= float(macd_hist.iloc[ip])
     )
 
-    # RSI 14 preservado: gatilho direcional em 50 e extremos 10/90.
+    # RSI 14 preservado. Entre 20 e 28, a direção é avaliada:
+    # subindo favorece CALL; caindo permanece em observação perto da sobrevenda,
+    # sem ser convertido automaticamente em sinal de PUT.
     rsi_rising = rsi_value > rsi_previous
     rsi_falling = rsi_value < rsi_previous
-    rsi_bull = bool((rsi_value <= 50.0 and rsi_rising) or rsi_value <= 10.0)
-    rsi_bear = bool((rsi_value >= 50.0 and rsi_falling) or rsi_value >= 90.0)
+    rsi_near_oversold = bool(20.0 <= rsi_value <= 28.0)
+    rsi_near_oversold_falling = bool(rsi_near_oversold and rsi_falling)
+    rsi_near_oversold_rising = bool(rsi_near_oversold and rsi_rising)
+    rsi_bull = bool((rsi_value <= 50.0 and rsi_rising) or (rsi_value <= 10.0 and rsi_rising))
+    rsi_bear = bool((rsi_value >= 50.0 and rsi_falling) or (rsi_value >= 90.0 and rsi_falling))
     adx_confirms = adx_value >= 16
 
     ma9_previous_bar = float(ma9.iloc[ip])
@@ -3137,10 +3142,17 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         ),
         "rsi": round(rsi_value, 2),
         "rsi_status": (
-            "SOBRECOMPRA" if rsi_value >= 77 else
-            "SOBREVENDA" if rsi_value <= 23 else
+            "SOBRECOMPRA" if rsi_value >= 90 else
+            "SOBREVENDA" if rsi_value <= 10 else
+            "COMPRA" if rsi_near_oversold_rising else
+            "PROXIMO_SOBREVENDA_AVALIAR" if rsi_near_oversold_falling else
             "COMPRA" if rsi_bull else
             "VENDA" if rsi_bear else "NEUTRO"
+        ),
+        "rsi_near_oversold": rsi_near_oversold,
+        "rsi_near_oversold_direction": (
+            "UP" if rsi_near_oversold_rising else
+            "DOWN" if rsi_near_oversold_falling else "FLAT"
         ),
         "rsi_period": 14,
         "rsi_overbought": 90,
