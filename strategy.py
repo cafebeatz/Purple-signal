@@ -2677,6 +2677,9 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         (reversal_alert_direction == "PUT" and next_candle_confirms_put)
         or (reversal_alert_direction == "CALL" and next_candle_confirms_call)
     )
+    reversal_alert_waiting_next_candle = bool(
+        reversal_alert_active and not reversal_alert_confirmed
+    )
     if reversal_alert_confirmed and reversal_alert_direction == "PUT":
         reversal_put = True
     elif reversal_alert_confirmed and reversal_alert_direction == "CALL":
