@@ -2358,13 +2358,24 @@ def _assistant_strategy_findings(intent: dict, indicators: dict, candles: list[d
     selected = set(intent["modules"])
     direction = str(indicators.get("candidate_direction") or "NEUTRO").upper()
     if "medias" in selected:
-        if intent["moving_average_type"] == "SMA":
-            closes = pd.Series([float(c.get("close", 0) or 0) for c in candles], dtype="float64")
-            for period in intent["moving_average_periods"]:
-                if len(closes) >= period:
-                    findings.append(f"SMA {period}: {float(sma(closes, period).iloc[-1]):.8f}")
-        else:
-            findings.append(f"EMA 9/20: {indicators.get('ema9', '—')} / {indicators.get('ema20', '—')}; alinhamento: {indicators.get('ema_confirmation', 'indisponível')}.")
+        closes = pd.Series([float(c.get("close", 0) or 0) for c in candles], dtype="float64")
+        for period in intent["moving_average_periods"]:
+            if len(closes) < period:
+                continue
+            if intent["moving_average_type"] == "SMA":
+                series = sma(closes, period)
+            elif period == 9:
+                series = pd.Series([indicators.get("ema9")], dtype="float64")
+            elif period == 20:
+                series = pd.Series([indicators.get("ema20")], dtype="float64")
+            elif period == 100:
+                series = pd.Series([indicators.get("ema100")], dtype="float64")
+            else:
+                series = closes.ewm(span=period, adjust=False).mean()
+            value = float(series.iloc[-1])
+            findings.append(f"{intent['moving_average_type']} {period}: {value:.8f}")
+        if intent["moving_average_type"] == "EMA" and intent["moving_average_periods"] == [9, 20]:
+            findings.append(f"Alinhamento do motor EMA 9/20: {indicators.get('ema_confirmation', 'indisponível')}.")
     if "rsi" in selected:
         findings.append(f"RSI {indicators.get('rsi_period', 14)}: {indicators.get('rsi', '—')}; direção: {indicators.get('rsi_direction', 'indisponível')}; estado: {indicators.get('rsi_status', 'indisponível')}.")
     if "kdj" in selected:
