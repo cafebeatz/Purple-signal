@@ -1189,6 +1189,9 @@ def analyze_candles(candles: list[dict]) -> dict:
         ),
         "reversal_alert_evidence": reversal_alert_evidence,
         "rsi": round(rsi_value, 2),
+        "rsi_ma": round(rsi_ma_value, 2) if np.isfinite(rsi_ma_value) else None,
+        "rsi_ma_direction": "UP" if rsi_ma_rising else "DOWN",
+        "rsi_50_call_aligned": bool(rsi_50_call_aligned),
         "rsi_status": (
             "SOBRECOMPRA" if rsi_value >= 90 else
             "SOBREVENDA" if rsi_value <= 10 else
@@ -2256,10 +2259,20 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     # sem ser convertido automaticamente em sinal de PUT.
     rsi_rising = rsi_value > rsi_previous
     rsi_falling = rsi_value < rsi_previous
+    rsi_ma = sma(rsi14, 9)
+    rsi_ma_value = float(rsi_ma.iloc[i])
+    rsi_ma_previous = float(rsi_ma.iloc[ip])
+    rsi_ma_rising = bool(
+        np.isfinite(rsi_ma_value)
+        and np.isfinite(rsi_ma_previous)
+        and rsi_ma_value > rsi_ma_previous
+    )
     rsi_near_oversold = bool(20.0 <= rsi_value <= 28.0)
     rsi_near_oversold_falling = bool(rsi_near_oversold and rsi_falling)
     rsi_near_oversold_rising = bool(rsi_near_oversold and rsi_rising)
-    rsi_bull = bool((rsi_value <= 50.0 and rsi_rising) or (rsi_value <= 10.0 and rsi_rising))
+    # A faixa de 50 é uma condição especial: só vira CALL quando o KDJ
+    # está em sobrevenda, a linha K sobe e a média do RSI também aponta para cima.
+    rsi_at_50_zone = bool(49.5 <= rsi_value <= 50.5)
     rsi_bear = bool((rsi_value >= 50.0 and rsi_falling) or (rsi_value >= 90.0 and rsi_falling))
     adx_confirms = adx_value >= 16
 
@@ -2305,6 +2318,14 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     kdj_bull = kdj_flow_bull
     kdj_bear = kdj_flow_bear
     kdj_direction = "CALL" if kdj_bull else ("PUT" if kdj_bear else "NEUTRO")
+    rsi_50_call_aligned = bool(
+        rsi_at_50_zone and kdj_oversold and kdj_flow_bull and rsi_ma_rising
+    )
+    rsi_bull = bool(
+        rsi_50_call_aligned
+        if rsi_at_50_zone
+        else ((rsi_value < 49.5 and rsi_rising) or (rsi_value <= 10.0 and rsi_rising))
+    )
 
     confirms_for = {
         "CALL": [
