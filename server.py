@@ -432,17 +432,23 @@ def _analyze_last_three_closed(candles: list[dict]) -> dict:
         candidate_direction in {"CALL", "PUT"}
         and bool(matching)
     )
+    indicators = dict(latest.get("indicators") or {})
+    reversal_confirmed = bool(
+        str(indicators.get("reversal_alert_status") or "").upper() == "CONFIRMED"
+        and latest_direction in {"CALL", "PUT"}
+    )
+    # Reversão RSI extremo + cruzamento K/D já foi confirmada pelo candle
+    # imediatamente seguinte; não exigir um segundo candle de consenso.
     consensus_passed = bool(
         has_candidate
         and latest_direction == candidate_direction
         and ready_flags[-1]
-        and len(matching) >= 2
+        and (len(matching) >= 2 or reversal_confirmed)
     )
 
     matching_confidences = [
         float(analyses[i].get("confidence") or 0) for i in matching
     ]
-    indicators = dict(latest.get("indicators") or {})
     if has_candidate:
         candidate_source = dict(analyses[matching[-1]].get("indicators") or {})
         for key in (
