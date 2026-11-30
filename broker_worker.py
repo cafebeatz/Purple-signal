@@ -51,11 +51,8 @@ def _patch_hosts(broker: str) -> None:
 
 
 def _open_assets(client) -> list[str]:
-    """Retorna ativos binários/turbo habilitados, incluindo mercado aberto e OTC."""
-    from iqoptionapi.constants import ACTIVES
-
+    """Retorna todos os ativos binários/turbo ativos confirmados pela corretora."""
     data = client.get_all_init_v2() or {}
-    active_names = set(ACTIVES.keys())
     names: set[str] = set()
     rejected = 0
 
@@ -79,10 +76,10 @@ def _open_assets(client) -> list[str]:
             raw_name = str(raw_name).strip()
             candidate = raw_name.split(".", 1)[-1].strip()
 
-            if candidate in active_names:
+            # A lista ACTIVES local pode estar desatualizada; o nome recebido
+            # na resposta oficial de init_v2 é a fonte de disponibilidade.
+            if candidate:
                 names.add(candidate)
-            elif raw_name in active_names:
-                names.add(raw_name)
             else:
                 rejected += 1
 
@@ -102,6 +99,26 @@ def _open_assets(client) -> list[str]:
         len(result), open_count, otc_count, crypto_count, rejected
     )
     return result
+
+
+def _asset_groups(assets: list[str]) -> dict[str, list[str]]:
+    """Categorias exclusivas: OTC, cripto e demais ativos de mercado aberto."""
+    crypto_bases = (
+        "BTC", "ETH", "LTC", "XRP", "BCH", "ETC", "DASH", "EOS",
+        "ADA", "SOL", "DOGE", "DOT", "LINK", "TRX", "XLM", "NEO",
+        "ZEC", "BNB",
+    )
+    groups = {"open": [], "otc": [], "crypto": []}
+    for asset in sorted(set(str(a).strip() for a in assets if str(a).strip())):
+        if "OTC" in asset.upper():
+            groups["otc"].append(asset)
+        else:
+            normalized = asset.upper().replace("_", "").replace("/", "").replace("-", "")
+            if normalized.startswith(crypto_bases):
+                groups["crypto"].append(asset)
+            else:
+                groups["open"].append(asset)
+    return groups
 
 
 def _candles(client, asset: str, tf: int, count: int):
@@ -173,15 +190,7 @@ def worker_main(conn, broker: str, email: str, password: str, account_type: str)
             logger.info("Iniciando carregamento dos ativos")
             info["assets"] = _open_assets(client)
             active_asset_names = list(info["assets"])
-            crypto_bases = ("BTC", "ETH", "LTC", "XRP", "BCH", "ETC", "DASH", "EOS",
-                            "ADA", "SOL", "DOGE", "DOT", "LINK", "TRX", "XLM", "NEO",
-                            "ZEC", "BNB")
-            is_crypto = lambda a: str(a).upper().replace("-OTC", "").replace("_", "").replace("/", "").replace("-", "").startswith(crypto_bases)
-            info["assets_by_market"] = {
-                "open": [a for a in info["assets"] if "OTC" not in a.upper()],
-                "otc": [a for a in info["assets"] if "OTC" in a.upper()],
-                "crypto": [a for a in info["assets"] if is_crypto(a)],
-            }
+            info["assets_by_market"] = _asset_groups(info["assets"])
             _log_stage(
                 "Carregamento dos ativos concluído; "
                 f"total={len(info['assets'])}, "
@@ -223,18 +232,11 @@ def worker_main(conn, broker: str, email: str, password: str, account_type: str)
                 refreshed_assets = _open_assets(client)
                 if refreshed_assets:
                     active_asset_names = list(dict.fromkeys(refreshed_assets))
-                    crypto_bases = ("BTC", "ETH", "LTC", "XRP", "BCH", "ETC", "DASH", "EOS",
-                                    "ADA", "SOL", "DOGE", "DOT", "LINK", "TRX", "XLM", "NEO",
-                                    "ZEC", "BNB")
-                    is_crypto = lambda a: str(a).upper().replace("-OTC", "").replace("_", "").replace("/", "").replace("-", "").startswith(crypto_bases)
-                    assets_by_market = {
-                        "open": [a for a in active_asset_names if "OTC" not in a.upper()],
-                        "otc": [a for a in active_asset_names if "OTC" in a.upper()],
-                        "crypto": [a for a in active_asset_names if is_crypto(a)],
-                    }
+                    assets_by_market = _asset_groups(active_asset_names)
                     conn.send({"ok": True, "assets": active_asset_names, "assets_by_market": assets_by_market})
-                    logger.info("Lista de ativos atualizada manualmente: total=%d, aberto=%d, OTC=%d",
-                                len(active_asset_names), len(assets_by_market["open"]), len(assets_by_market["otc"]))
+                    logger.info("Lista atualizada: total=%d, mercado_aberto=%d, OTC=%d, cripto=%d",
+                                len(active_asset_names), len(assets_by_market["open"]),
+                                len(assets_by_market["otc"]), len(assets_by_market["crypto"]))
                 else:
                     conn.send({"ok": False, "error": "A corretora não retornou ativos ativos nesta atualização."})
                 continue
