@@ -2438,6 +2438,44 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         and (bearish_reversal_candle or price < previous_price)
     )
 
+    # Divergência forte entre EMA e momentum: bloqueia a direção das médias
+    # no primeiro momento e exige confirmação pelo candle seguinte para virar.
+    ema_bull_with_bearish_momentum = bool(ma_bull and rsi_falling and kdj_flow_bear)
+    ema_bear_with_bullish_momentum = bool(ma_bear and rsi_rising and kdj_flow_bull)
+
+    ma9_two_bars_ago = float(ma9.iloc[i - 2])
+    ma20_two_bars_ago = float(ma20.iloc[i - 2])
+    prior_ma_bull = bool(
+        ma9.iloc[ip] > ma20.iloc[ip]
+        and ma9.iloc[ip] > ma9_two_bars_ago
+        and ma20.iloc[ip] >= ma20_two_bars_ago
+    )
+    prior_ma_bear = bool(
+        ma9.iloc[ip] < ma20.iloc[ip]
+        and ma9.iloc[ip] < ma9_two_bars_ago
+        and ma20.iloc[ip] <= ma20_two_bars_ago
+    )
+    prior_rsi_falling = bool(rsi14.iloc[ip] < rsi14.iloc[i - 2])
+    prior_rsi_rising = bool(rsi14.iloc[ip] > rsi14.iloc[i - 2])
+    prior_kdj_falling = bool(k.iloc[ip] < k.iloc[i - 2])
+    prior_kdj_rising = bool(k.iloc[ip] > k.iloc[i - 2])
+    prior_bull_ema_bearish_momentum = bool(
+        prior_ma_bull and prior_rsi_falling and prior_kdj_falling
+    )
+    prior_bear_ema_bullish_momentum = bool(
+        prior_ma_bear and prior_rsi_rising and prior_kdj_rising
+    )
+    bearish_reversal_confirmed_after_bull_ema = bool(
+        prior_bull_ema_bearish_momentum
+        and bearish_reversal_candle
+        and price < previous_price
+    )
+    bullish_reversal_confirmed_after_bear_ema = bool(
+        prior_bear_ema_bullish_momentum
+        and bullish_reversal_candle
+        and price > previous_price
+    )
+
     fib_window = min(100, len(df))
     fib_high = float(high.tail(fib_window).max())
     fib_low = float(low.tail(fib_window).min())
@@ -2673,7 +2711,28 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     mean_reversion_confirmations = 0
     signal_mode = "NONE"
     entry_conflict = bool((flow_call and reversal_put) or (flow_put and reversal_call))
-    if reversal_alert_confirmed:
+    staged_opposite_reversal_waiting = bool(
+        ema_bull_with_bearish_momentum or ema_bear_with_bullish_momentum
+    )
+    staged_opposite_reversal_confirmed = bool(
+        bearish_reversal_confirmed_after_bull_ema
+        or bullish_reversal_confirmed_after_bear_ema
+    )
+    if staged_opposite_reversal_confirmed:
+        direction = (
+            "PUT" if bearish_reversal_confirmed_after_bull_ema else "CALL"
+        )
+        signal_mode = "EMA_MOMENTUM_CONFLICT_REVERSAL"
+        confirm_count = 3
+        mean_reversion_direction = direction
+    elif staged_opposite_reversal_waiting:
+        # Não abre a direção sugerida pelas médias enquanto RSI e KDJ
+        # apontarem juntos para o lado oposto; aguarda o candle confirmador.
+        direction = "NEUTRO"
+        signal_mode = "WAIT_OPPOSITE_REVERSAL"
+        confirm_count = 0
+        reversal_alert_waiting_next_candle = True
+    elif reversal_alert_confirmed:
         direction = reversal_alert_direction
         signal_mode = "DIRECTIONAL_REVERSAL_ALERT"
         mean_reversion_direction = reversal_alert_direction
@@ -2883,6 +2942,8 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
             entry_context_warnings.append("ESTRUTURA_ALINHADA")
         if pullback_data["detected"] and pullback_data["direction"] == direction:
             entry_context_warnings.append("PULLBACK_CONFIRMADO")
+    if staged_opposite_reversal_waiting and not staged_opposite_reversal_confirmed:
+        entry_filter_reasons.append("DIVERGENCIA_EMA_RSI_KDJ_AGUARDANDO_CANDLE_CONFIRMADOR")
     if reversal_alert_active and not reversal_alert_confirmed:
         # Durante o candle de confirmação, não autoriza nem a direção original
         # nem a reversão antecipada: aguarda o fechamento do próximo candle.
@@ -3087,6 +3148,16 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         "ema20_retest_tolerance": round(ema20_retest_tolerance, 8),
         "early_rsi_kdj_reversal_call": bool(rsi_kdj_bullish_alignment),
         "early_rsi_kdj_reversal_put": bool(rsi_kdj_bearish_alignment),
+        "ema_bull_with_bearish_momentum": bool(ema_bull_with_bearish_momentum),
+        "ema_bear_with_bullish_momentum": bool(ema_bear_with_bullish_momentum),
+        "staged_opposite_reversal_waiting": bool(
+            staged_opposite_reversal_waiting and not staged_opposite_reversal_confirmed
+        ),
+        "staged_opposite_reversal_confirmed": bool(staged_opposite_reversal_confirmed),
+        "staged_opposite_reversal_direction": (
+            "PUT" if bearish_reversal_confirmed_after_bull_ema else
+            "CALL" if bullish_reversal_confirmed_after_bear_ema else "NEUTRO"
+        ),
         "rsi_status": (
             "SOBRECOMPRA" if rsi_value >= 90 else
             "SOBREVENDA" if rsi_value <= 10 else
