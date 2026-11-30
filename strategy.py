@@ -2594,8 +2594,8 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
             mean_reversion_confirmations = 2
 
     # Sobrecompra: 82–<90 é zona de atenção; >=90 é extremo.
-    # Acima de 82, nunca aceitar CALL por cruzamento de médias/continuação.
-    # PUT só é liberado quando RSI perde força, KDJ vira para baixo e o candle confirma.
+    # Ao entrar na zona, bloquear CALL imediatamente.
+    # PUT é confirmado quando RSI e KDJ passam a apontar para baixo.
     rsi_overbought_zone = bool(82 <= rsi_value < 90)
     rsi_overbought_extreme = bool(rsi_value >= 90)
     rsi_overbought_active = rsi_overbought_zone or rsi_overbought_extreme
@@ -2604,7 +2604,6 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         and rsi_falling
         and kdj_fast_falling
         and (j_now < d_now or k_now < d_now)
-        and bearish_reversal_candle
     )
     if rsi_overbought_active:
         if rsi_overbought_reversal_put:
