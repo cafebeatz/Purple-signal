@@ -1996,7 +1996,8 @@ def _advanced_structure_v5(df: pd.DataFrame, atr_value: float) -> dict:
     if last_hi is not None and h[last] > last_hi + tol and c[last] < last_hi:
         out["liquidity_sweep"], out["liquidity_sweep_direction"] = (
             "BUY_SIDE_SWEEP",            "PUT",
-        )        out["sweep_level"] = float(last_hi)
+        )
+        out["sweep_level"] = float(last_hi)
     elif last_lo is not None and l[last] < last_lo - tol and c[last] > last_lo:
         out["liquidity_sweep"], out["liquidity_sweep_direction"] = (
             "SELL_SIDE_SWEEP",
