@@ -2408,8 +2408,6 @@ def _assistant_requested_strategy_pass(intent: dict, indicators: dict, direction
     if "rsi" in modules and "kdj" in modules:
         aligned = bool(
             indicators.get("rsi_kdj_bullish_alignment" if up else "rsi_kdj_bearish_alignment")
-            or indicators.get("rsi_kdj_directional_priority")
-            or indicators.get("rsi_kdj_j_cross_priority")
         )
         if not aligned:
             return False, "RSI e KDJ não confirmaram alinhamento conjunto para a direção encontrada."
