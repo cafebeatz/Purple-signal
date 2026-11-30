@@ -303,7 +303,7 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
           <label>Etapas Soros<select id="soros-steps" class="field mt-1"><option value="1">Soros 1</option><option value="2">Soros 2</option><option value="3">Soros 3</option></select></label>
         </div>
         <div class="ps-action-grid">
-          <button id="scan-start" class="btn btn-primary" type="button" disabled><i data-lucide="scan-search"></i> VARREDURA COMPLETA</button>
+          <button id="scan-start" class="btn btn-primary" type="button" disabled><i data-lucide="scan-search"></i> VARREDURA COMPLETA M1</button>
           <button id="scan-stop" class="btn btn-danger hidden" type="button"><i data-lucide="square"></i> Parar scanner</button>
           <button id="robot-start" class="btn btn-auto" type="button" disabled><i data-lucide="play"></i> Ativar Semiautomático</button>
           <button id="robot-pause" class="btn btn-secondary" type="button" disabled><i data-lucide="pause"></i> Pausar</button>
@@ -539,11 +539,11 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
     try{
       await saveConfig();
       const market=await api('/broker/refresh-assets',{method:'POST'});
-      $('scan-message').textContent='Ativos atualizados: '+market.total+' · iniciando análise técnica completa de todos os ativos em M1...';
+      $('scan-message').textContent='Ativos atualizados: '+market.total+' · consultando candles fechados M1 e aplicando estratégia CALL/PUT com consenso de 2 em 3 análises...';
       const result=await api('/scan/start',{method:'POST',body:JSON.stringify({
         timeframe:'M1',min_confidence:Number($('confidence').value),auto_trade:false,amount:Number($('robot-amount').value),target_gain:Number($('target-gain').value),max_loss:Number($('max-loss').value),progression_mode:$('progression-mode').value,soros_steps:Number($('soros-steps').value)
       })});
-      scanning=true;activeRobotMode='semi';$('robot-mode').value='semi';updateScanUI();updateRobotUI();$('scan-message').textContent=result.message||'Varredura completa iniciada pelo servidor.';toast('Varredura completa iniciada: todos os ativos serão avaliados pelos critérios da estratégia.');
+      scanning=true;activeRobotMode='semi';$('robot-mode').value='semi';updateScanUI();updateRobotUI();$('scan-message').textContent=result.message||'Varredura completa iniciada pelo servidor.';toast('Varredura completa iniciada: todos os ativos serão analisados em M1 com três candles fechados e consenso 2 de 3.');
       await refreshScan();
     }catch(err){$('scan-message').textContent=err.message;toast('Não foi possível executar a varredura: '+err.message)}
     finally{button.disabled=!brokerConnected||scanning}
@@ -681,7 +681,7 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
       $('daily-profit').textContent=fmt(s.daily_profit??0,2);$('risk-status').textContent=s.risk_halted?'BLOQUEADO':'Normal';$('risk-status').className='block text-base mt-1 '+(s.risk_halted?'text-rose-300':'text-emerald-300');$('daily-profit-side').textContent=fmt(s.daily_profit??0,2);$('risk-status-side').textContent=s.risk_halted?'BLOQUEADO':'NORMAL';$('robot-status-note').textContent=s.risk_reason||s.message||'Proteção diária ativa conforme configuração.';
       const scanProgress=s.scan_progress||{};
       if(scanning&&Number(scanProgress.total||0)>0){
-        $('scan-message').textContent='Varredura M1: '+Number(scanProgress.analyzed||0)+'/'+Number(scanProgress.total||0)+' ativos analisados · '+Number(scanProgress.errors||0)+' falhas · '+(s.message||'avaliando critérios técnicos');
+        $('scan-message').textContent='Varredura completa M1: '+Number(scanProgress.analyzed||0)+'/'+Number(scanProgress.total||0)+' ativos analisados · '+Number(scanProgress.errors||0)+' falhas · '+(s.message||'consenso 2 de 3 candles fechados');
       }else{
         $('scan-message').textContent=s.message||(scanning?'Scanner ativo no servidor.':'Scanner parado.');
       }
