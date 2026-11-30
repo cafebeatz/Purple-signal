@@ -1282,19 +1282,26 @@ async def _settle_pending(user_id: str, session: BrokerSession) -> None:
         }},
     )
 
-    await db.signals.update_many(
+    # Sinais que venceram antes do envio não representam ordens executadas:
+    # removemos o registro operacional para que não apareça no histórico.
+    await db.signals.delete_many(
         {
             **account_scope,
             "result": "PENDENTE",
             "approval_status": {"$in": ["AGUARDANDO_CONFIRMACAO", "AGUARDANDO_REAVALIACAO"]},
             "expires_at": {"$lte": now.isoformat()},
-        },
-        {"$set": {
-            "result": "EXPIRADO",
-            "approval_status": "EXPIRADO",
-            "settled_at": now.isoformat(),
-        }},
+            "trade.order_id": {"$in": [None, ""]},
+        }
     )
+    # Rejeições explícitas da corretora também não permanecem no histórico.
+    await db.signals.delete_many({
+        **account_scope,
+        "$or": [
+            {"result": {"$in": ["REJEITADO", "EXPIRADO"]}},
+            {"approval_status": {"$in": ["REJEITADO", "EXPIRADO"]},
+             "trade.order_id": {"$in": [None, ""]}},
+        ],
+    })
     pending = await db.signals.find(
         {
             **account_scope,
@@ -2530,7 +2537,8 @@ async def signals_history(
     query = {
         "user_id": user["id"],
         "session_id": state["session_id"],
-        "result": {"$nin": ["REJEITADO", "FALHA", "DESCARTADO"]},
+        "result": {"$nin": ["REJEITADO", "FALHA", "DESCARTADO", "EXPIRADO"]},
+        "approval_status": {"$nin": ["REJEITADO", "EXPIRADO"]},
     }
     stats_cursor = db.signals.find(query, {"_id": 0}).sort("ts", DESCENDING)
     all_session_items = await stats_cursor.to_list(length=5000)
@@ -2564,7 +2572,8 @@ async def signals_sessions(
     pipeline = [
         {"$match": {
             "user_id": user["id"], "session_id": {"$exists": True},
-            "result": {"$nin": ["REJEITADO", "FALHA", "DESCARTADO"]},
+            "result": {"$nin": ["REJEITADO", "FALHA", "DESCARTADO", "EXPIRADO"]},
+            "approval_status": {"$nin": ["REJEITADO", "EXPIRADO"]},
         }},
         {
             "$group": {
@@ -2609,7 +2618,7 @@ async def signals_archive(
     query: dict = {
         "user_id": user["id"],
         "session_id": {"$exists": True},
-        "result": {"$nin": ["REJEITADO", "FALHA", "DESCARTADO"]},
+        "result": {"$nin": ["REJEITADO", "FALHA", "DESCARTADO", "EXPIRADO"]},
     }
 
     if session_id:
