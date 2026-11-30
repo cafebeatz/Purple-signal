@@ -2339,6 +2339,12 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         else ((rsi_value > 50.5 and rsi_falling) or (rsi_value >= 90.0 and rsi_falling))
     )
 
+    # RSI e KDJ são a confirmação direcional de curto prazo. Quando ambos
+    # apontam para o mesmo lado, não permitir que fluxo/EMAs isoladamente
+    # abram uma ordem no sentido oposto.
+    rsi_kdj_bullish_alignment = bool(rsi_rising and kdj_flow_bull)
+    rsi_kdj_bearish_alignment = bool(rsi_falling and kdj_flow_bear)
+
     confirms_for = {
         "CALL": [
             rsi_bull,
@@ -2623,6 +2629,17 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
             reversal_put_confirmations if reversal_alert_direction == "PUT"
             else reversal_call_confirmations
         )
+    elif rsi_kdj_bullish_alignment:
+        # Prioridade direcional: RSI subindo + KDJ K subindo = avaliar CALL,
+        # mesmo com EMA/fluxo ainda descendentes (possível virada do mercado).
+        direction = "CALL"
+        signal_mode = "RSI_KDJ_DIRECTIONAL_ALIGNMENT"
+        confirm_count = 2
+    elif rsi_kdj_bearish_alignment:
+        # RSI caindo + KDJ K caindo = avaliar PUT, mesmo com EMA/fluxo ascendentes.
+        direction = "PUT"
+        signal_mode = "RSI_KDJ_DIRECTIONAL_ALIGNMENT"
+        confirm_count = 2
     elif flow_call and not reversal_put:
         direction = "CALL"
         signal_mode = "FLOW"
@@ -2777,6 +2794,14 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     entry_context_warnings = []
     if entry_conflict and not (reversal_put or reversal_call):
         entry_context_warnings.append("CONFLITO_ENTRE_FLUXO_E_REVERSAO_PONTUADO")
+    if rsi_kdj_bullish_alignment and (
+        ma_bear or flow_direction == "PUT" or flow <= -0.08
+    ):
+        entry_context_warnings.append("RSI_KDJ_COMPRADORES_PRIORIZADOS_SOBRE_EMA_FLUXO_VENDEDOR")
+    if rsi_kdj_bearish_alignment and (
+        ma_bull or flow_direction == "CALL" or flow >= 0.08
+    ):
+        entry_context_warnings.append("RSI_KDJ_VENDEDORES_PRIORIZADOS_SOBRE_EMA_FLUXO_COMPRADOR")
     if reversal_alert_active:
         entry_context_warnings.append(
             "ALERTA_DIRECIONAL_POSSIVEL_REVERSAO_" + reversal_alert_direction
@@ -2896,7 +2921,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
             brain_score = min(97, brain_score + 2)
     confidence = int(brain_score) if direction != "NEUTRO" else 0
     indicators = {
-        "strategy_version": "V11_EMA9_20_RSI50_90_10_KDJ_ALIGNMENT",
+        "strategy_version": "V12_RSI_KDJ_DIRECTIONAL_PRIORITY",
         "price_action_pattern": advanced_structure["price_action_pattern"],
         "price_action_direction": advanced_structure["price_action_direction"],
         "bos_choch": advanced_structure["bos_choch"],
@@ -3005,6 +3030,11 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         "rsi_oversold": 10,
         "rsi_direction": "UP" if rsi_rising else "DOWN" if rsi_falling else "FLAT",
         "kdj_fast_direction": "UP" if kdj_flow_bull else "DOWN" if kdj_flow_bear else "FLAT",
+        "rsi_kdj_bullish_alignment": bool(rsi_kdj_bullish_alignment),
+        "rsi_kdj_bearish_alignment": bool(rsi_kdj_bearish_alignment),
+        "rsi_kdj_directional_priority": bool(
+            rsi_kdj_bullish_alignment or rsi_kdj_bearish_alignment
+        ),
         "kdj_overbought": bool(kdj_overbought),
         "kdj_oversold": bool(kdj_oversold),
         "kdj_overbought_range": [104, 134],
