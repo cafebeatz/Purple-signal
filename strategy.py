@@ -1145,6 +1145,14 @@ def analyze_candles(candles: list[dict]) -> dict:
         "kdj_d": round(d_now, 2),
         "kdj_j": round(j_now, 2),
         "kdj_direction": kdj_direction,
+        "kdj_j_direction": "UP" if j_rising else "DOWN" if j_falling else "FLAT",
+        "kdj_j_overbought": bool(kdj_overbought),
+        "kdj_j_oversold": bool(kdj_oversold),
+        "rsi_direction": "UP" if rsi_rising else "DOWN" if rsi_falling else "FLAT",
+        "rsi_overbought_active": bool(rsi_overbought),
+        "rsi_oversold_active": bool(rsi_oversold),
+        "exhaustion_overbought": bool(exhaustion_overbought),
+        "exhaustion_oversold": bool(exhaustion_oversold),
         "macd": round(float(macd_line.iloc[i]), 6),
         "macd_signal": round(float(macd_signal.iloc[i]), 6),
         "macd_status": (
@@ -2181,6 +2189,17 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     cog_value = float(cog_series.iloc[i])
     k_now, d_now, j_now = float(k.iloc[i]), float(d.iloc[i]), float(j.iloc[i])
     k_previous, d_previous = float(k.iloc[ip]), float(d.iloc[ip])
+    j_previous = float(j.iloc[ip])
+    rsi_rising = rsi_value > rsi_previous
+    rsi_falling = rsi_value < rsi_previous
+    j_rising = j_now > j_previous
+    j_falling = j_now < j_previous
+    rsi_overbought = rsi_value >= 92
+    rsi_oversold = rsi_value <= 10
+    kdj_overbought = j_now >= 90
+    kdj_oversold = j_now <= 10
+    exhaustion_overbought = rsi_overbought or kdj_overbought
+    exhaustion_oversold = rsi_oversold or kdj_oversold
     fast_stoch_val, slow_stoch_val = float(fast_stoch.iloc[i]), float(
         slow_stoch.iloc[i]
     )
@@ -2275,8 +2294,9 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         and float(macd_hist.iloc[i]) <= float(macd_hist.iloc[ip])
     )
 
-    rsi_bull = rsi_value >= 45
-    rsi_bear = rsi_value <= 55
+    # RSI confirma direção pela inclinação; extremos são tratados como exaustão.
+    rsi_bull = rsi_rising
+    rsi_bear = rsi_falling
     adx_confirms = adx_value >= 16
 
     ma9_previous_bar = float(ma9.iloc[ip])
@@ -2310,8 +2330,9 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     )
     ema_direction = "CALL" if ma_bull else ("PUT" if ma_bear else "NEUTRO")
 
-    kdj_flow_bull = k_now > k_previous and k_now >= d_now
-    kdj_flow_bear = k_now < k_previous and k_now <= d_now
+    # A linha J é a referência direcional: importa a inclinação, não apenas o nível.
+    kdj_flow_bull = j_rising
+    kdj_flow_bear = j_falling
     kdj_bull = kdj_flow_bull
     kdj_bear = kdj_flow_bear
     kdj_direction = "CALL" if kdj_bull else ("PUT" if kdj_bear else "NEUTRO")
@@ -2412,16 +2433,18 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     market_structure = _market_structure_analysis(df, atr_value)
 
     flow_call_conditions = {
-        "rsi_above_45": bool(rsi_value > 45),
-        "kdj_fast_turning_up": bool(kdj_flow_bull),
+        "rsi_pointing_up": bool(rsi_rising),
+        "kdj_j_pointing_up": bool(j_rising),
         "ema9_21_turning_up": bool(ema_flow_bull),
         "ema100_uptrend": bool(ema100_bull),
+        "not_exhausted_overbought": bool(not exhaustion_overbought),
     }
     flow_put_conditions = {
-        "rsi_below_55": bool(rsi_value < 55),
-        "kdj_fast_turning_down": bool(kdj_flow_bear),
+        "rsi_pointing_down": bool(rsi_falling),
+        "kdj_j_pointing_down": bool(j_falling),
         "ema9_21_turning_down": bool(ema_flow_bear),
         "ema100_downtrend": bool(ema100_bear),
+        "not_exhausted_oversold": bool(not exhaustion_oversold),
     }
     flow_call_confirmations = sum(flow_call_conditions.values())
     flow_put_confirmations = sum(flow_put_conditions.values())
@@ -2429,16 +2452,11 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     flow_call = flow_call_confirmations >= 3
     flow_put = flow_put_confirmations >= 3
 
-    # Reversão antecipada: KDJ vira primeiro; RSI cruza 45/55;
-    # EMA9 ainda preserva a ordem anterior; estrutura confirma a região.
-    kdj_reversal_put = bool(
-        k_now < k_previous and (k_now <= d_now or k_previous >= d_previous)
-    )
-    kdj_reversal_call = bool(
-        k_now > k_previous and (k_now >= d_now or k_previous <= d_previous)
-    )
-    rsi_reversal_put = bool(rsi_previous >= 45 and rsi_value < 45)
-    rsi_reversal_call = bool(rsi_previous <= 55 and rsi_value > 55)
+    # Reversão por exaustão: J e RSI precisam virar na mesma direção.
+    kdj_reversal_put = bool(j_falling)
+    kdj_reversal_call = bool(j_rising)
+    rsi_reversal_put = bool(rsi_falling)
+    rsi_reversal_call = bool(rsi_rising)
 
     structure_tolerance = max(atr_value * 0.65, abs(price) * 0.0001)
     last_swing_high = float(market_structure["last_swing_high"])
@@ -2452,21 +2470,23 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         and -structure_tolerance <= price - last_swing_low <= structure_tolerance
     )
     reversal_put_conditions = {
-        "kdj_fast_turn_down": kdj_reversal_put,
-        "rsi_cross_below_45": rsi_reversal_put,
+        "kdj_j_pointing_down": kdj_reversal_put,
+        "rsi_pointing_down": rsi_reversal_put,
+        "overbought_exhaustion": bool(exhaustion_overbought),
         "ema9_still_above_ema21": bool(ma9_value > ma21_value),
         "resistance_or_lower_high": bool(near_resistance or market_structure["lower_high"]),
     }
     reversal_call_conditions = {
-        "kdj_fast_turn_up": kdj_reversal_call,
-        "rsi_cross_above_55": rsi_reversal_call,
+        "kdj_j_pointing_up": kdj_reversal_call,
+        "rsi_pointing_up": rsi_reversal_call,
+        "oversold_exhaustion": bool(exhaustion_oversold),
         "ema9_still_below_ema21": bool(ma9_value < ma21_value),
         "support_or_higher_low": bool(near_support or market_structure["higher_low"]),
     }
     reversal_put_confirmations = sum(reversal_put_conditions.values())
     reversal_call_confirmations = sum(reversal_call_conditions.values())
-    reversal_put = reversal_put_confirmations == 4
-    reversal_call = reversal_call_confirmations == 4
+    reversal_put = reversal_put_confirmations == 5
+    reversal_call = reversal_call_confirmations == 5
 
     mean_reversion_direction = "NEUTRO"
     mean_reversion_confirmations = 0
@@ -2878,6 +2898,8 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         "reversal_put_conditions": reversal_put_conditions,
         "reversal_call_confirmations": int(reversal_call_confirmations),
         "reversal_put_confirmations": int(reversal_put_confirmations),
+        "reversal_put_required": 5,
+        "reversal_call_required": 5,
         "reversal_near_support": bool(near_support),
         "reversal_near_resistance": bool(near_resistance),
         "mean_reversion_direction": mean_reversion_direction,
