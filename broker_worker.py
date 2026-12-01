@@ -51,7 +51,7 @@ def _patch_hosts(broker: str) -> None:
 
 
 def _open_assets(client, broker: str = "iqoption") -> tuple[list[str], dict[str, list[str]]]:
-    """Descobre ativos Binary e Digital separadamente; Turbo não participa do scanner."""
+    """Descobre modalidades confirmadas pela lista da corretora; agenda não apaga ativos Digital."""
     modes: dict[str, set[str]] = {}
     rejected = 0
     data = client.get_all_init_v2() or {}
@@ -71,43 +71,73 @@ def _open_assets(client, broker: str = "iqoption") -> tuple[list[str], dict[str,
         modes.setdefault(candidate, set()).add("binary")
 
     digital_count = 0
+    digital_open_now = 0
     if broker == "iqoption":
         try:
-            payload = client.get_digital_underlying_list_data() or {}
+            payload = client.get_digital_underlying_list_data()
+            if not isinstance(payload, dict):
+                logger.warning("IQ Option não retornou a lista Digital (payload vazio ou inválido).")
+                payload = {}
+            underlying_items = payload.get("underlying") or []
+            if not isinstance(underlying_items, (list, tuple)):
+                logger.warning("Formato inesperado na lista Digital: underlying não é uma lista.")
+                underlying_items = []
+
             now = time.time()
-            for item in (payload.get("underlying") or []):
+            for item in underlying_items:
                 if not isinstance(item, dict):
                     rejected += 1
                     continue
-                candidate = str(item.get("underlying") or "").strip()
+
+                # A API pode fornecer o ticker em underlying ou name, conforme a versão.
+                candidate = str(item.get("underlying") or item.get("name") or "").strip()
                 if not candidate:
                     rejected += 1
                     continue
-                is_open = False
-                for window in (item.get("schedule") or []):
+                if item.get("is_enabled") is False or item.get("enabled") is False:
+                    continue
+                if item.get("is_suspended") is True:
+                    continue
+
+                # A lista Digital confirma a modalidade. A agenda só indica se
+                # está aberta agora; não deve apagar o ativo da descoberta.
+                schedule = item.get("schedule") or []
+                if isinstance(schedule, dict):
+                    schedule = list(schedule.values())
+                is_open_now = False
+                for window in schedule if isinstance(schedule, (list, tuple)) else []:
+                    if not isinstance(window, dict):
+                        continue
                     try:
                         opened = float(window.get("open") or 0)
                         closed = float(window.get("close") or 0)
+                        # Algumas respostas/versões podem entregar milissegundos.
+                        if opened > 10_000_000_000:
+                            opened /= 1000.0
+                        if closed > 10_000_000_000:
+                            closed /= 1000.0
                         if opened <= now < closed:
-                            is_open = True
+                            is_open_now = True
                             break
                     except (TypeError, ValueError, AttributeError):
                         continue
-                if is_open:
-                    modes.setdefault(candidate, set()).add("digital")
-                    digital_count += 1
+
+                modes.setdefault(candidate, set()).add("digital")
+                digital_count += 1
+                if is_open_now:
+                    digital_open_now += 1
         except Exception:
-            logger.exception("Falha ao consultar ativos/agenda Digital; Binary continuará disponível")
+            logger.exception("Falha ao consultar a lista de ativos Digital da IQ Option.")
 
     asset_modes = {name: sorted(values) for name, values in sorted(modes.items())}
     result = sorted(asset_modes)
     open_count = sum("OTC" not in name.upper() for name in result)
     otc_count = len(result) - open_count
     logger.info(
-        "Ativos confirmados: total=%d, binary=%d, digital_abertos=%d, "
-        "mercado_aberto=%d, otc=%d, entradas_rejeitadas=%d",
+        "Ativos confirmados: total=%d, binary=%d, digital_listados=%d, "
+        "digital_abertos_agora=%d, mercado_aberto=%d, otc=%d, entradas_rejeitadas=%d",
         len(result), sum("binary" in values for values in asset_modes.values()),
-        digital_count, open_count, otc_count, rejected,
+        digital_count, digital_open_now, open_count, otc_count, rejected,
     )
     return result, asset_modes
 
