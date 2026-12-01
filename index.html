@@ -244,6 +244,24 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
   .ps-rail-link{width:auto!important}
 }
 
+
+/* ===== ABA DESEMPENHO ===== */
+.ps-center-column:not(.performance-view)>#performance-panel{display:none!important}
+.ps-center-column.performance-view>section:not(#performance-panel){display:none!important}
+.performance-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.performance-metric{padding:13px;border:1px solid rgba(34,211,238,.18);border-radius:11px;background:rgba(4,9,24,.66);min-width:0}
+.performance-metric span{display:block;color:#8fa1c3;font-size:8px;letter-spacing:.12em;font-weight:800}
+.performance-metric strong{display:block;color:#e8eaff;font-size:clamp(17px,2vw,24px);font-weight:900;margin-top:7px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.performance-metric small{display:block;color:#94a3b8;font-size:9px;margin-top:4px}
+.performance-chart-wrap{height:300px;position:relative;border:1px solid rgba(34,211,238,.16);border-radius:11px;overflow:hidden;background:linear-gradient(180deg,rgba(4,10,24,.96),rgba(7,9,23,.96))}
+.performance-chart-wrap canvas{width:100%;height:100%;display:block}
+.performance-progress{height:7px;border-radius:99px;background:#17243a;overflow:hidden;margin-top:8px}
+.performance-progress i{display:block;height:100%;width:0;background:linear-gradient(90deg,#0891b2,#43e6bd);border-radius:99px;transition:width .25s}
+.performance-goal{padding:12px;border:1px solid rgba(139,92,246,.2);border-radius:11px;background:rgba(5,9,24,.62)}
+.performance-goal-head{display:flex;justify-content:space-between;gap:8px;align-items:center;font-size:10px;color:#cbd5e1}
+.performance-goal-head strong{color:#a5f3fc;font-variant-numeric:tabular-nums}
+.performance-note{font-size:9px;color:#8796b4;line-height:1.55}
+@media(max-width:800px){.performance-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.performance-chart-wrap{height:240px}}
 </style>
 </head>
 <body>
@@ -277,6 +295,7 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
       <a href="#chart-panel" class="ps-rail-link" title="Gráfico"><i data-lucide="candlestick-chart"></i><span>Gráfico</span></a>
       <a href="#robot-panel" class="ps-rail-link" title="Robô"><i data-lucide="bot"></i><span>Robô</span></a>
       <a href="#history-panel" class="ps-rail-link" title="Histórico"><i data-lucide="history"></i><span>Histórico</span></a>
+      <a href="#performance-panel" class="ps-rail-link" title="Desempenho"><i data-lucide="chart-no-axes-combined"></i><span>Desempenho</span></a>
       <a href="#broker-view" class="ps-rail-link" title="Conexão com a corretora"><i data-lucide="plug-zap"></i><span>Conexão</span></a>
       <div class="ps-rail-spacer"></div><div class="ps-rail-core"><span></span> SENTINELA</div>
     </nav>
@@ -382,6 +401,45 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
         <p class="ps-help">Apagar operações mantém a aprendizagem acumulada. Zerar aprendizagem apaga apenas a memória estatística do robô, sem apagar as operações.</p>
         <div class="table-wrap"><table><thead><tr><th>Início</th><th>Sinais</th><th>Vitórias</th><th>Derrotas</th><th>Acerto</th><th>Sessão</th></tr></thead><tbody id="archive-body"><tr><td colspan="6" class="skeleton">Aguardando arquivo…</td></tr></tbody></table></div>
         <div class="ps-archive-search"><h3>Pesquisar operações arquivadas</h3><div class="ps-input-grid ps-archive-fields"><input id="archive-asset" class="field text-xs" placeholder="Ativo"><select id="archive-result" class="field text-xs"><option value="">Todos os resultados</option><option value="WIN">Vitória</option><option value="LOSS">Derrota</option><option value="PENDENTE">Pendente</option><option value="EMPATE">Empate</option></select><input id="archive-from" class="field text-xs" type="date" aria-label="Data inicial"><input id="archive-to" class="field text-xs" type="date" aria-label="Data final"></div><button id="archive-search" class="btn btn-secondary text-xs mt-2" type="button">Pesquisar arquivo</button><div class="table-wrap mt-3"><table><thead><tr><th>Horário</th><th>Ativo</th><th>Direção</th><th>Confiança</th><th>Resultado</th><th>Execução / ordem</th><th>Lucro</th></tr></thead><tbody id="archive-trades-body"><tr><td colspan="7" class="skeleton">Use os filtros para pesquisar operações anteriores.</td></tr></tbody></table></div></div>
+      </section>
+
+      <section class="ps-card" id="performance-panel">
+        <div class="ps-section-head"><div><span class="ps-kicker">RESULTADOS CONFIRMADOS · HISTÓRICO REAL</span><h2>Desempenho</h2><p>Curva financeira e acompanhamento das metas por período.</p></div><div class="flex gap-2 flex-wrap items-center"><select id="performance-account" class="field text-xs" style="min-width:112px"><option value="">Todas as contas</option><option value="demo">DEMO</option><option value="real">REAL</option></select><button id="performance-refresh" class="btn btn-secondary text-xs" type="button">Atualizar</button></div></div>
+        <div class="performance-grid mb-3">
+          <div class="performance-metric"><span>RESULTADO ACUMULADO</span><strong id="perf-total">R$ 0,00</strong><small id="perf-total-note">Operações liquidadas</small></div>
+          <div class="performance-metric"><span>TAXA DE ACERTO</span><strong id="perf-winrate">—</strong><small id="perf-winloss">0 vitórias · 0 derrotas</small></div>
+          <div class="performance-metric"><span>OPERAÇÕES FECHADAS</span><strong id="perf-count">0</strong><small id="perf-ties">Inclui empates</small></div>
+          <div class="performance-metric"><span>PROJEÇÃO ATÉ O FIM DO MÊS</span><strong id="perf-projection">—</strong><small id="perf-projection-note">Estimativa baseada no ritmo atual</small></div>
+        </div>
+        <div class="ps-card mb-3" style="padding:13px;background:rgba(4,9,24,.52)!important">
+          <div class="ps-card-title"><i data-lucide="trending-up"></i><h2>Curva de desempenho acumulado</h2><span id="perf-period-label" class="ps-chip ml-auto">Histórico disponível</span></div>
+          <div class="performance-chart-wrap"><canvas id="performance-chart" aria-label="Curva acumulada de lucro e prejuízo"></canvas><div id="performance-empty" class="ps-chart-empty">Aguardando operações liquidadas no histórico.</div></div>
+          <p class="performance-note mt-2">A curva soma o lucro/prejuízo líquido de cada operação encerrada. Sinais sem ordem liquidada e resultados pendentes não entram no cálculo.</p>
+        </div>
+        <div class="ps-card mb-3" style="padding:13px;background:rgba(4,9,24,.52)!important">
+          <div class="ps-card-title"><i data-lucide="target"></i><h2>Calculadora de metas</h2></div>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <label class="text-xs text-slate-300">Meta diária (R$)<input id="perf-goal-day" class="field mt-1" type="number" min="0" step="0.01" value="0"></label>
+            <label class="text-xs text-slate-300">Meta semanal (R$)<input id="perf-goal-week" class="field mt-1" type="number" min="0" step="0.01" value="0"></label>
+            <label class="text-xs text-slate-300">Meta mensal (R$)<input id="perf-goal-month" class="field mt-1" type="number" min="0" step="0.01" value="0"></label>
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-3 mt-3">
+            <div class="performance-goal"><div class="performance-goal-head"><span>HOJE</span><strong id="perf-day-value">R$ 0,00 / R$ 0,00</strong></div><div class="performance-progress"><i id="perf-day-progress"></i></div><p id="perf-day-status" class="performance-note mt-2">Defina uma meta diária.</p></div>
+            <div class="performance-goal"><div class="performance-goal-head"><span>ESTA SEMANA</span><strong id="perf-week-value">R$ 0,00 / R$ 0,00</strong></div><div class="performance-progress"><i id="perf-week-progress"></i></div><p id="perf-week-status" class="performance-note mt-2">Defina uma meta semanal.</p></div>
+            <div class="performance-goal"><div class="performance-goal-head"><span>ESTE MÊS</span><strong id="perf-month-value">R$ 0,00 / R$ 0,00</strong></div><div class="performance-progress"><i id="perf-month-progress"></i></div><p id="perf-month-status" class="performance-note mt-2">Defina uma meta mensal.</p></div>
+          </div>
+          <p class="performance-note mt-3">A projeção mensal é uma estimativa matemática pelo resultado médio diário do mês até agora; não é promessa de ganho nem altera as configurações de risco do robô.</p>
+        </div>
+        <div class="ps-card" style="padding:13px;background:rgba(4,9,24,.52)!important">
+          <div class="ps-card-title"><i data-lucide="calendar-days"></i><h2>Resumo por período</h2></div>
+          <div class="performance-grid">
+            <div class="performance-metric"><span>RESULTADO DE HOJE</span><strong id="perf-today">R$ 0,00</strong><small>Lucro/prejuízo liquidado</small></div>
+            <div class="performance-metric"><span>RESULTADO DA SEMANA</span><strong id="perf-this-week">R$ 0,00</strong><small>Segunda a domingo</small></div>
+            <div class="performance-metric"><span>RESULTADO DO MÊS</span><strong id="perf-this-month">R$ 0,00</strong><small>Mês calendário atual</small></div>
+            <div class="performance-metric"><span>MELHOR DIA</span><strong id="perf-best-day">—</strong><small id="perf-best-day-note">Com base no histórico</small></div>
+          </div>
+          <p id="performance-message" class="ps-help" aria-live="polite">O painel considera apenas operações do Purple Signal confirmadas e liquidadas pela corretora.</p>
+        </div>
       </section>
     </section>
 
@@ -1016,17 +1074,58 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
   function escapeHtml(value){return String(value??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));}
   $('news-refresh').addEventListener('click',refreshMarketNews);
   $('news-pair-filter').addEventListener('change',refreshMarketNews);
-  async function refreshAll(){await Promise.allSettled([refreshBroker(),refreshScan(),refreshHistory(),refreshArchive(),refreshMarketNews()])}
+
+  // Desempenho: somente ordens fechadas com lucro/prejuízo confirmado pela API.
+  let performanceItems=[];
+  const brl=v=>Number(v||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+  function perfDate(v){if(v==null)return null;const d=typeof v==='number'?new Date(v<1e12?v*1000:v):new Date(v);return Number.isNaN(d.getTime())?null:d}
+  function perfDayKey(d){return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
+  function perfStartWeek(d){const x=new Date(d.getFullYear(),d.getMonth(),d.getDate());x.setDate(x.getDate()-((x.getDay()+6)%7));x.setHours(0,0,0,0);return x}
+  function perfSum(items,from,to){return items.reduce((s,x)=>s+(x.date>=from&&x.date<to?x.profit:0),0)}
+  function perfGoal(prefix,actual,target){const pct=target>0?Math.max(0,Math.min(100,actual/target*100)):0;$('perf-'+prefix+'-value').textContent=brl(actual)+' / '+brl(target);$('perf-'+prefix+'-progress').style.width=pct+'%';$('perf-'+prefix+'-status').textContent=target>0?(actual>=target?'Meta atingida.':'Faltam '+brl(Math.max(0,target-actual))+' para a meta.'):'Defina uma meta para acompanhar o progresso.'}
+  function drawPerformanceChart(items){
+    const canvas=$('performance-chart'),empty=$('performance-empty');if(!canvas)return;const rect=canvas.getBoundingClientRect(),dpr=window.devicePixelRatio||1,w=Math.max(320,rect.width),h=Math.max(180,rect.height);canvas.width=Math.round(w*dpr);canvas.height=Math.round(h*dpr);const ctx=canvas.getContext('2d');ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h);
+    if(!items.length){empty.classList.remove('hidden');return}empty.classList.add('hidden');
+    const pts=[];let sum=0;items.slice().sort((a,b)=>a.date-b.date).forEach(x=>{sum+=x.profit;pts.push({date:x.date,value:sum})});
+    const vals=pts.map(x=>x.value),min=Math.min(0,...vals),max=Math.max(0,...vals),span=Math.max(1,max-min),left=48,right=14,top=18,bottom=28,pw=w-left-right,ph=h-top-bottom;
+    ctx.font='10px Inter,system-ui';ctx.strokeStyle='rgba(148,163,184,.15)';ctx.fillStyle='#8493b0';ctx.lineWidth=1;
+    for(let i=0;i<5;i++){const y=top+ph*i/4;ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(w-right,y);ctx.stroke();const v=max-(span*i/4);ctx.fillText(v.toFixed(0),5,y+3)}
+    const zeroY=top+(max/span)*ph;ctx.strokeStyle='rgba(203,213,225,.45)';ctx.setLineDash([4,4]);ctx.beginPath();ctx.moveTo(left,zeroY);ctx.lineTo(w-right,zeroY);ctx.stroke();ctx.setLineDash([]);
+    ctx.beginPath();pts.forEach((p,i)=>{const x=left+(pts.length===1?pw/2:i*pw/(pts.length-1)),y=top+(max-p.value)/span*ph;i?ctx.lineTo(x,y):ctx.moveTo(x,y)});ctx.strokeStyle='#22d3ee';ctx.lineWidth=2.5;ctx.shadowColor='#22d3ee66';ctx.shadowBlur=9;ctx.stroke();ctx.shadowBlur=0;
+    const last=pts[pts.length-1],lx=left+(pts.length===1?pw/2:pw),ly=top+(max-last.value)/span*ph;ctx.fillStyle='#a5f3fc';ctx.beginPath();ctx.arc(lx,ly,4,0,Math.PI*2);ctx.fill();
+    ctx.fillStyle='#8493b0';ctx.fillText(pts[0].date.toLocaleDateString('pt-BR'),left,h-8);const label=last.date.toLocaleDateString('pt-BR');ctx.fillText(label,Math.max(left,w-right-ctx.measureText(label).width),h-8);
+  }
+  function renderPerformance(){
+    const now=new Date(),today=new Date(now.getFullYear(),now.getMonth(),now.getDate()),tomorrow=new Date(today);tomorrow.setDate(tomorrow.getDate()+1);const week=perfStartWeek(now),nextWeek=new Date(week);nextWeek.setDate(nextWeek.getDate()+7);const month=new Date(now.getFullYear(),now.getMonth(),1),nextMonth=new Date(now.getFullYear(),now.getMonth()+1,1);
+    const todayP=perfSum(performanceItems,today,tomorrow),weekP=perfSum(performanceItems,week,nextWeek),monthP=perfSum(performanceItems,month,nextMonth),total=performanceItems.reduce((s,x)=>s+x.profit,0);
+    const wins=performanceItems.filter(x=>x.result==='WIN').length,losses=performanceItems.filter(x=>x.result==='LOSS').length,ties=performanceItems.filter(x=>x.result==='EMPATE').length,decided=wins+losses;
+    $('perf-total').textContent=brl(total);$('perf-total').style.color=total>=0?'#43e6bd':'#fb7185';$('perf-winrate').textContent=decided?((wins/decided)*100).toFixed(1)+'%':'—';$('perf-winloss').textContent=wins+' vitórias · '+losses+' derrotas';$('perf-count').textContent=performanceItems.length;$('perf-ties').textContent=ties+' empates · '+performanceItems.length+' operações liquidadas';
+    $('perf-today').textContent=brl(todayP);$('perf-this-week').textContent=brl(weekP);$('perf-this-month').textContent=brl(monthP);
+    [['perf-today',todayP],['perf-this-week',weekP],['perf-this-month',monthP]].forEach(([id,val])=>$(id).style.color=val>=0?'#43e6bd':'#fb7185');
+    const perDay=new Map();performanceItems.forEach(x=>{const k=perfDayKey(x.date);perDay.set(k,(perDay.get(k)||0)+x.profit)});const best=[...perDay.entries()].sort((a,b)=>b[1]-a[1])[0];$('perf-best-day').textContent=best?brl(best[1]):'—';$('perf-best-day-note').textContent=best?best[0].split('-').reverse().join('/'):'Sem operações liquidadas';
+    const elapsed=Math.max(1,Math.ceil((now-month)/86400000)),remaining=Math.max(0,Math.ceil((nextMonth-now)/86400000)),projection=monthP/elapsed*(elapsed+remaining);$('perf-projection').textContent=brl(projection);$('perf-projection').style.color=projection>=0?'#43e6bd':'#fb7185';$('perf-projection-note').textContent='Ritmo médio de '+brl(monthP/elapsed)+' por dia corrido';
+    perfGoal('day',todayP,Math.max(0,Number($('perf-goal-day').value)||0));perfGoal('week',weekP,Math.max(0,Number($('perf-goal-week').value)||0));perfGoal('month',monthP,Math.max(0,Number($('perf-goal-month').value)||0));
+    $('perf-period-label').textContent=performanceItems.length?performanceItems.length+' operações · até 500':'Sem operações';$('performance-message').textContent=performanceItems.length?'Dados recebidos do histórico de operações liquidadas do Purple Signal.':'Ainda não há operações liquidadas elegíveis no histórico. Quando houver, a curva e os indicadores serão preenchidos automaticamente.';drawPerformanceChart(performanceItems);
+  }
+  async function refreshPerformance(){
+    if(!authenticated)return;const account=$('performance-account')?.value||'';const params=new URLSearchParams({limit:'500'});if(account)params.set('account_type',account);
+    try{const r=await api('/purple-bank/history?'+params.toString());performanceItems=(Array.isArray(r.items)?r.items:[]).map(x=>({date:perfDate(x.settled_at),profit:Number(x.profit)||0,result:String(x.result||'').toUpperCase(),account_type:x.account_type})).filter(x=>x.date&&Number.isFinite(x.profit)).sort((a,b)=>a.date-b.date);renderPerformance();}
+    catch(e){$('performance-message').textContent='Não foi possível carregar o histórico financeiro: '+e.message;$('performance-empty').textContent='Histórico financeiro indisponível.';$('performance-empty').classList.remove('hidden');}
+  }
+  $('performance-refresh').addEventListener('click',refreshPerformance);$('performance-account').addEventListener('change',refreshPerformance);
+  ['perf-goal-day','perf-goal-week','perf-goal-month'].forEach(id=>$(id).addEventListener('input',renderPerformance));
+
+  async function refreshAll(){await Promise.allSettled([refreshBroker(),refreshScan(),refreshHistory(),refreshArchive(),refreshMarketNews(),refreshPerformance()])}
   function startPolling(){
     if(!authenticated)return;
     stopPolling();
-    pollTimers=[setInterval(updateCandleCountdown,1000),setInterval(refreshScan,3000),setInterval(refreshHistory,1000),setInterval(refreshBroker,15000),setInterval(()=>{if(selectedAsset)refreshChart()},7000)];
+    pollTimers=[setInterval(updateCandleCountdown,1000),setInterval(refreshScan,3000),setInterval(refreshHistory,1000),setInterval(refreshBroker,15000),setInterval(refreshPerformance,30000),setInterval(()=>{if(selectedAsset)refreshChart()},7000)];
   }
   function stopPolling(){pollTimers.forEach(clearInterval);pollTimers=[]}
   updateRobotUI();
   checkAuth().then(ok=>{if(ok){refreshAll().then(startPolling)}});
   window.addEventListener('resize',()=>{if(chartPayload)drawMarketChart()});
-  document.querySelectorAll('.ps-rail-link').forEach(link=>link.addEventListener('click',()=>{document.querySelectorAll('.ps-rail-link').forEach(x=>x.classList.remove('active'));link.classList.add('active');const center=document.querySelector('.ps-center-column');const layout=document.querySelector('.ps-layout');const target=link.getAttribute('href');const brokerMode=target==='#broker-view';layout.classList.toggle('broker-mode',brokerMode);center.classList.toggle('news-view',target==='#market-news-panel');layout.classList.toggle('news-mode',target==='#market-news-panel');if(target==='#history-panel'){center.classList.add('history-view');center.classList.remove('news-view');layout.classList.remove('news-mode');document.getElementById('history-panel').scrollIntoView({behavior:'smooth',block:'start'});}else{center.classList.remove('history-view');if(target==='#market-news-panel'||brokerMode){window.scrollTo({top:0,behavior:'smooth'});}}}));
+  document.querySelectorAll('.ps-rail-link').forEach(link=>link.addEventListener('click',()=>{document.querySelectorAll('.ps-rail-link').forEach(x=>x.classList.remove('active'));link.classList.add('active');const center=document.querySelector('.ps-center-column');const layout=document.querySelector('.ps-layout');const target=link.getAttribute('href');const brokerMode=target==='#broker-view';layout.classList.toggle('broker-mode',brokerMode);center.classList.toggle('news-view',target==='#market-news-panel');center.classList.toggle('performance-view',target==='#performance-panel');layout.classList.toggle('news-mode',target==='#market-news-panel');if(target==='#performance-panel'){center.classList.remove('history-view','news-view');layout.classList.remove('news-mode');refreshPerformance();document.getElementById('performance-panel').scrollIntoView({behavior:'smooth',block:'start'});}else if(target==='#history-panel'){center.classList.add('history-view');center.classList.remove('news-view');layout.classList.remove('news-mode');document.getElementById('history-panel').scrollIntoView({behavior:'smooth',block:'start'});}else{center.classList.remove('history-view');center.classList.remove('performance-view');if(target==='#market-news-panel'||brokerMode){window.scrollTo({top:0,behavior:'smooth'});}}}));
   if(window.lucide)lucide.createIcons();
 })();
 </script>
