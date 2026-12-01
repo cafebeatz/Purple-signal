@@ -1817,8 +1817,8 @@ async def _scan_loop(user_id: str) -> None:
                                 session.broker, asset, scan_quality.get("reason", "DADOS_INVALIDOS"),
                             )
                         else:
-                            # A estratégia e o consenso 2-de-3 usam exclusivamente
-                            # candles M1 fechados. Vela em formação fica só para exibição.
+                            # A estratégia faz uma única leitura do histórico de candles M1 fechados.
+                            # Vela em formação fica só para exibição.
                             analysis = _analyze_last_three_closed(closed)
                             signal_candle_ts = int(closed[-1].get("ts", 0))
                             direction = str(analysis.get("direction", "NEUTRO")).upper()
