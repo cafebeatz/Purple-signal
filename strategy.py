@@ -1023,6 +1023,14 @@ def analyze_candles(candles: list[dict]) -> dict:
         signal_mode = "WAITING_FOR_EXHAUSTION_SETUP"
         confirm_count = 0
 
+    # Descarta travas residuais da estratégia antiga: somente o novo conjunto
+    # exaustão + cruzamento + RSI + (fluxo OU estrutura) autoriza entrada.
+    entry_filter_reasons = []
+    if direction == "NEUTRO":
+        entry_filter_reasons.append("AGUARDANDO_EXAUSTAO_CRUZAMENTO_RSI_E_VALIDACAO")
+    else:
+        brain_score = max(brain_score, 65)
+
     candidate_direction = direction
     final_confirmation_status = "NOT_REQUIRED"
     final_confirmation_reason = "SEM_FORCA_CONTRARIA_RELEVANTE"
