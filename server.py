@@ -560,7 +560,7 @@ def _select_parallel_strategy_candidate(analysis: dict) -> dict:
             selected = "NEUTRO"
             reason = "Gatilho encontrado, mas faltam duas confirmações alinhadas ou há conflito."
     else:
-        # Estratégia de tendência: EMA 9/21 precisa participar da confluência.
+        # Estratégia de tendência: alinhamento EMA 9/21/50 precisa participar da confluência.
         for side in ("CALL", "PUT"):
             same = [name for name, value in confirmations.items() if value == side]
             if "ema_9_21" in same and len(same) >= 2:
@@ -568,7 +568,7 @@ def _select_parallel_strategy_candidate(analysis: dict) -> dict:
                          if value in {"CALL", "PUT"} and value != side]
                 if len(same) > len(other):
                     selected, matching, opposing = side, same, other
-                    reason = "Tendência EMA 9/21 confirmada por ADX/DMI ou MACD."
+                    reason = "Tendência EMA 9/21/50 confirmada por ADX/DMI ou MACD."
                     break
 
     active_modules = [name for name, item in modules.items() if item.get("active")]
