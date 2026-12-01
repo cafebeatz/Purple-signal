@@ -49,13 +49,20 @@ def didi_index(high: pd.Series, low: pd.Series, close: pd.Series, period: int = 
     return plus_di.fillna(0), minus_di.fillna(0)
 
 
-def kdj_custom(high: pd.Series, low: pd.Series, close: pd.Series, period: int = 21):
+def kdj_custom(
+    high: pd.Series,
+    low: pd.Series,
+    close: pd.Series,
+    period: int = 21,
+    d_period: int = 9,
+):
+    """KDJ: janela K=21, suavização K=3, D=9 e J=3K-2D."""
     lowest = low.rolling(period, min_periods=period).min()
     highest = high.rolling(period, min_periods=period).max()
     spread = (highest - lowest).replace(0, np.nan)
     rsv = (100 * (close - lowest) / spread).fillna(50)
     k = rsv.ewm(alpha=1 / 3, adjust=False).mean()
-    d = k.ewm(alpha=1 / 3, adjust=False).mean()
+    d = k.ewm(span=d_period, adjust=False, min_periods=d_period).mean()
     j = 3 * k - 2 * d
     return k, d, j
 
@@ -696,7 +703,7 @@ def analyze_candles(candles: list[dict]) -> dict:
     )
     
     rsi_bull = rsi_value <= 10 or (rsi_value < 45 and cog_value > 0)
-    rsi_bear = rsi_value >= 90 or (rsi_value > 55 and cog_value < 0)
+    rsi_bear = rsi_value >= 92 or (rsi_value > 55 and cog_value < 0)
     adx_confirms = adx_value >= 16
 
     ma_bull = (
@@ -1148,14 +1155,14 @@ def analyze_candles(candles: list[dict]) -> dict:
         ),
         "rsi": round(rsi_value, 2),
         "rsi_status": (
-            "SOBRECOMPRA" if rsi_value >= 90 else
+            "SOBRECOMPRA" if rsi_value >= 92 else
             "SOBREVENDA" if rsi_value <= 10 else
             "COMPRA" if rsi_bull else
             "VENDA" if rsi_bear else
             "NEUTRO"
         ),
         "rsi_period": 14,
-        "rsi_overbought": 90,
+        "rsi_overbought": 92,
         "rsi_oversold": 10,
         "adx": round(adx_value, 2),
         "adx_status": (
@@ -1273,14 +1280,19 @@ def didi_index(
 
 
 def kdj_custom(
-    high: pd.Series, low: pd.Series, close: pd.Series, period: int = 21
+    high: pd.Series,
+    low: pd.Series,
+    close: pd.Series,
+    period: int = 21,
+    d_period: int = 9,
 ):
+    """KDJ: janela K=21, suavização K=3, D=9 e J=3K-2D."""
     lowest = low.rolling(period, min_periods=period).min()
     highest = high.rolling(period, min_periods=period).max()
     spread = (highest - lowest).replace(0, np.nan)
     rsv = (100 * (close - lowest) / spread).fillna(50)
     k = rsv.ewm(alpha=1 / 3, adjust=False).mean()
-    d = k.ewm(alpha=1 / 3, adjust=False).mean()
+    d = k.ewm(span=d_period, adjust=False, min_periods=d_period).mean()
     j = 3 * k - 2 * d
     return k, d, j
 
@@ -2822,7 +2834,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         "rsi": round(rsi_value, 2),
         "rsi_status": (
             "SOBRECOMPRA"
-            if rsi_value >= 90
+            if rsi_value >= 92
             else "SOBREVENDA"
             if rsi_value <= 10
             else "COMPRA"
@@ -2832,10 +2844,10 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
             else "NEUTRO"
         ),
         "rsi_period": 14,
-        "rsi_overbought": 93,
-        "rsi_oversold": 11,
-        "rsi_overbought_range": [90, 93],
-        "rsi_oversold_range": [9, 11],
+        "rsi_overbought": 92,
+        "rsi_oversold": 10,
+        "rsi_overbought_range": [92, 92],
+        "rsi_oversold_range": [10, 10],
         "adx": round(adx_value, 2),
         "adx_status": (
             "FORTE"
@@ -2930,7 +2942,7 @@ def _independent_strategy_modules(df: pd.DataFrame) -> dict:
     j_up, j_down = j_now > j_prev, j_now < j_prev
     recent_rsi = rsi_series.tail(6)
     call_exhaustion = float(recent_rsi.min()) <= 10.0
-    put_exhaustion = float(recent_rsi.max()) >= 90.0
+    put_exhaustion = float(recent_rsi.max()) >= 92.0
     sweep_side = structure["liquidity_sweep_direction"]
     reversal_side = "NEUTRO"
     if sweep_side == "CALL" and call_exhaustion and rsi_up and j_up:
@@ -3053,9 +3065,15 @@ def analyze_candles(candles: list[dict]) -> dict:
         "strategy_modules_put_count": sum(modules[name]["direction"] == "PUT" for name in active),
         "macd_is_entry_confirmation": False,
         "adx_dmi_is_global_gate": False,
-        "rsi_exhaustion_upper": 90,
+        "rsi_exhaustion_upper": 92,
         "rsi_exhaustion_lower": 10,
         "kdj_direction_source": "J_SLOPE",
+        "kdj_k_period": 21,
+        "kdj_k_smoothing": 3,
+        "kdj_d_period": 9,
+        "kdj_j_multiplier": 3,
+        "kdj_overbought": 90,
+        "kdj_oversold": 10,
     })
     result["indicators"] = indicators
     return result
