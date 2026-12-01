@@ -1792,9 +1792,14 @@ async def _scan_loop(user_id: str) -> None:
             tf = "M1"
             state["timeframe"] = "M1"
             tf_seconds = TIMEFRAME_SECONDS["M1"]
+            # Varre as modalidades confirmadas pela corretora.
+            # Se um ativo existir em Binary e Digital, ele será avaliado nas duas.
             assets = [
                 asset for asset in session.assets
-                if "digital" in session.asset_modes.get(asset, [])
+                if any(
+                    mode in {"binary", "digital"}
+                    for mode in session.asset_modes.get(asset, [])
+                )
             ]
             progress = {
                 "total": len(assets), "fetched": 0, "analyzed": 0,
@@ -1955,8 +1960,14 @@ async def _scan_loop(user_id: str) -> None:
                                 },
                                 **analysis,
                             }
-                            if "digital" in session.asset_modes.get(asset, []):
-                                mode_item = {**item, "option_type": "digital"}
+                            # Um mesmo ativo pode estar disponível em Binary,
+                            # Digital ou nas duas modalidades. Mantemos cada opção
+                            # separada para o envio/validação usar o tipo correto.
+                            available_modes = session.asset_modes.get(asset, [])
+                            for option_type in ("binary", "digital"):
+                                if option_type not in available_modes:
+                                    continue
+                                mode_item = {**item, "option_type": option_type}
                                 ranking_results.append(mode_item)
                                 if is_candidate:
                                     signal_results.append(mode_item)
@@ -2138,14 +2149,17 @@ async def _start_scan_with_config(
             detail="Conecte uma corretora antes de iniciar o scanner",
         )
 
-    digital_assets = [
+    supported_assets = [
         asset for asset in session.assets
-        if "digital" in session.asset_modes.get(asset, [])
+        if any(
+            mode in {"binary", "digital"}
+            for mode in session.asset_modes.get(asset, [])
+        )
     ]
-    if not digital_assets:
+    if not supported_assets:
         raise HTTPException(
             status_code=409,
-            detail="A corretora conectou, mas não confirmou ativos ativos na modalidade Digital. Atualize a conexão; o scanner não usará Binary.",
+            detail="A corretora conectou, mas não confirmou ativos nas modalidades Binary ou Digital. Atualize a conexão e tente novamente.",
         )
 
     # Não bloquear conta real/demo com saldo em cache: a corretora é a
