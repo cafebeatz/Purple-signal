@@ -510,24 +510,20 @@ def _analyze_with_confirmed_momentum_reversal(candles: list[dict]) -> dict:
 
 
 def _select_parallel_strategy_candidate(analysis: dict) -> dict:
-    """Conecta os módulos independentes ao seletor que alimenta o robô automático."""
+    """Classifica oportunidades A/B/C sem enfraquecer a autorização de execução."""
     result = dict(analysis)
     indicators = dict(result.get("indicators") or {})
     modules = dict(indicators.get("strategy_modules") or {})
     if not modules:
-        result["direction"] = "NEUTRO"
-        result["candidate_direction"] = "NEUTRO"
-        result["confidence"] = 0
+        result.update({"direction": "NEUTRO", "candidate_direction": "NEUTRO", "confidence": 0})
         indicators.update({
-            "candidate_direction": "NEUTRO",
-            "parallel_selector": {
-                "status": "NO_MODULE_DATA",
+            "candidate_direction": "NEUTRO", "opportunity_grade": "C",
+            "candidate_stage": "C_OBSERVACAO",
+            "parallel_selector": {"status": "NO_MODULE_DATA",
                 "reason": "Módulos paralelos ainda não forneceram dados suficientes.",
-                "trigger_modules": [], "confirming_modules": [],
-            },
+                "trigger_modules": [], "confirming_modules": []},
             "final_entry_confirmation": "WAIT",
-            "final_entry_confirmation_passed": False,
-            "entry_filter_passed": False,
+            "final_entry_confirmation_passed": False, "entry_filter_passed": False,
         })
         result["indicators"] = indicators
         return result
@@ -543,61 +539,74 @@ def _select_parallel_strategy_candidate(analysis: dict) -> dict:
     triggers = {name: active_direction(name) for name in trigger_names}
     confirmations = {name: active_direction(name) for name in confirmation_names}
     trigger_directions = {direction for direction in triggers.values() if direction != "NEUTRO"}
-    selected = "NEUTRO"
-    reason = "Nenhum gatilho estrutural ou tendência confirmada."
-    matching = []
-    opposing = []
+    selected, reason, grade, approved = "NEUTRO", "Nenhum gatilho estrutural ou tendência identificada.", "C", False
+    matching, opposing = [], []
 
     if len(trigger_directions) > 1:
-        reason = "Gatilhos estruturais ativos em direções opostas."
+        reason = "Gatilhos estruturais ativos em direções opostas; manter em observação."
     elif len(trigger_directions) == 1:
         selected = next(iter(trigger_directions))
         matching = [name for name, side in confirmations.items() if side == selected]
-        opposing = [name for name, side in confirmations.items() if side in {"CALL", "PUT"} and side != selected]
+        opposing = [name for name, side in confirmations.items()
+                    if side in {"CALL", "PUT"} and side != selected]
         if len(matching) >= 2 and len(matching) > len(opposing):
-            reason = "Gatilho estrutural confirmado por pelo menos dois módulos de tendência/momentum."
+            grade, approved = "A", True
+            reason = "Gatilho estrutural confirmado por pelo menos dois módulos independentes."
+        elif len(matching) >= 1 and len(matching) > len(opposing):
+            grade = "B"
+            reason = "Gatilho estrutural e uma confirmação independente; aguardando reforço."
+        elif not matching and not opposing:
+            grade = "C"
+            reason = "Gatilho estrutural detectado, ainda sem confirmação independente."
         else:
             selected = "NEUTRO"
-            reason = "Gatilho encontrado, mas faltam duas confirmações alinhadas ou há conflito."
+            reason = "Conflito entre gatilho estrutural e módulos de confirmação."
     else:
-        # Estratégia de tendência: alinhamento EMA 9/21/50 precisa participar da confluência.
         for side in ("CALL", "PUT"):
             same = [name for name, value in confirmations.items() if value == side]
-            if "ema_9_21" in same and len(same) >= 2:
-                other = [name for name, value in confirmations.items()
-                         if value in {"CALL", "PUT"} and value != side]
-                if len(same) > len(other):
-                    selected, matching, opposing = side, same, other
-                    reason = "Tendência EMA 9/21/50 confirmada por ADX/DMI ou MACD."
-                    break
+            other = [name for name, value in confirmations.items()
+                     if value in {"CALL", "PUT"} and value != side]
+            if "ema_9_21" in same and len(same) >= 2 and len(same) > len(other):
+                selected, matching, opposing = side, same, other
+                if len(same) == 3:
+                    grade, approved = "A", True
+                    reason = "EMA 9/21/50 alinhada com ADX/DMI e MACD."
+                else:
+                    grade = "B"
+                    reason = "EMA 9/21/50 e uma confirmação independente; aguardando reforço."
+                break
+            if "ema_9_21" in same and not other:
+                selected, matching = side, same
+                grade, reason = "C", "Tendência EMA 9/21/50 observada, sem confirmação independente."
 
     active_modules = [name for name, item in modules.items() if item.get("active")]
     indicators["parallel_selector"] = {
-        "status": "APPROVED" if selected in {"CALL", "PUT"} else "WAIT",
-        "direction": selected,
+        "status": "APPROVED" if approved else "OPPORTUNITY" if grade == "B" else "OBSERVE",
+        "direction": selected, "grade": grade,
         "trigger_modules": [name for name, side in triggers.items() if side != "NEUTRO"],
-        "confirming_modules": matching,
-        "opposing_modules": opposing,
-        "active_modules": active_modules,
-        "reason": reason,
+        "confirming_modules": matching, "opposing_modules": opposing,
+        "active_modules": active_modules, "reason": reason,
     }
-    indicators["candidate_direction"] = selected
-    indicators["candidate_stage"] = "IDENTIFICADO" if selected in {"CALL", "PUT"} else "SEM_CONFLUENCIA"
-    indicators["final_entry_confirmation"] = "APPROVED" if selected in {"CALL", "PUT"} else "WAIT"
-    indicators["final_entry_confirmation_passed"] = selected in {"CALL", "PUT"}
-    indicators["final_entry_confirmation_reason"] = reason
-    indicators["entry_filter_passed"] = selected in {"CALL", "PUT"}
-    indicators["strategy_modules_mode"] = "AUTO_SELECTOR_CONNECTED"
-    indicators["strategy_modules_auto_connected"] = True
+    indicators.update({
+        "candidate_direction": selected, "opportunity_grade": grade,
+        "candidate_stage": {"A": "A_FORTE", "B": "B_OPORTUNIDADE", "C": "C_OBSERVACAO"}[grade],
+        "final_entry_confirmation": "APPROVED" if approved else "WAIT",
+        "final_entry_confirmation_passed": approved, "final_entry_confirmation_reason": reason,
+        "entry_filter_passed": approved, "strategy_modules_mode": "AUTO_SELECTOR_CONNECTED",
+        "strategy_modules_auto_connected": True,
+    })
     result["direction"] = selected
     result["candidate_direction"] = selected
     result["confidence"] = (
         min(92, 62 + 8 * len(indicators["parallel_selector"]["trigger_modules"]) + 5 * len(matching))
+        if approved else
+        min(78, 55 + 8 * len(indicators["parallel_selector"]["trigger_modules"]) + 5 * len(matching))
+        if grade == "B" else
+        min(58, 45 + 5 * len(indicators["parallel_selector"]["trigger_modules"]) + 3 * len(matching))
         if selected in {"CALL", "PUT"} else 0
     )
     result["indicators"] = indicators
     return result
-
 
 def _analyze_last_three_closed(candles: list[dict]) -> dict:
     """Descobre candidatos em 1/3, 2/3 ou 3/3; só 2/3 recentes identificam entrada."""
@@ -609,7 +618,7 @@ def _analyze_last_three_closed(candles: list[dict]) -> dict:
             "three_candle_check": {
                 "ready": False, "required": 2, "available": min(len(candles), 3),
                 "consensus_passed": False,
-                "reason": "São necessários ao menos 102 candles fechados para preservar o contexto da EMA 100."
+                "reason": "São necessários ao menos 102 candles fechados para preservar o contexto da EMA 50 e o consenso de três leituras."
             },
         }
 
@@ -716,9 +725,11 @@ def _analyze_last_three_closed(candles: list[dict]) -> dict:
     latest["pending_final_confirmation"] = waiting_final
     latest["entry_confirmed"] = entry_confirmed
     indicators["candidate_direction"] = latest["candidate_direction"]
+    opportunity_grade = str(indicators.get("opportunity_grade") or "C").upper()
     indicators["candidate_stage"] = (
-        "IDENTIFICADO" if entry_confirmed
-        else "EM_FORMACAO" if has_candidate
+        "A_FORTE" if entry_confirmed
+        else "B_OPORTUNIDADE" if has_candidate and opportunity_grade == "B"
+        else "C_OBSERVACAO" if has_candidate
         else "SEM_CONFLUENCIA"
     )
     indicators["three_candle_check"] = {
@@ -754,7 +765,9 @@ def _signal_doc(
     now = utc_now()
     tf_seconds = TIMEFRAME_SECONDS[tf]
     candle_close_ts = int(best.get("candle_close_at") or (now.timestamp() + tf_seconds))
-    prepare_ts = max(now.timestamp(), candle_close_ts - 20)
+    # No automático, a preparação começa imediatamente após a confirmação do sinal.
+    # O fechamento/expiração da operação continua ancorado no aceite da corretora.
+    prepare_ts = now.timestamp()
     candle_close_iso = datetime.fromtimestamp(candle_close_ts, timezone.utc).isoformat()
     prepare_iso = datetime.fromtimestamp(prepare_ts, timezone.utc).isoformat()
     return {
@@ -784,8 +797,8 @@ def _signal_doc(
         "candle_close_at": candle_close_iso,
         "prepare_at": prepare_iso,
         "entry_preparation": {
-            "status": "AGUARDANDO_JANELA",
-            "seconds_before_close": 20,
+            "status": "PRONTA_PARA_REVALIDACAO_IMEDIATA",
+            "seconds_before_close": 0,
             "prepared_at": None,
         },
         "expires_at": candle_close_iso,
@@ -1453,7 +1466,7 @@ async def _prepare_manual_entries(user_id: str, state: dict, session: BrokerSess
 
         preparation = {
             "status": status,
-            "seconds_before_close": 20,
+            "seconds_before_close": 0,
             "prepared_at": iso_now() if ready else None,
             "last_checked_at": iso_now(),
             "reason": (
@@ -2006,8 +2019,8 @@ async def _scan_loop(user_id: str) -> None:
 
                     await db.signals.insert_one(doc)
 
-                    # O sinal aparece imediatamente; o automático só envia
-                    # após revalidar a entrada na janela de preparação T-20s.
+                    # O sinal aparece imediatamente; o automático revalida e envia
+                    # na mesma iteração do scanner, sem aguardar janela T-20s/T-60s.
                     state["message"] = (
                         f"Sinal identificado {tf}: {best['asset']} "
                         f"{best['direction']} ({best['confidence']}%) — preparando entrada."
