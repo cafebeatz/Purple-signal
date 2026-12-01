@@ -570,7 +570,7 @@ Direction = Literal["CALL", "PUT", "NEUTRO"]
 
 def analyze_candles(candles: list[dict]) -> dict:
     if not isinstance(candles, (list, tuple)) or len(candles) < 100:
-        return {"ready": False, "reason": "Candles insuficientes para EMA 100"}
+        return {"ready": False, "reason": "Candles insuficientes para EMA 50"}
 
     df = pd.DataFrame(candles).copy()
     for col in ("open", "high", "low", "close"):
@@ -592,10 +592,10 @@ def analyze_candles(candles: list[dict]) -> dict:
     df = df.loc[valid].reset_index(drop=True)
 
     if len(df) < 100:
-        return {"ready": False, "reason": "Candles válidos insuficientes para EMA 100"}
+        return {"ready": False, "reason": "Candles válidos insuficientes para EMA 50"}
 
     close, high, low = df.close, df.high, df.low
-    ma9, ma21, ma100 = ema(close, 9), ema(close, 21), ema(close, 100)
+    ma9, ma21, ma50 = ema(close, 9), ema(close, 21), ema(close, 50)
     macd_line, macd_signal, macd_hist = macd(close)
     
     rsi14 = rsi(close, 14)
@@ -611,7 +611,7 @@ def analyze_candles(candles: list[dict]) -> dict:
     atr = (high - low).rolling(14).mean()
     atr_value = float(atr.iloc[i]) if pd.notna(atr.iloc[i]) else 0.0
 
-    ma9_value, ma21_value, ma100_value = float(ma9.iloc[i]), float(ma21.iloc[i]), float(ma100.iloc[i])
+    ma9_value, ma21_value, ma50_value = float(ma9.iloc[i]), float(ma21.iloc[i]), float(ma50.iloc[i])
     rsi_value = float(rsi14.iloc[i])
     cog_value = float(cog_series.iloc[i])
     k_now, d_now, j_now = float(k.iloc[i]), float(d.iloc[i]), float(j.iloc[i])
@@ -653,14 +653,14 @@ def analyze_candles(candles: list[dict]) -> dict:
     ma9_previous = float(ma9.iloc[i - 3])
     ma21_previous = float(ma21.iloc[i - 3])
 
-    ema100_previous = float(ma100.iloc[i - 3])
-    ema100_direction = (
-        "CALL" if price > ma100_value and ma100_value > ema100_previous else
-        "PUT" if price < ma100_value and ma100_value < ema100_previous else
+    ema50_previous = float(ma50.iloc[i - 3])
+    ema50_direction = (
+        "CALL" if price > ma50_value and ma50_value > ema50_previous else
+        "PUT" if price < ma50_value and ma50_value < ema50_previous else
         "NEUTRO"
     )
-    ema100_bull = ema100_direction == "CALL"
-    ema100_bear = ema100_direction == "PUT"
+    ema50_bull = ema50_direction == "CALL"
+    ema50_bear = ema50_direction == "PUT"
 
     ema_spread_atr = (
         abs(ma9_value - ma21_value) / atr_value if atr_value > 0 else 0.0
@@ -718,11 +718,11 @@ def analyze_candles(candles: list[dict]) -> dict:
     confirms_for = {
         "CALL": [
             macd_bull, rsi_bull, adx_confirms,
-            kdj_bull, ma_bull, ema100_bull,
+            kdj_bull, ma_bull, ema50_bull,
         ],
         "PUT": [
             macd_bear, rsi_bear, adx_confirms,
-            kdj_bear, ma_bear, ema100_bear,
+            kdj_bear, ma_bear, ema50_bear,
         ],
     }
     confirm_count = (
@@ -923,7 +923,7 @@ def analyze_candles(candles: list[dict]) -> dict:
         if signal_mode == "MEAN_REVERSION":
             if trend_direction != direction:
                 entry_context_warnings.append("REVERSAO_CONTRA_TENDENCIA")
-            if ema100_direction != direction:
+            if ema50_direction != direction:
                 brain_score -= 5
                 entry_context_warnings.append("EMA100_CONTRARIA_A_REVERSAO")
             if flow * direction_sign <= -0.35:
@@ -932,7 +932,7 @@ def analyze_candles(candles: list[dict]) -> dict:
             if trend_direction != direction:
                 brain_score -= 8
                 entry_context_warnings.append("TENDENCIA_DIVERGENTE_PENALIZADA")
-            if ema100_direction != direction:
+            if ema50_direction != direction:
                 brain_score -= 5
                 entry_context_warnings.append("EMA100_DIVERGENTE_PENALIZADA")
             aligned_flow_pressure = flow * direction_sign
@@ -1130,10 +1130,10 @@ def analyze_candles(candles: list[dict]) -> dict:
         "ema_slope_atr": round(ema_slope_atr, 3),
         "ema9": round(ma9_value, 6),
         "ema21": round(ma21_value, 6),
-        "ema100": round(ma100_value, 6),
+        "ema50": round(ma50_value, 6),
         "ema_confirmation": ema_direction,
-        "ema100_direction": ema100_direction,
-        "ema100_filter": ema100_direction,
+        "ema50_direction": ema50_direction,
+        "ema50_filter": ema50_direction,
         "kdj_k": round(k_now, 2),
         "kdj_d": round(d_now, 2),
         "kdj_j": round(j_now, 2),
@@ -1966,7 +1966,7 @@ def _analyze_breakout_ma_rsi(candles: list[dict]) -> dict:
     if not isinstance(candles, (list, tuple)) or len(candles) < 102:
         return {
             "ready": False,
-            "reason": "Candles insuficientes para EMA 100 e rompimento.",
+            "reason": "Candles insuficientes para EMA 50 e rompimento.",
             "direction": "NEUTRO",
             "candidate_direction": "NEUTRO",
             "confidence": 0,
@@ -1997,7 +1997,7 @@ def _analyze_breakout_ma_rsi(candles: list[dict]) -> dict:
     if len(df) < 102:
         return {
             "ready": False,
-            "reason": "Candles válidos insuficientes para EMA 100.",
+            "reason": "Candles válidos insuficientes para EMA 50.",
             "direction": "NEUTRO",
             "candidate_direction": "NEUTRO",
             "confidence": 0,
@@ -2006,14 +2006,14 @@ def _analyze_breakout_ma_rsi(candles: list[dict]) -> dict:
         }
 
     close, high, low = df.close, df.high, df.low
-    ema9, ema21, ema100 = ema(close, 9), ema(close, 21), ema(close, 100)
+    ema9, ema21, ema50 = ema(close, 9), ema(close, 21), ema(close, 50)
     rsi14 = rsi(close, 14)
     i = len(df) - 1
     price = float(close.iloc[i])
     previous_close = float(close.iloc[i - 1])
-    e9, e21, e100 = float(ema9.iloc[i]), float(ema21.iloc[i]), float(ema100.iloc[i])
+    e9, e21, e100 = float(ema9.iloc[i]), float(ema21.iloc[i]), float(ema50.iloc[i])
     e9_prev, e21_prev = float(ema9.iloc[i - 1]), float(ema21.iloc[i - 1])
-    e100_prev = float(ema100.iloc[i - 3])
+    e100_prev = float(ema50.iloc[i - 3])
     rsi_value = float(rsi14.iloc[i])
 
     # A janela de referência termina na vela anterior: evita usar a própria
@@ -2071,9 +2071,9 @@ def _analyze_breakout_ma_rsi(candles: list[dict]) -> dict:
         "breakout_distance_bps": round(breakout_distance, 2),
         "ema9": round(e9, 8),
         "ema21": round(e21, 8),
-        "ema100": round(e100, 8),
+        "ema50": round(e100, 8),
         "ema_confirmation": "CALL" if ma_bull else "PUT" if ma_bear else "NEUTRO",
-        "ema100_direction": "CALL" if price > e100 and e100 > e100_prev
+        "ema50_direction": "CALL" if price > e100 and e100 > e100_prev
                             else "PUT" if price < e100 and e100 < e100_prev else "NEUTRO",
         "rsi": round(rsi_value, 2),
         "rsi_period": 14,
@@ -2109,7 +2109,7 @@ def _analyze_breakout_ma_rsi(candles: list[dict]) -> dict:
 
 def _analyze_legacy_filters(candles: list[dict]) -> dict:
     if not isinstance(candles, (list, tuple)) or len(candles) < 100:
-        return {"ready": False, "reason": "Candles insuficientes para EMA 100"}
+        return {"ready": False, "reason": "Candles insuficientes para EMA 50"}
 
     df = pd.DataFrame(candles).copy()
     for col in ("open", "high", "low", "close"):
@@ -2134,11 +2134,11 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     if len(df) < 100:
         return {
             "ready": False,
-            "reason": "Candles válidos insuficientes para EMA 100",
+            "reason": "Candles válidos insuficientes para EMA 50",
         }
 
     close, high, low = df.close, df.high, df.low
-    ma9, ma21, ma100 = ema(close, 9), ema(close, 21), ema(close, 100)
+    ma9, ma21, ma50 = ema(close, 9), ema(close, 21), ema(close, 50)
     macd_line, macd_signal, macd_hist = macd(close)
 
     rsi14 = rsi(close, 14)
@@ -2159,10 +2159,10 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         float(atr_series.iloc[i]) if pd.notna(atr_series.iloc[i]) else 0.0
     )
 
-    ma9_value, ma21_value, ma100_value = (
+    ma9_value, ma21_value, ma50_value = (
         float(ma9.iloc[i]),
         float(ma21.iloc[i]),
-        float(ma100.iloc[i]),
+        float(ma50.iloc[i]),
     )
     rsi_value = float(rsi14.iloc[i])
     rsi_previous = float(rsi14.iloc[ip])
@@ -2217,16 +2217,16 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     ma9_previous = float(ma9.iloc[i - 3])
     ma21_previous = float(ma21.iloc[i - 3])
 
-    ema100_previous = float(ma100.iloc[i - 3])
-    ema100_direction = (
+    ema50_previous = float(ma50.iloc[i - 3])
+    ema50_direction = (
         "CALL"
-        if price > ma100_value and ma100_value > ema100_previous
+        if price > ma50_value and ma50_value > ema50_previous
         else "PUT"
-        if price < ma100_value and ma100_value < ema100_previous
+        if price < ma50_value and ma50_value < ema50_previous
         else "NEUTRO"
     )
-    ema100_bull = ema100_direction == "CALL"
-    ema100_bear = ema100_direction == "PUT"
+    ema50_bull = ema50_direction == "CALL"
+    ema50_bear = ema50_direction == "PUT"
 
     ema_spread_atr = (
         abs(ma9_value - ma21_value) / atr_value if atr_value > 0 else 0.0
@@ -2311,7 +2311,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
             adx_confirms,
             kdj_bull,
             ma_bull,
-            ema100_bull,
+            ema50_bull,
         ],
         "PUT": [
             macd_bear,
@@ -2319,7 +2319,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
             adx_confirms,
             kdj_bear,
             ma_bear,
-            ema100_bear,
+            ema50_bear,
         ],
     }
     confirm_count = (
@@ -2403,13 +2403,13 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         "rsi_above_45": bool(rsi_value > 45),
         "kdj_fast_turning_up": bool(kdj_flow_bull),
         "ema9_21_turning_up": bool(ema_flow_bull),
-        "ema100_uptrend": bool(ema100_bull),
+        "ema50_uptrend": bool(ema50_bull),
     }
     flow_put_conditions = {
         "rsi_below_55": bool(rsi_value < 55),
         "kdj_fast_turning_down": bool(kdj_flow_bear),
         "ema9_21_turning_down": bool(ema_flow_bear),
-        "ema100_downtrend": bool(ema100_bear),
+        "ema50_downtrend": bool(ema50_bear),
     }
     flow_call_confirmations = sum(flow_call_conditions.values())
     flow_put_confirmations = sum(flow_put_conditions.values())
@@ -2590,7 +2590,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         if signal_mode == "MEAN_REVERSION":
             if trend_direction != direction:
                 entry_context_warnings.append("REVERSAO_CONTRA_TENDENCIA")
-            if ema100_direction != direction:
+            if ema50_direction != direction:
                 brain_score -= 5
                 entry_context_warnings.append("EMA100_CONTRARIA_A_REVERSAO")
             if flow * direction_sign <= -0.35:
@@ -2600,7 +2600,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
             if trend_direction != direction:
                 brain_score -= 8
                 entry_context_warnings.append("TENDENCIA_DIVERGENTE_PENALIZADA")
-            if ema100_direction != direction:
+            if ema50_direction != direction:
                 brain_score -= 5
                 entry_context_warnings.append("EMA100_DIVERGENTE_PENALIZADA")
             aligned_flow_pressure = flow * direction_sign
@@ -2778,7 +2778,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         "ema_slope_atr": round(ema_slope_atr, 3),
         "ema9": round(ma9_value, 6),
         "ema21": round(ma21_value, 6),
-        "ema100": round(ma100_value, 6),
+        "ema50": round(ma50_value, 6),
         "ema_confirmation": ema_direction,
         "ema_confirmation_passed": bool(
             ma_bull if candidate_direction == "CALL"
@@ -2802,8 +2802,8 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
                 else False
             ),
         },
-        "ema100_direction": ema100_direction,
-        "ema100_filter": ema100_direction,
+        "ema50_direction": ema50_direction,
+        "ema50_filter": ema50_direction,
         "kdj_k": round(k_now, 2),
         "kdj_d": round(d_now, 2),
         "kdj_j": round(j_now, 2),
