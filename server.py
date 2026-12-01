@@ -545,9 +545,9 @@ def _select_parallel_strategy_candidate(analysis: dict) -> dict:
 
     call_score = sum(weights[name] for name, side in votes.items() if side == "CALL")
     put_score = sum(weights[name] for name, side in votes.items() if side == "PUT")
-    base_direction = str(
-        result.get("direction") or indicators.get("candidate_direction") or "NEUTRO"
-    ).upper()
+    base_direction = str(result.get("direction") or "NEUTRO").upper()
+    if base_direction not in {"CALL", "PUT"}:
+        base_direction = str(indicators.get("candidate_direction") or "NEUTRO").upper()
     if base_direction not in {"CALL", "PUT"}:
         base_direction = "NEUTRO"
 
