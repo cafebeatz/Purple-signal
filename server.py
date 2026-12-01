@@ -620,7 +620,7 @@ def _analyze_last_three_closed(candles: list[dict]) -> dict:
     A confirmação vem da estratégia aplicada às velas OHLCV e da confirmação
     técnica final; não exige três análises recentes nem consenso 2-de-3.
     """
-    if len(candles) < 102:
+    if len(candles) < 100:
         return {
             "ready": False, "direction": "NEUTRO", "confidence": 0,
             "price": float(candles[-1].get("close", 0)) if candles else 0,
@@ -1186,7 +1186,7 @@ def _candle_direction(candle: dict) -> str:
 
 def _entry_confirmation_metrics(candles: list[dict], direction: str) -> dict:
     """Reavalia EMAs, RSI e volume sem alterar a geração original de sinais."""
-    if len(candles) < 102:
+    if len(candles) < 100:
         return {"confirmed": False, "ema_direction": "NEUTRO", "rsi": 50.0,
                 "volume_ratio": 0.0, "volume_available": False}
 
@@ -1243,7 +1243,7 @@ async def _process_delayed_entries(user_id: str, state: dict, session: BrokerSes
     for doc in waiting:
         asset = doc.get("asset")
         candles = state.get("live_candles", {}).get(asset) or []
-        if len(candles) < 102:
+        if len(candles) < 100:
             continue
 
         review = doc.get("entry_review") or {}
@@ -1387,7 +1387,7 @@ async def _prepare_manual_entries(user_id: str, state: dict, session: BrokerSess
 
         asset = doc.get("asset")
         candles = state.get("live_candles", {}).get(asset) or []
-        if len(candles) < 102:
+        if len(candles) < 100:
             continue
 
         analysis = _analyze_with_confirmed_momentum_reversal(candles)
@@ -2705,7 +2705,7 @@ async def confirm_signal(signal_id: str, user=Depends(get_current_user)):
     # A pré-validação ocorre em T-20s; antes do envio, confirma novamente o
     # candle mais recente para não encaminhar uma direção que já perdeu força.
     live_candles = state.get("live_candles", {}).get(pending_doc.get("asset")) or []
-    if len(live_candles) < 102:
+    if len(live_candles) < 100:
         raise HTTPException(status_code=409, detail="Aguardando atualização dos candles para validar a entrada.")
     fresh_analysis = _analyze_with_confirmed_momentum_reversal(live_candles)
     manual_indicators = fresh_analysis.get("indicators") or {}
