@@ -2198,8 +2198,14 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     rsi_oversold = rsi_value <= 10
     kdj_overbought = j_now >= 90
     kdj_oversold = j_now <= 10
-    exhaustion_overbought = rsi_overbought or kdj_overbought
-    exhaustion_oversold = rsi_oversold or kdj_oversold
+    recent_rsi_extremes = rsi14.tail(6)
+    recent_j_extremes = j.tail(6)
+    exhaustion_overbought = bool(
+        recent_rsi_extremes.max() >= 92 or recent_j_extremes.max() >= 90
+    )
+    exhaustion_oversold = bool(
+        recent_rsi_extremes.min() <= 10 or recent_j_extremes.min() <= 10
+    )
     fast_stoch_val, slow_stoch_val = float(fast_stoch.iloc[i]), float(
         slow_stoch.iloc[i]
     )
@@ -2860,6 +2866,14 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         "kdj_d": round(d_now, 2),
         "kdj_j": round(j_now, 2),
         "kdj_direction": kdj_direction,
+        "kdj_j_direction": "UP" if j_rising else "DOWN" if j_falling else "FLAT",
+        "kdj_j_overbought": bool(kdj_overbought),
+        "kdj_j_oversold": bool(kdj_oversold),
+        "rsi_direction": "UP" if rsi_rising else "DOWN" if rsi_falling else "FLAT",
+        "rsi_overbought_active": bool(rsi_overbought),
+        "rsi_oversold_active": bool(rsi_oversold),
+        "exhaustion_overbought": bool(exhaustion_overbought),
+        "exhaustion_oversold": bool(exhaustion_oversold),
         "macd": round(float(macd_line.iloc[i]), 6),
         "macd_signal": round(float(macd_signal.iloc[i]), 6),
         "macd_status": (
@@ -2983,8 +2997,13 @@ def _independent_strategy_modules(df: pd.DataFrame) -> dict:
     rsi_up, rsi_down = rsi_now > rsi_prev, rsi_now < rsi_prev
     j_up, j_down = j_now > j_prev, j_now < j_prev
     recent_rsi = rsi_series.tail(6)
-    call_exhaustion = float(recent_rsi.min()) <= 10.0
-    put_exhaustion = float(recent_rsi.max()) >= 92.0
+    recent_j = j_series.tail(6)
+    call_exhaustion = bool(
+        float(recent_rsi.min()) <= 10.0 or float(recent_j.min()) <= 10.0
+    )
+    put_exhaustion = bool(
+        float(recent_rsi.max()) >= 92.0 or float(recent_j.max()) >= 90.0
+    )
     sweep_side = structure["liquidity_sweep_direction"]
     reversal_side = "NEUTRO"
     if sweep_side == "CALL" and call_exhaustion and rsi_up and j_up:
