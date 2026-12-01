@@ -206,7 +206,7 @@ async def connect_broker(broker: str, email: str, password: str, account_type: s
         ))
         supplied_modes = res.get("asset_modes") or {}
         session.asset_modes = {
-            str(asset): sorted(set(str(mode).lower() for mode in modes if str(mode).lower() in {"binary", "digital"}))
+            str(asset): sorted(set(str(mode).lower() for mode in modes if str(mode).lower() in {"binary", "turbo", "digital"}))
             for asset, modes in supplied_modes.items()
             if isinstance(modes, (list, tuple))
         }
@@ -374,7 +374,7 @@ async def refresh_market_assets(session: BrokerSession) -> dict:
         grouped = split_assets_by_market(list(response.get("assets") or []))
         supplied_modes = response.get("asset_modes") or {}
         session.asset_modes = {
-            str(asset): sorted(set(str(mode).lower() for mode in modes if str(mode).lower() in {"binary", "digital"}))
+            str(asset): sorted(set(str(mode).lower() for mode in modes if str(mode).lower() in {"binary", "turbo", "digital"}))
             for asset, modes in supplied_modes.items()
             if isinstance(modes, (list, tuple))
         }
@@ -403,18 +403,18 @@ async def place_trade(
     session: BrokerSession, asset: str, direction: str, amount: float,
     timeframe: str, option_type: str = "binary",
 ) -> str:
-    """Valida e envia Binary/Digital sem repetir automaticamente em caso ambíguo."""
+    """Valida e envia Binary/Turbo/Digital sem repetir em caso ambíguo."""
     if not session.connected:
         raise ConnectionError("Sessão da corretora não está conectada. Reconecte antes de enviar.")
     if asset not in session.assets:
         raise ValueError(f"Ativo {asset} não foi confirmado na lista atual da corretora.")
     option_type = str(option_type or "binary").strip().lower()
-    if option_type not in {"binary", "digital"}:
+    if option_type not in {"binary", "turbo", "digital"}:
         raise ValueError(f"Modalidade não suportada: {option_type!r}.")
     if option_type not in session.asset_modes.get(asset, ["binary"]):
         raise ValueError(f"Ativo {asset} não está confirmado na modalidade {option_type.upper()}.")
-    if option_type == "digital" and session.broker != "iqoption":
-        raise ValueError("A modalidade Digital está habilitada somente para IQ Option.")
+    if option_type in {"digital", "turbo"} and session.broker != "iqoption":
+        raise ValueError(f"A modalidade {option_type.upper()} está habilitada somente para IQ Option.")
     action = str(direction or "").strip().upper()
     action_map = {"CALL": "call", "PUT": "put", "UP": "call", "DOWN": "put"}
     if action not in action_map:
@@ -427,9 +427,13 @@ async def place_trade(
         raise ValueError(f"Valor da ordem fora do limite aceito: {amount!r}.")
     if timeframe not in TIMEFRAME_SECONDS:
         raise ValueError(f"Expiração/timeframe não suportado: {timeframe!r}.")
+    if option_type == "turbo" and timeframe != "M1":
+        raise ValueError("Turbo exige expiração M1 nesta integração.")
+    if option_type == "binary" and timeframe == "M1":
+        raise ValueError("A API da IQ Option roteia expiração de 1 minuto como Turbo; use M5 ou M15 para Binary.")
     if session.simulated:
         if option_type != "binary":
-            raise ValueError("A modalidade Digital não está disponível no modo simulado.")
+            raise ValueError(f"A modalidade {option_type.upper()} não está disponível no modo simulado.")
         # No modo simulado o saldo local é a fonte de verdade.
         if amount > float(session.balance or 0):
             raise ValueError("Saldo simulado insuficiente.")
