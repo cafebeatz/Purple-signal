@@ -2846,8 +2846,8 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         "rsi_period": 14,
         "rsi_overbought": 92,
         "rsi_oversold": 10,
-        "rsi_overbought_range": [92, 92],
-        "rsi_oversold_range": [10, 10],
+        "rsi_overbought_range": [92, 100],
+        "rsi_oversold_range": [0, 10],
         "adx": round(adx_value, 2),
         "adx_status": (
             "FORTE"
