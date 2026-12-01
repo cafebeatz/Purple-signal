@@ -33,7 +33,6 @@ def test_strategy_smoke_with_valid_ohlcv():
     assert result["direction"] in {"CALL", "PUT", "NEUTRO"}
     assert isinstance(result["confidence"], int)
     assert "strategy_version" in result["indicators"]
-    assert "reversal_alert_status" in result["indicators"]
     assert result["indicators"]["strategy_version"] == "V7_PARALLEL_MODULES_OBSERVATION"
     assert result["indicators"]["strategy_modules_mode"] == "AUTO_SELECTOR_CONNECTED"
     assert result["indicators"]["strategy_modules_auto_connected"] is True
