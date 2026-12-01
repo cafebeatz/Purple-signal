@@ -1121,11 +1121,20 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
   launch.addEventListener('click',()=>{win.classList.add('open');input.focus()});
   close.addEventListener('click',()=>win.classList.remove('open'));
   const extractAsset=(text)=>{
-    const upper=text.toUpperCase();
-    const slash=upper.match(/\b([A-Z]{3})\s*\/\s*([A-Z]{3})\b/);
-    if(slash)return slash[1]+'/'+slash[2];
-    const compact=upper.match(/\b(BTC|ETH|EUR|GBP|USD|AUD|NZD|CAD|CHF|JPY)[A-Z]{3}\b/);
-    return compact?compact[0]:null;
+    const upper=String(text||'').toUpperCase();
+    // Aceita pares normais e OTC, com barra, hífen, espaço ou OTC antes/depois.
+    const otcBefore=/\bOTC\b/.test(upper.slice(0, upper.search(/\b(?:[A-Z]{3}\s*\/\s*[A-Z]{3}|(?:BTC|ETH|EUR|GBP|USD|AUD|NZD|CAD|CHF|JPY)[A-Z]{3})\b/)));
+    const slash=upper.match(/\b([A-Z]{3})\s*\/\s*([A-Z]{3})\b(?:\s*[-_]?\s*OTC\b)?/);
+    if(slash){
+      const otc=/\bOTC\b/.test(slash[0])||otcBefore;
+      return slash[1]+'/'+slash[2]+(otc?'-OTC':'');
+    }
+    const compact=upper.match(/\b(BTC|ETH|EUR|GBP|USD|AUD|NZD|CAD|CHF|JPY)[A-Z]{3}\b(?:\s*[-_]?\s*OTC\b)?/);
+    if(compact){
+      const otc=/\bOTC\b/.test(compact[0])||otcBefore;
+      return compact[0].replace(/\s*[-_]?\s*OTC\b/,'')+(otc?'-OTC':'');
+    }
+    return null;
   };
   const fmt=(v,d=2)=>Number.isFinite(Number(v))?Number(v).toFixed(d):'—';
   form.addEventListener('submit',async event=>{
