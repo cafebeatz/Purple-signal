@@ -1,5 +1,5 @@
 {
-  "project_title": "Gerador de Sinais IQ Option & PolariumBroker - Didi Fluxo Bot",
+  "project_title": "Gerador de Sinais IQ Option & PolariumBroker - Fluxo MACD + RSI",
   "app_type": "dashboard",
   "language": "pt-BR",
   "identity_and_theme": {
@@ -46,12 +46,12 @@
     "padding_philosophy": "Compact yet distinct borders (p-4 md:p-6), strict 1px solid borders separating terminal regions instead of fuzzy shadows"
   },
   "strategy_engine_details": {
-    "strategy_name": "Estratégia Didi Fluxo MACD + RSI",
+    "strategy_name": "Estratégia de Médias, MACD, RSI e DMI",
     "direction_rule": "Cruzamento Média Móvel 9 (MA9) x 20 (MA20)",
     "trigger_rule": "Cruzamento das linhas MACD (Histograma + Sinal)",
     "confirmation_rules": [
       "RSI (14) na zona de confirmação de força",
-      "Agulhada do Didi (Didi Index: DI+ cruzando DI- no ponto de agulha)"
+      "DMI (DI+ e DI−) como leitura contextual da tendência macro"
     ],
     "assets_scanned": "Todos os pares Forex / OTC disponíveis na corretora em tempo real"
   },
@@ -63,7 +63,7 @@
       "Cruzamento MA 9/21: ALTA / BAIXA",
       "Gatilho MACD: CRUZADO COMPRA / VENDA",
       "Confirmação RSI: 68.4 (FORTE COMPRA)",
-      "Agulhada do Didi: DI+ > DI- (AGULHADA CONFIRMADA)"
+      "DMI: DI+ > DI− (CONTEXTO DE TENDÊNCIA DE ALTA)"
     ],
     "asset_scanner_list": "Real-time scanning ticker list showing top 5-10 assets with their calculated confluence score, updated as the background scanner evaluates market ticks.",
     "signal_history_table": "Table with filterable columns: Horário, Ativo, Corretora, Direção, Taxa de Entrada, Resultado (WIN / LOSS / PENDENTE), Assertividade Geral (%).",
@@ -94,7 +94,7 @@
       "indicator-ma-status",
       "indicator-macd-status",
       "indicator-rsi-status",
-      "indicator-didi-status",
+      "indicator-dmi-status",
       "signal-history-table",
       "logout-button"
     ],
@@ -104,7 +104,7 @@
     "Ensure all user-facing UI text is written in natural Portuguese (pt-BR).",
     "Use Lucide icons (lucide-react) or @phosphor-icons/react for indicators: TrendingUp, TrendingDown, Zap, ShieldCheck, RefreshCw, Radio, Activity, Cpu, Sliders, Play, Square, User, Lock, CheckCircle, AlertTriangle.",
     "Implement Sonner toasts for connection status changes (e.g., 'Conectado à IQ Option com sucesso', 'Sinal detectado: EUR/USD CALL').",
-    "Include a dynamic simulated real-time market engine when live broker connection is in demo mode or active scanning mode, computing live MA9, MA20, MACD, RSI, and Didi Needle indicators across major forex pairs (EUR/USD, GBP/USD, USD/JPY, AUD/CAD, EUR/JPY, etc.).",
+    "Include a dynamic simulated real-time market engine when live broker connection is in demo mode or active scanning mode, computing live MA9, MA20, MACD, RSI, and DMI directional indicators across major forex pairs (EUR/USD, GBP/USD, USD/JPY, AUD/CAD, EUR/JPY, etc.).",
     "Ensure every interactive element has its corresponding data-testid attribute."
   ]
 }
