@@ -1213,15 +1213,15 @@ def analyze_candles(candles: list[dict]) -> dict:
         "reversal_alert_evidence": reversal_alert_evidence,
         "rsi": round(rsi_value, 2),
         "rsi_status": (
-            "SOBRECOMPRA" if rsi_value >= 90 else
-            "SOBREVENDA" if rsi_value <= 10 else
+            "SOBRECOMPRA" if rsi_value >= 91.1503 else
+            "SOBREVENDA" if rsi_value <= 12.94 else
             "COMPRA" if rsi_bull else
             "VENDA" if rsi_bear else
             "NEUTRO"
         ),
         "rsi_period": 14,
-        "rsi_overbought": 90,
-        "rsi_oversold": 10,
+        "rsi_overbought": 91.1503,
+        "rsi_oversold": 12.94,
         "adx": round(adx_value, 2),
         "adx_status": (
             "FORTE" if adx_value >= 25 else
@@ -3254,8 +3254,8 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         "rsi_kdj_buy_filter_levels": {"rsi_max": 70, "kdj_kd_max": 80},
         "rsi_kdj_sell_filter_levels": {"rsi_min": 30, "kdj_kd_min": 20},
         "kdj_j_cross_down_k_and_d": bool(j_crosses_down_kd),
-        "rsi_extreme_call_trigger": bool(rsi_extreme_call_trigger),
-        "rsi_extreme_put_trigger": bool(rsi_extreme_put_trigger),
+        "rsi_extreme_call_trigger": bool(exhaustion_call_trigger),
+        "rsi_extreme_put_trigger": bool(exhaustion_put_trigger),
         "fast_ma_turning_up": bool(fast_ma_turning_up),
         "fast_ma_turning_down": bool(fast_ma_turning_down),
         "ema_bull_with_bearish_momentum": bool(ema_bull_with_bearish_momentum),
@@ -3286,17 +3286,17 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         "rsi_oversold": 10,
         "rsi_direction": "UP" if rsi_rising else "DOWN" if rsi_falling else "FLAT",
         "kdj_fast_direction": "UP" if kdj_flow_bull else "DOWN" if kdj_flow_bear else "FLAT",
-        "rsi_kdj_bullish_alignment": bool(rsi_kdj_bullish_alignment),
-        "rsi_kdj_bearish_alignment": bool(rsi_kdj_bearish_alignment),
+        "rsi_kdj_bullish_alignment": bool(exhaustion_call_trigger),
+        "rsi_kdj_bearish_alignment": bool(exhaustion_put_trigger),
         "rsi_kdj_directional_priority": bool(
             rsi_kdj_bullish_alignment or rsi_kdj_bearish_alignment
         ),
-        "kdj_overbought": bool(kdj_overbought),
-        "kdj_oversold": bool(kdj_oversold),
-        "kdj_overbought_range": [104, 134],
-        "kdj_oversold_level": 2,
-        "rsi_overbought_range": [90, 100],
-        "rsi_oversold_range": [0, 10],
+        "kdj_overbought": bool(j_now >= 120.0),
+        "kdj_oversold": bool(j_now <= -13.0),
+        "kdj_overbought_range": [120.0, 134.0],
+        "kdj_oversold_level": -13.0,
+        "rsi_overbought_range": [91.1503, 100],
+        "rsi_oversold_range": [0, 12.94],
         "adx": round(adx_value, 2),
         "adx_status": (
             "FORTE"
