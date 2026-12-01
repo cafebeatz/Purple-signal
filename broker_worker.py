@@ -51,7 +51,7 @@ def _patch_hosts(broker: str) -> None:
 
 
 def _open_assets(client, broker: str = "iqoption") -> tuple[list[str], dict[str, list[str]]]:
-    """Descobre modalidades confirmadas pela lista da corretora; agenda não apaga ativos Digital."""
+    """Descobre ativos confirmados em Binary, Turbo e Digital."""
     modes: dict[str, set[str]] = {}
     rejected = 0
     data = client.get_all_init_v2() or {}
@@ -69,6 +69,22 @@ def _open_assets(client, broker: str = "iqoption") -> tuple[list[str], dict[str,
             rejected += 1
             continue
         modes.setdefault(candidate, set()).add("binary")
+
+    turbo_actives = (data.get("turbo", {}) or {}).get("actives", {}) or {}
+    turbo_count = 0
+    for active in turbo_actives.values():
+        if not isinstance(active, dict):
+            rejected += 1
+            continue
+        if not active.get("enabled") or active.get("is_suspended"):
+            continue
+        raw_name = str(active.get("name") or "").strip()
+        candidate = raw_name.split(".", 1)[-1].strip()
+        if not candidate:
+            rejected += 1
+            continue
+        modes.setdefault(candidate, set()).add("turbo")
+        turbo_count += 1
 
     digital_count = 0
     digital_open_now = 0
@@ -134,10 +150,10 @@ def _open_assets(client, broker: str = "iqoption") -> tuple[list[str], dict[str,
     open_count = sum("OTC" not in name.upper() for name in result)
     otc_count = len(result) - open_count
     logger.info(
-        "Ativos confirmados: total=%d, binary=%d, digital_listados=%d, "
+        "Ativos confirmados: total=%d, binary=%d, turbo=%d, digital_listados=%d, "
         "digital_abertos_agora=%d, mercado_aberto=%d, otc=%d, entradas_rejeitadas=%d",
         len(result), sum("binary" in values for values in asset_modes.values()),
-        digital_count, digital_open_now, open_count, otc_count, rejected,
+        turbo_count, digital_count, digital_open_now, open_count, otc_count, rejected,
     )
     return result, asset_modes
 
@@ -228,7 +244,7 @@ def worker_main(conn, broker: str, email: str, password: str, account_type: str)
         active_asset_names = []
         active_asset_modes = {}
         try:
-            logger.info("Iniciando carregamento dos ativos Binary + Digital")
+            logger.info("Iniciando carregamento dos ativos Binary + Turbo + Digital")
             info["assets"], active_asset_modes = _open_assets(client, broker)
             active_asset_names = list(info["assets"])
             info["asset_modes"] = active_asset_modes
@@ -344,14 +360,14 @@ def worker_main(conn, broker: str, email: str, password: str, account_type: str)
                 if asset not in active_asset_names:
                     conn.send({"ok": False, "error": f"Ativo '{asset}' não está na lista ativa recebida da corretora."})
                     continue
-                if option_type not in {"binary", "digital"}:
-                    conn.send({"ok": False, "error": f"Modalidade inválida: '{option_type}'. Use binary/digital."})
+                if option_type not in {"binary", "turbo", "digital"}:
+                    conn.send({"ok": False, "error": f"Modalidade inválida: '{option_type}'. Use binary/turbo/digital."})
                     continue
                 if option_type not in active_asset_modes.get(asset, []):
                     conn.send({"ok": False, "error": f"Ativo '{asset}' não está confirmado na modalidade {option_type.upper()}."})
                     continue
-                if option_type == "digital" and broker != "iqoption":
-                    conn.send({"ok": False, "error": "A modalidade Digital está habilitada somente para IQ Option."})
+                if option_type in {"digital", "turbo"} and broker != "iqoption":
+                    conn.send({"ok": False, "error": f"A modalidade {option_type.upper()} está habilitada somente para IQ Option."})
                     continue
                 if action not in {"call", "put"}:
                     conn.send({"ok": False, "error": f"Direção inválida para IQ Option API: '{action}'. Use call/put."})
@@ -361,6 +377,12 @@ def worker_main(conn, broker: str, email: str, password: str, account_type: str)
                     continue
                 if minutes not in {1, 5, 15}:
                     conn.send({"ok": False, "error": f"Expiração não suportada pela integração: {minutes} minuto(s)."})
+                    continue
+                if option_type == "turbo" and minutes != 1:
+                    conn.send({"ok": False, "error": "Turbo exige expiração de 1 minuto nesta integração."})
+                    continue
+                if option_type == "binary" and minutes == 1:
+                    conn.send({"ok": False, "error": "A API roteia expiração de 1 minuto como Turbo; Binary exige M5 ou M15."})
                     continue
                 try:
                     if option_type == "digital":
