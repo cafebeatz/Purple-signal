@@ -1733,7 +1733,7 @@ async def _scan_loop(user_id: str) -> None:
             state["timeframe"] = "M1"
             tf_seconds = TIMEFRAME_SECONDS["M1"]
             # Varre as modalidades confirmadas pela corretora.
-            # Se um ativo existir em Binary e Digital, ele será avaliado nas duas.
+            # No scanner M1, Turbo e Digital são avaliados separadamente.
             assets = [
                 asset for asset in session.assets
                 if any(
@@ -2092,7 +2092,7 @@ async def _start_scan_with_config(
     supported_assets = [
         asset for asset in session.assets
         if any(
-            mode in {"binary", "digital"}
+            mode in {"turbo", "digital"}
             for mode in session.asset_modes.get(asset, [])
         )
     ]
