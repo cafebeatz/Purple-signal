@@ -3352,158 +3352,33 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
 
 
 
-
-def _didi_index_strategy(candles: list[dict]) -> dict:
-    """Motor ativo: Didi Index (3/8/20), RSI, KDJ, DMI contextual e fluxo OHLCV."""
-    if not candles or len(candles) < 35:
-        return {"ready": False, "reason": "Candles insuficientes para Didi Index, RSI e KDJ"}
-
-    df = pd.DataFrame(candles).copy()
-    required = {"open", "high", "low", "close"}
-    if not required.issubset(df.columns):
-        return {"ready": False, "reason": "Candles sem campos OHLC obrigatórios"}
-    for col in ("open", "high", "low", "close"):
-        df[col] = pd.to_numeric(df[col], errors="coerce")
-    df = df.dropna(subset=["open", "high", "low", "close"]).reset_index(drop=True)
-    if len(df) < 35:
-        return {"ready": False, "reason": "Candles válidos insuficientes para análise"}
-
-    close, high, low = df.close, df.high, df.low
-    # As três médias abaixo existem exclusivamente para calcular o Didi Index.
-    # Nenhuma EMA/SMA independente participa da seleção ou autorização do sinal.
-    didi_fast = close.rolling(3, min_periods=3).mean()
-    didi_base = close.rolling(8, min_periods=8).mean()
-    didi_slow = close.rolling(20, min_periods=20).mean()
-    didi_short = didi_fast / didi_base.replace(0, np.nan) - 1.0
-    didi_long = didi_slow / didi_base.replace(0, np.nan) - 1.0
-
-    rsi_values = rsi(close, 14)
-    k, d, j = kdj_custom(high, low, close, 21)
-    adx_values, atr_values = _adx(high, low, close, 14)
-    i, p = len(df) - 1, len(df) - 2
-    price = float(close.iloc[i])
-    atr_value = float(atr_values.iloc[i]) if pd.notna(atr_values.iloc[i]) else 0.0
-    if not np.isfinite(atr_value) or atr_value <= 0:
-        atr_value = float((high - low).tail(14).mean())
-    rsi_now, rsi_prev = float(rsi_values.iloc[i]), float(rsi_values.iloc[p])
-    k_now, d_now, j_now = float(k.iloc[i]), float(d.iloc[i]), float(j.iloc[i])
-    k_prev, d_prev, j_prev = float(k.iloc[p]), float(d.iloc[p]), float(j.iloc[p])
-    ds_now, dl_now = float(didi_short.iloc[i]), float(didi_long.iloc[i])
-    ds_prev, dl_prev = float(didi_short.iloc[p]), float(didi_long.iloc[p])
-    adx_value = float(adx_values.iloc[i]) if pd.notna(adx_values.iloc[i]) else 0.0
-
-    # DMI calculado separadamente para expor DI+ e DI-; é contexto, nunca veto.
-    up, down = high.diff(), -low.diff()
-    plus_dm = up.where((up > down) & (up > 0), 0.0)
-    minus_dm = down.where((down > up) & (down > 0), 0.0)
-    tr = pd.concat([high-low, (high-close.shift()).abs(), (low-close.shift()).abs()], axis=1).max(axis=1)
-    atr_dmi = tr.ewm(alpha=1/14, adjust=False, min_periods=14).mean()
-    di_plus_series = 100 * plus_dm.ewm(alpha=1/14, adjust=False, min_periods=14).mean() / atr_dmi.replace(0, np.nan)
-    di_minus_series = 100 * minus_dm.ewm(alpha=1/14, adjust=False, min_periods=14).mean() / atr_dmi.replace(0, np.nan)
-    di_plus = float(di_plus_series.iloc[i]) if pd.notna(di_plus_series.iloc[i]) else 0.0
-    di_minus = float(di_minus_series.iloc[i]) if pd.notna(di_minus_series.iloc[i]) else 0.0
-    dmi_direction = "CALL" if di_plus > di_minus else "PUT" if di_minus > di_plus else "NEUTRO"
-
-    lookback = 12
-    recent_rsi = rsi_values.tail(lookback)
-    recent_j = j.tail(lookback)
-    rsi_os = bool((recent_rsi <= 12.94).any())
-    rsi_ob = bool((recent_rsi >= 91.1503).any())
-    j_os = bool((recent_j <= -13.0).any())
-    j_ob = bool((recent_j >= 120.0).any())
-    rsi_rising, rsi_falling = rsi_now > rsi_prev, rsi_now < rsi_prev
-    j_cross_up = j_prev <= k_prev and j_now > k_now
-    j_cross_down = j_prev >= k_prev and j_now < k_now
-
-    # Cruzamento do Didi é o gatilho direcional. Extremos RSI/KDJ e momentum
-    # qualificam o contexto; fluxo estimado ou estrutura confirma.
-    didi_cross_up = ds_prev <= dl_prev and ds_now > dl_now
-    didi_cross_down = ds_prev >= dl_prev and ds_now < dl_now
-    didi_bull = ds_now > dl_now and ds_now > 0
-    didi_bear = ds_now < dl_now and ds_now < 0
-    didi_direction = "CALL" if didi_bull else "PUT" if didi_bear else "NEUTRO"
-
-    flow_data = _flow_components(df, 12)
-    flow = float(flow_data["pressure"])
-    flow_strength = int(flow_data["strength"])
-    flow_call = flow >= 0.08
-    flow_put = flow <= -0.08
-    market_structure = _market_structure_analysis(df, atr_value)
-    near_support = bool(market_structure.get("higher_low"))
-    near_resistance = bool(market_structure.get("lower_high"))
-
-    setup_call = bool(didi_cross_up and (rsi_os or j_os) and rsi_rising and j_now > j_prev)
-    setup_put = bool(didi_cross_down and (rsi_ob or j_ob) and rsi_falling and j_now < j_prev)
-    confirm_call_structure = bool(near_support or market_structure.get("direction") == "CALL")
-    confirm_put_structure = bool(near_resistance or market_structure.get("direction") == "PUT")
-    confirm_call = bool(flow_call or confirm_call_structure)
-    confirm_put = bool(flow_put or confirm_put_structure)
-    approved_call = bool(setup_call and confirm_call)
-    approved_put = bool(setup_put and confirm_put)
-
-    if approved_call and not approved_put:
-        direction, signal_mode = "CALL", "DIDI_RSI_KDJ_FLOW_STRUCTURE"
-    elif approved_put and not approved_call:
-        direction, signal_mode = "PUT", "DIDI_RSI_KDJ_FLOW_STRUCTURE"
-    else:
-        direction, signal_mode = "NEUTRO", "WAITING_DIDI_CONFIRMATION"
-
-    diagnostics = _flow_diagnostics(df, atr_value)
-    brain_score = 0 if direction == "NEUTRO" else min(95, 58 + min(20, flow_strength // 5) + (8 if adx_value >= 20 else 3 if adx_value >= 16 else 0))
-    if direction == "CALL" and diagnostics["candle_strength_direction"] == "PUT":
-        brain_score = max(0, brain_score - 6)
-    if direction == "PUT" and diagnostics["candle_strength_direction"] == "CALL":
-        brain_score = max(0, brain_score - 6)
-
-    indicators = {
-        "strategy_version": "V17_DIDI_INDEX_RSI_KDJ_DMI_FLOW",
-        "primary_strategy": "DIDI_INDEX_WITH_RSI_KDJ_AND_FLOW_STRUCTURE",
-        "didi_periods": [3, 8, 20],
-        "didi_short_line": round(ds_now, 8),
-        "didi_long_line": round(dl_now, 8),
-        "didi_cross_up": bool(didi_cross_up),
-        "didi_cross_down": bool(didi_cross_down),
-        "didi_direction": didi_direction,
-        "didi_is_primary_direction_trigger": True,
-        "moving_average_filters_active": False,
-        "rsi": round(rsi_now, 2),
-        "rsi_direction": "UP" if rsi_rising else "DOWN" if rsi_falling else "FLAT",
-        "rsi_oversold_touched": rsi_os,
-        "rsi_overbought_touched": rsi_ob,
-        "rsi_oversold_level": 12.94,
-        "rsi_overbought_level": 91.1503,
-        "kdj_k": round(k_now, 2), "kdj_d": round(d_now, 2), "kdj_j": round(j_now, 2),
-        "kdj_j_oversold_touched": j_os, "kdj_j_overbought_touched": j_ob,
-        "kdj_j_cross_up_k": bool(j_cross_up), "kdj_j_cross_down_k": bool(j_cross_down),
-        "dmi_macro_direction": dmi_direction,
-        "dmi_plus": round(di_plus, 2), "dmi_minus": round(di_minus, 2),
-        "dmi_adx": round(adx_value, 2), "dmi_is_directional_gate": False,
-        "flow_direction": flow_data["direction"], "flow_pressure": round(flow, 3),
-        "flow_strength": flow_strength, "flow_source": "ESTIMADO_OHLCV",
-        "flow_volume_available": bool(flow_data["volume_available"]),
-        "confirmation_call_flow_estimated": flow_call,
-        "confirmation_put_flow_estimated": flow_put,
-        "confirmation_call_support_resistance": confirm_call_structure,
-        "confirmation_put_support_resistance": confirm_put_structure,
-        "setup_call": setup_call, "setup_put": setup_put,
-        "approved_call": approved_call, "approved_put": approved_put,
-        "entry_filter_passed": direction in ("CALL", "PUT"),
-        "entry_filter_reasons": [] if direction in ("CALL", "PUT") else ["AGUARDANDO_CRUZAMENTO_DIDI_EXTREMO_RSI_KDJ_E_CONFIRMACAO"],
-        "candidate_stage": "IDENTIFICADO" if direction in ("CALL", "PUT") else "EM_FORMACAO",
-        "signal_mode": signal_mode, "brain_score": int(brain_score),
-        "atr": round(atr_value, 8), "adx": round(adx_value, 2),
-        "market_structure_direction": market_structure.get("direction", "NEUTRO"),
-        "market_structure": market_structure.get("structure", "INDEFINIDA"),
-        "candle_directional_balance": int(diagnostics["buyer_strength_score"] - diagnostics["seller_strength_score"]),
-        **diagnostics,
-    }
-    return {
-        "ready": True, "direction": direction,
-        "candidate_direction": direction, "confidence": int(brain_score),
-        "price": price, "indicators": indicators,
-    }
-
-
 def analyze_candles(candles: list[dict]) -> dict:
-    """Entrada pública: análise direcional por Didi Index, sem filtros EMA/SMA independentes."""
-    return _didi_index_strategy(candles)
+    """Estratégia principal: rompimento, pullback e retorno à EMA 21.
+
+    As EMAs são confirmações, não filtros obrigatórios de tendência
+    para definir o lado. A análise legada consolidada identifica o contexto,
+    inclui fluxo/estrutura/rompimentos e os setups de pullback e reversão à
+    média; os filtros clássicos continuam validando a entrada.
+    """
+    result = _analyze_legacy_filters(candles)
+    if not result.get("ready"):
+        return result
+
+    indicators = dict(result.get("indicators") or {})
+    indicators["strategy_version"] = "V13_RSI_KDJ_EARLY_REVERSAL_EMA20_PULLBACK_RSI50_REJECTION"
+    indicators["candidate_discovery_active"] = True
+    indicators["entry_authorization_separate"] = True
+    indicators["primary_strategy"] = "FLOW_CONTEXT_WITH_EMA_SPREAD_AND_CANDLE_STRENGTH"
+    indicators["soft_strength_scoring_active"] = True
+    indicators["ema_is_confirmation_not_direction_gate"] = True
+    indicators["legacy_filters_active"] = True
+    indicators["rsi_kdj_next_candle_reversal"] = True
+    indicators["early_reversal_rsi_kdj_active"] = True
+    indicators["ema20_pullback_detection_active"] = True
+    indicators["rsi50_rejection_detection_active"] = True
+    indicators["other_indicators_are_confirmation_only"] = True
+    indicators["entry_filter_reasons"] = list(
+        indicators.get("entry_filter_reasons") or []
+    )
+    result["indicators"] = indicators
+    return result
