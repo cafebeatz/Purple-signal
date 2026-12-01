@@ -370,6 +370,7 @@ def _session_out(session: BrokerSession) -> dict:
         "asset_mode_counts": {
             "binary": sum("binary" in modes for modes in session.asset_modes.values()),
             "digital": sum("digital" in modes for modes in session.asset_modes.values()),
+            "turbo": sum("turbo" in modes for modes in session.asset_modes.values()),
         },
         "asset_counts": {
             "open": len(session.market_assets.get("open", [])),
@@ -1736,7 +1737,7 @@ async def _scan_loop(user_id: str) -> None:
             assets = [
                 asset for asset in session.assets
                 if any(
-                    mode in {"binary", "digital"}
+                    mode in {"turbo", "digital"}
                     for mode in session.asset_modes.get(asset, [])
                 )
             ]
@@ -1903,7 +1904,7 @@ async def _scan_loop(user_id: str) -> None:
                             # Digital ou nas duas modalidades. Mantemos cada opção
                             # separada para o envio/validação usar o tipo correto.
                             available_modes = session.asset_modes.get(asset, [])
-                            for option_type in ("binary", "digital"):
+                            for option_type in ("turbo", "digital"):
                                 if option_type not in available_modes:
                                     continue
                                 mode_item = {**item, "option_type": option_type}
@@ -2098,7 +2099,7 @@ async def _start_scan_with_config(
     if not supported_assets:
         raise HTTPException(
             status_code=409,
-            detail="A corretora conectou, mas não confirmou ativos nas modalidades Binary ou Digital. Atualize a conexão e tente novamente.",
+            detail="A corretora conectou, mas não confirmou ativos nas modalidades Turbo ou Digital para o scanner M1. Atualize a conexão e tente novamente.",
         )
 
     # Não bloquear conta real/demo com saldo em cache: a corretora é a
