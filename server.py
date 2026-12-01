@@ -615,148 +615,87 @@ def _select_parallel_strategy_candidate(analysis: dict) -> dict:
 
 
 def _analyze_last_three_closed(candles: list[dict]) -> dict:
-    """Descobre candidatos em 1/3, 2/3 ou 3/3; só 2/3 recentes identificam entrada."""
+    """
+    Analisa o histórico completo de candles fechados em uma única leitura.
+    A confirmação vem da estratégia aplicada às velas OHLCV e da confirmação
+    técnica final; não exige três análises recentes nem consenso 2-de-3.
+    """
     if len(candles) < 102:
         return {
             "ready": False, "direction": "NEUTRO", "confidence": 0,
             "price": float(candles[-1].get("close", 0)) if candles else 0,
             "indicators": {},
-            "three_candle_check": {
-                "ready": False, "required": 2, "available": min(len(candles), 3),
-                "consensus_passed": False,
-                "reason": "São necessários ao menos 102 candles fechados para preservar o contexto da EMA 50 e o consenso de três leituras."
+            "candle_confirmation": {
+                "ready": False, "confirmation_passed": False,
+                "reason": "Aguardando histórico suficiente de candles fechados para calcular os indicadores."
             },
         }
 
-    analyses = [
-        _select_parallel_strategy_candidate(
-            _analyze_with_confirmed_momentum_reversal(candles[:end])
-        )
-        for end in (len(candles) - 2, len(candles) - 1, len(candles))
-    ]
-
-    def candidate_of(analysis: dict) -> str:
-        direction = str(analysis.get("direction", "NEUTRO")).upper()
-        if direction in {"CALL", "PUT"}:
-            return direction
-        indicators = analysis.get("indicators") or {}
-        candidate = str(
-            analysis.get("candidate_direction")
-            or indicators.get("candidate_direction")
-            or "NEUTRO"
-        ).upper()
-        return candidate if candidate in {"CALL", "PUT"} else "NEUTRO"
-
-    directions = [candidate_of(a) for a in analyses]
-    ready_flags = [bool(a.get("ready")) for a in analyses]
-    latest = dict(analyses[-1])
-    latest_direction = directions[-1]
-
-    # A leitura mais recente prevalece; se ela ainda estiver neutra, conserva-se
-    # o candidato direcional mais recente das duas análises anteriores.
-    candidate_direction = latest_direction
-    if candidate_direction not in {"CALL", "PUT"}:
-        candidate_direction = next(
-            (direction for direction in reversed(directions[:-1]) if direction in {"CALL", "PUT"}),
-            "NEUTRO",
-        )
-
-    matching = [
-        i for i, direction in enumerate(directions)
-        if ready_flags[i] and direction == candidate_direction
-    ]
-    has_candidate = (
-        candidate_direction in {"CALL", "PUT"}
-        and bool(matching)
+    # Uma única análise sobre toda a série fechada. A estratégia examina
+    # tendência, estrutura, fluxo estimado e a formação OHLCV mais recente.
+    latest = _select_parallel_strategy_candidate(
+        _analyze_with_confirmed_momentum_reversal(candles)
     )
+    latest = dict(latest or {})
     indicators = dict(latest.get("indicators") or {})
-    reversal_confirmed = bool(
-        str(indicators.get("reversal_alert_status") or "").upper() == "CONFIRMED"
-        and latest_direction in {"CALL", "PUT"}
-    )
-    # O cruzamento conjunto RSI + linha J sobre K e D é um gatilho prioritário
-    # confirmado na leitura atual; não exige consenso 2-de-3 adicional.
-    rsi_kdj_j_priority = bool(
-        (indicators.get("rsi_kdj_j_cross_priority") or indicators.get("momentum_reversal_override"))
-        and latest_direction in {"CALL", "PUT"}
-    )
-    consensus_passed = bool(
-        has_candidate
-        and latest_direction == candidate_direction
-        and ready_flags[-1]
-        and (len(matching) >= 2 or reversal_confirmed or rsi_kdj_j_priority)
-    )
+    direction = str(
+        latest.get("direction")
+        or latest.get("candidate_direction")
+        or indicators.get("candidate_direction")
+        or "NEUTRO"
+    ).upper()
+    if direction not in {"CALL", "PUT"}:
+        direction = "NEUTRO"
 
-    matching_confidences = [
-        float(analyses[i].get("confidence") or 0) for i in matching
-    ]
-    if has_candidate:
-        candidate_source = dict(analyses[matching[-1]].get("indicators") or {})
-        for key in (
-            "candidate_score_call", "candidate_score_put",
-            "candidate_conditions_call", "candidate_conditions_put",
-        ):
-            if key in candidate_source:
-                indicators[key] = candidate_source[key]
+    is_ready = bool(latest.get("ready")) and direction in {"CALL", "PUT"}
     final_status = str(
         indicators.get("final_entry_confirmation", "NO_CANDIDATE")
     ).upper()
     final_passed = bool(indicators.get("final_entry_confirmation_passed"))
-    final_status_approved = final_status in {
+    final_approved = final_status in {
         "APPROVED", "CONFIRMED_AFTER_OPPOSING_FORCE"
     }
-    entry_confirmed = bool(
-        consensus_passed and final_passed and final_status_approved
-    )
-    if has_candidate and not consensus_passed and final_status_approved:
-        final_status = "WAIT"
-        indicators["final_entry_confirmation"] = "WAIT"
-        indicators["final_entry_confirmation_reason"] = "CONSENSO_2_DE_3_EM_FORMACAO"
-    indicators["three_candle_entry_consensus_passed"] = bool(consensus_passed)
-    indicators["final_entry_confirmation_passed"] = bool(entry_confirmed)
-    indicators["entry_filter_passed"] = bool(
-        indicators.get("entry_filter_passed") and consensus_passed and final_passed
-    )
-    waiting_final = bool(has_candidate and not entry_confirmed)
 
-    latest["ready"] = bool(has_candidate)
-    latest["direction"] = candidate_direction if has_candidate else "NEUTRO"
-    latest["candidate_direction"] = candidate_direction if has_candidate else "NEUTRO"
-    latest["confidence"] = (
-        round(min(matching_confidences), 2)
-        if consensus_passed and matching_confidences
-        else round(matching_confidences[-1], 2)
-        if matching_confidences else 0
+    # Os módulos paralelos são consultivos. A confirmação direcional considera
+    # a leitura das velas, mas não exige que três janelas de análise concordem.
+    candle_confirmation_passed = bool(is_ready)
+    entry_confirmed = bool(
+        is_ready and final_passed and final_approved
     )
-    latest["pending_final_confirmation"] = waiting_final
+
+    indicators["candidate_direction"] = direction
+    indicators["candle_confirmation_passed"] = candle_confirmation_passed
+    indicators["single_candle_analysis"] = True
+    indicators["final_entry_confirmation_passed"] = entry_confirmed
+    indicators["entry_filter_passed"] = bool(
+        indicators.get("entry_filter_passed") and candle_confirmation_passed and final_passed
+    )
+
+    latest["ready"] = is_ready
+    latest["direction"] = direction
+    latest["candidate_direction"] = direction
     latest["entry_confirmed"] = entry_confirmed
-    indicators["candidate_direction"] = latest["candidate_direction"]
-    opportunity_grade = str(indicators.get("opportunity_grade") or "C").upper()
-    indicators["candidate_stage"] = (
-        "A_FORTE" if entry_confirmed
-        else "B_OPORTUNIDADE" if has_candidate and opportunity_grade == "B"
-        else "C_OBSERVACAO" if has_candidate
-        else "SEM_CONFLUENCIA"
-    )
-    indicators["three_candle_check"] = {
-        "ready": bool(has_candidate),
-        "consensus_passed": bool(consensus_passed),
-        "required": 2,
-        "available": 3,
-        "directions": directions,
-        "all_ready": all(ready_flags),
-        "matching_count": len(matching),
-        "candle_timestamps": [int(c.get("ts", 0)) for c in candles[-3:]],
+    latest["pending_final_confirmation"] = bool(is_ready and not entry_confirmed)
+    latest["indicators"] = indicators
+    latest["candle_confirmation"] = {
+        "ready": is_ready,
+        "confirmation_passed": candle_confirmation_passed,
+        "analysis_count": 1,
+        "candle_timestamps": [int(c.get("ts", 0)) for c in candles[-2:]],
+        "latest_candle": {
+            "open": float(candles[-1].get("open", 0)),
+            "high": float(candles[-1].get("high", 0)),
+            "low": float(candles[-1].get("low", 0)),
+            "close": float(candles[-1].get("close", 0)),
+        },
         "reason": (
-            "Entrada identificada: 2 de 3 análises concordam e a confirmação técnica passou."
+            "Direção identificada pela leitura dos candles fechados; confirmação técnica final aprovada."
             if entry_confirmed else
-            "Candidato encontrado; aguardando confluência de 2 das 3 análises e confirmação final."
-            if has_candidate else
-            "Ainda não há confluência direcional suficiente entre as condições analisadas."
+            "Candidato identificado pela leitura dos candles; aguardando a confirmação técnica final."
+            if is_ready else
+            "As condições das velas ainda não formam uma direção válida."
         ),
     }
-    latest["indicators"] = indicators
-    latest["three_candle_check"] = indicators["three_candle_check"]
     return latest
 
 
@@ -1917,7 +1856,7 @@ async def _scan_loop(user_id: str) -> None:
                             is_confirmed = bool(
                                 is_candidate
                                 and direction in {"CALL", "PUT"}
-                                and bool(three_candle_check.get("consensus_passed"))
+                                and bool(candle_confirmation.get("confirmation_passed"))
                                 and final_passed
                                 and final_status in {"APPROVED", "CONFIRMED_AFTER_OPPOSING_FORCE"}
                                 and not opposing_momentum
@@ -1946,7 +1885,7 @@ async def _scan_loop(user_id: str) -> None:
                                     else "CALL_EM_FORMACAO" if is_candidate and direction == "CALL"
                                     else "PUT_EM_FORMACAO" if is_candidate and direction == "PUT"
                                     else "SEM_CONFLUENCIA" if indicators.get("candidate_stage") == "SEM_CONFLUENCIA"
-                                    else "AGUARDANDO_CONSENSO_2_DE_3" if not is_ready
+                                    else "AGUARDANDO_CONFIRMACAO_DAS_VELAS" if not is_ready
                                     else "AGUARDANDO_DADOS"
                                 ),
                                     "scanner_score": float(scan_quality.get("score") or 0),
