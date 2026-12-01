@@ -509,6 +509,96 @@ def _analyze_with_confirmed_momentum_reversal(candles: list[dict]) -> dict:
     return analysis
 
 
+def _select_parallel_strategy_candidate(analysis: dict) -> dict:
+    """Conecta os módulos independentes ao seletor que alimenta o robô automático."""
+    result = dict(analysis)
+    indicators = dict(result.get("indicators") or {})
+    modules = dict(indicators.get("strategy_modules") or {})
+    if not modules:
+        result["direction"] = "NEUTRO"
+        result["candidate_direction"] = "NEUTRO"
+        result["confidence"] = 0
+        indicators.update({
+            "candidate_direction": "NEUTRO",
+            "parallel_selector": {
+                "status": "NO_MODULE_DATA",
+                "reason": "Módulos paralelos ainda não forneceram dados suficientes.",
+                "trigger_modules": [], "confirming_modules": [],
+            },
+            "final_entry_confirmation": "WAIT",
+            "final_entry_confirmation_passed": False,
+            "entry_filter_passed": False,
+        })
+        result["indicators"] = indicators
+        return result
+
+    trigger_names = ("liquidity_sweep_rsi_kdj", "order_block_fvg", "bos")
+    confirmation_names = ("ema_9_21", "adx_dmi", "macd")
+
+    def active_direction(name):
+        item = modules.get(name) or {}
+        direction = str(item.get("direction") or "NEUTRO").upper()
+        return direction if item.get("active") and direction in {"CALL", "PUT"} else "NEUTRO"
+
+    triggers = {name: active_direction(name) for name in trigger_names}
+    confirmations = {name: active_direction(name) for name in confirmation_names}
+    trigger_directions = {direction for direction in triggers.values() if direction != "NEUTRO"}
+    selected = "NEUTRO"
+    reason = "Nenhum gatilho estrutural ou tendência confirmada."
+    matching = []
+    opposing = []
+
+    if len(trigger_directions) > 1:
+        reason = "Gatilhos estruturais ativos em direções opostas."
+    elif len(trigger_directions) == 1:
+        selected = next(iter(trigger_directions))
+        matching = [name for name, side in confirmations.items() if side == selected]
+        opposing = [name for name, side in confirmations.items() if side in {"CALL", "PUT"} and side != selected]
+        if len(matching) >= 2 and len(matching) > len(opposing):
+            reason = "Gatilho estrutural confirmado por pelo menos dois módulos de tendência/momentum."
+        else:
+            selected = "NEUTRO"
+            reason = "Gatilho encontrado, mas faltam duas confirmações alinhadas ou há conflito."
+    else:
+        # Estratégia de tendência: EMA 9/21 precisa participar da confluência.
+        for side in ("CALL", "PUT"):
+            same = [name for name, value in confirmations.items() if value == side]
+            if "ema_9_21" in same and len(same) >= 2:
+                other = [name for name, value in confirmations.items()
+                         if value in {"CALL", "PUT"} and value != side]
+                if len(same) > len(other):
+                    selected, matching, opposing = side, same, other
+                    reason = "Tendência EMA 9/21 confirmada por ADX/DMI ou MACD."
+                    break
+
+    active_modules = [name for name, item in modules.items() if item.get("active")]
+    indicators["parallel_selector"] = {
+        "status": "APPROVED" if selected in {"CALL", "PUT"} else "WAIT",
+        "direction": selected,
+        "trigger_modules": [name for name, side in triggers.items() if side != "NEUTRO"],
+        "confirming_modules": matching,
+        "opposing_modules": opposing,
+        "active_modules": active_modules,
+        "reason": reason,
+    }
+    indicators["candidate_direction"] = selected
+    indicators["candidate_stage"] = "IDENTIFICADO" if selected in {"CALL", "PUT"} else "SEM_CONFLUENCIA"
+    indicators["final_entry_confirmation"] = "APPROVED" if selected in {"CALL", "PUT"} else "WAIT"
+    indicators["final_entry_confirmation_passed"] = selected in {"CALL", "PUT"}
+    indicators["final_entry_confirmation_reason"] = reason
+    indicators["entry_filter_passed"] = selected in {"CALL", "PUT"}
+    indicators["strategy_modules_mode"] = "AUTO_SELECTOR_CONNECTED"
+    indicators["strategy_modules_auto_connected"] = True
+    result["direction"] = selected
+    result["candidate_direction"] = selected
+    result["confidence"] = (
+        min(92, 62 + 8 * len(indicators["parallel_selector"]["trigger_modules"]) + 5 * len(matching))
+        if selected in {"CALL", "PUT"} else 0
+    )
+    result["indicators"] = indicators
+    return result
+
+
 def _analyze_last_three_closed(candles: list[dict]) -> dict:
     """Descobre candidatos em 1/3, 2/3 ou 3/3; só 2/3 recentes identificam entrada."""
     if len(candles) < 102:
@@ -524,7 +614,9 @@ def _analyze_last_three_closed(candles: list[dict]) -> dict:
         }
 
     analyses = [
-        _analyze_with_confirmed_momentum_reversal(candles[:end])
+        _select_parallel_strategy_candidate(
+            _analyze_with_confirmed_momentum_reversal(candles[:end])
+        )
         for end in (len(candles) - 2, len(candles) - 1, len(candles))
     ]
 
