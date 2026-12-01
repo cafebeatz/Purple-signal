@@ -42,6 +42,7 @@ class BrokerSession:
     currency: str = "USD"
     message: str = ""
     assets: list[str] = field(default_factory=list)
+    asset_modes: dict[str, list[str]] = field(default_factory=dict)
     market_assets: dict[str, list[str]] = field(default_factory=lambda: {"open": [], "otc": []})
     proc: Optional[object] = field(default=None, repr=False)
     conn: Optional[object] = field(default=None, repr=False)
@@ -167,6 +168,7 @@ async def connect_broker(broker: str, email: str, password: str, account_type: s
     session = BrokerSession(broker=broker, email=email, account_type=account_type)
     if simulate:
         session.assets = list(DEFAULT_ASSETS)
+        session.asset_modes = {asset: ["binary"] for asset in session.assets}
         session.market_assets = split_assets_by_market(session.assets)
         session.connected = True
         session.message = "Modo simulado escolhido pelo usuário (mercado aberto + OTC sintéticos)"
@@ -196,13 +198,20 @@ async def connect_broker(broker: str, email: str, password: str, account_type: s
         else:
             grouped = split_assets_by_market(list(res.get("assets") or []))
 
-        # Não limitar a quantidade: utilizar todos os ativos binários/turbo
-        # confirmados e disponibilizados pela API da corretora.
+        # A lista é a união dos ativos; asset_modes preserva a modalidade de cada um.
         session.market_assets = grouped
         session.assets = list(dict.fromkeys(
             session.market_assets["open"] + session.market_assets["otc"] +
             session.market_assets["crypto"]
         ))
+        supplied_modes = res.get("asset_modes") or {}
+        session.asset_modes = {
+            str(asset): sorted(set(str(mode).lower() for mode in modes if str(mode).lower() in {"binary", "digital"}))
+            for asset, modes in supplied_modes.items()
+            if isinstance(modes, (list, tuple))
+        }
+        for asset in session.assets:
+            session.asset_modes.setdefault(asset, ["binary"])
         logger.info(
             "Ativos confirmados de %s: total=%d, mercado_aberto=%d, otc=%d, cripto=%d",
             _broker_name(broker), len(session.assets),
@@ -363,6 +372,14 @@ async def refresh_market_assets(session: BrokerSession) -> dict:
         if not response.get("ok"):
             raise RuntimeError(str(response.get("error") or "A corretora não confirmou a lista de ativos."))
         grouped = split_assets_by_market(list(response.get("assets") or []))
+        supplied_modes = response.get("asset_modes") or {}
+        session.asset_modes = {
+            str(asset): sorted(set(str(mode).lower() for mode in modes if str(mode).lower() in {"binary", "digital"}))
+            for asset, modes in supplied_modes.items()
+            if isinstance(modes, (list, tuple))
+        }
+        for asset in response.get("assets") or []:
+            session.asset_modes.setdefault(str(asset), ["binary"])
     session.market_assets = grouped
     session.assets = list(dict.fromkeys(
         session.market_assets["open"] + session.market_assets["otc"] +
@@ -374,6 +391,7 @@ async def refresh_market_assets(session: BrokerSession) -> dict:
         "otc": len(session.market_assets["otc"]),
         "crypto": len(session.market_assets["crypto"]),
         "assets": list(session.assets),
+        "asset_modes": {key: list(value) for key, value in session.asset_modes.items()},
         "assets_by_market": {key: list(value) for key, value in session.market_assets.items()},
         "simulated": session.simulated,
     }
@@ -381,12 +399,22 @@ async def refresh_market_assets(session: BrokerSession) -> dict:
 
 async def get_candles(session: BrokerSession, asset: str, timeframe: str, count: int = 120) -> list[dict]:
     return (await get_candles_many(session, [asset], timeframe, count)).get(asset, [])
-async def place_trade(session: BrokerSession, asset: str, direction: str, amount: float, timeframe: str) -> str:
-    """Valida o payload e envia uma ordem sem repetir automaticamente em caso ambíguo."""
+async def place_trade(
+    session: BrokerSession, asset: str, direction: str, amount: float,
+    timeframe: str, option_type: str = "binary",
+) -> str:
+    """Valida e envia Binary/Digital sem repetir automaticamente em caso ambíguo."""
     if not session.connected:
         raise ConnectionError("Sessão da corretora não está conectada. Reconecte antes de enviar.")
     if asset not in session.assets:
         raise ValueError(f"Ativo {asset} não foi confirmado na lista atual da corretora.")
+    option_type = str(option_type or "binary").strip().lower()
+    if option_type not in {"binary", "digital"}:
+        raise ValueError(f"Modalidade não suportada: {option_type!r}.")
+    if option_type not in session.asset_modes.get(asset, ["binary"]):
+        raise ValueError(f"Ativo {asset} não está confirmado na modalidade {option_type.upper()}.")
+    if option_type == "digital" and session.broker != "iqoption":
+        raise ValueError("A modalidade Digital está habilitada somente para IQ Option.")
     action = str(direction or "").strip().upper()
     action_map = {"CALL": "call", "PUT": "put", "UP": "call", "DOWN": "put"}
     if action not in action_map:
@@ -400,6 +428,8 @@ async def place_trade(session: BrokerSession, asset: str, direction: str, amount
     if timeframe not in TIMEFRAME_SECONDS:
         raise ValueError(f"Expiração/timeframe não suportado: {timeframe!r}.")
     if session.simulated:
+        if option_type != "binary":
+            raise ValueError("A modalidade Digital não está disponível no modo simulado.")
         # No modo simulado o saldo local é a fonte de verdade.
         if amount > float(session.balance or 0):
             raise ValueError("Saldo simulado insuficiente.")
@@ -422,7 +452,7 @@ async def place_trade(session: BrokerSession, asset: str, direction: str, amount
     try:
         res = await _call(session, {
             "op": "buy", "asset": asset, "action": action_map[action],
-            "amount": amount, "minutes": minutes,
+            "amount": amount, "minutes": minutes, "option_type": option_type,
         }, timeout=30.0)
     except TimeoutError as exc:
         # Nunca tratar timeout de envio como rejeição: a corretora pode ter aceitado.
@@ -445,10 +475,12 @@ async def place_trade(session: BrokerSession, asset: str, direction: str, amount
         )
     logger.info("Ordem confirmada pela corretora broker=%s ativo=%s order_id=%s", session.broker, asset, order_id)
     return str(order_id)
-async def check_trade(session: BrokerSession, order_id: str) -> dict:
+async def check_trade(session: BrokerSession, order_id: str, option_type: str = "binary") -> dict:
     if session.simulated or str(order_id).startswith("SIM-"):
         return {"ok": True, "done": False}
-    res = await _call(session, {"op": "check", "order_id": int(order_id)}, timeout=10.0)
+    res = await _call(session, {
+        "op": "check", "order_id": int(order_id), "option_type": str(option_type or "binary").lower()
+    }, timeout=10.0)
     return res if res.get("ok") else {"done": False}
 async def refresh_balance(session: BrokerSession) -> None:
     if session.simulated:
