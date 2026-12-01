@@ -3007,7 +3007,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         confirm_count = 3
     elif approved_put and not approved_call:
         direction = "PUT"
-        signal_mode = "DMI_CONTEXT_EXHAUSTION"
+        signal_mode = "RSI_KDJ_EXHAUSTION_FLOW_STRUCTURE"
         confirm_count = 3
     else:
         direction = "NEUTRO"
