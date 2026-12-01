@@ -1866,8 +1866,10 @@ async def _scan_loop(user_id: str) -> None:
                             rsi_direction = str(indicators.get("rsi_direction", "FLAT")).upper()
                             kdj_direction = str(indicators.get("kdj_fast_direction", "FLAT")).upper()
                             rsi_kdj_j_priority = bool(indicators.get("rsi_kdj_j_cross_priority"))
+                            parallel_selector = indicators.get("parallel_selector") or {}
                             opposing_momentum = bool(
-                                not rsi_kdj_j_priority
+                                parallel_selector.get("status") != "APPROVED"
+                                and not rsi_kdj_j_priority
                                 and (
                                     (direction == "CALL" and rsi_direction == "DOWN" and kdj_direction == "DOWN")
                                     or (direction == "PUT" and rsi_direction == "UP" and kdj_direction == "UP")
