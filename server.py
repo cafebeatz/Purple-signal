@@ -2066,10 +2066,7 @@ async def _scan_loop(user_id: str) -> None:
                 )
             elif not signal_results:
                 state["message"] = (
-                    f"Scanner analisando {len(ranking_results)} ativo(s) "
-                    f"(Mercado Aberto: {len(session.market_assets.get('open', []))}; "
-                    f"OTC: {len(session.market_assets.get('otc', []))}; "
-                    f"Cripto: {len(session.market_assets.get('crypto', []))}); "
+                    f"Scanner analisando {len(ranking_results)} oportunidade(s) da modalidade Digital; "
                     "sem confluência CALL/PUT suficiente nesta rodada; a varredura continuará procurando condições."
                     if ranking_results else "Aguardando candles confirmados da corretora..."
                 )
