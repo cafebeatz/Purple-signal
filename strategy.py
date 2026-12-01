@@ -2912,13 +2912,13 @@ def _independent_strategy_modules(df: pd.DataFrame) -> dict:
         "adx_dmi": dict(neutral),
         "macd": dict(neutral),
     }
-    if len(df) < 102:
+    if len(df) < 100:
         return modules
 
     close, high, low, opn = df.close, df.high, df.low, df.open
     rsi_series = rsi(close, 14)
     _, _, j_series = kdj_custom(high, low, close, 21)
-    ema9_series, ema21_series = ema(close, 9), ema(close, 21)
+    ema9_series, ema21_series, ema50_series = ema(close, 9), ema(close, 21), ema(close, 50)
     adx_series, plus_di, minus_di, atr_series = _adx(high, low, close, 14)
     macd_line, macd_signal, macd_hist = macd(close)
     atr_value = float(atr_series.iloc[-1]) if pd.notna(atr_series.iloc[-1]) else 0.0
@@ -2981,14 +2981,29 @@ def _independent_strategy_modules(df: pd.DataFrame) -> dict:
         "body_ratio": round(body_ratio, 3),
     }
 
-    e9_now, e21_now = float(ema9_series.iloc[-1]), float(ema21_series.iloc[-1])
-    e9_prev, e21_prev = float(ema9_series.iloc[-2]), float(ema21_series.iloc[-2])
-    ema_side = "CALL" if e9_now > e21_now and e9_now > e9_prev and e21_now >= e21_prev else (
-        "PUT" if e9_now < e21_now and e9_now < e9_prev and e21_now <= e21_prev else "NEUTRO"
+    e9_now, e21_now, e50_now = (
+        float(ema9_series.iloc[-1]), float(ema21_series.iloc[-1]),
+        float(ema50_series.iloc[-1]),
     )
+    e9_prev, e21_prev, e50_prev = (
+        float(ema9_series.iloc[-2]), float(ema21_series.iloc[-2]),
+        float(ema50_series.iloc[-2]),
+    )
+    # Alinhamento triplo: rápida acima da intermediária e da lenta para CALL;
+    # ordem inversa para PUT. A inclinação da EMA 50 evita aceitar alinhamento
+    # contra uma tendência longa claramente descendente/ascendente.
+    ema_side = "CALL" if (
+        e9_now > e21_now > e50_now
+        and e9_now > e9_prev and e21_now >= e21_prev and e50_now >= e50_prev
+    ) else "PUT" if (
+        e9_now < e21_now < e50_now
+        and e9_now < e9_prev and e21_now <= e21_prev and e50_now <= e50_prev
+    ) else "NEUTRO"
     modules["ema_9_21"] = {
         "direction": ema_side, "active": ema_side != "NEUTRO",
         "ema9": round(e9_now, 8), "ema21": round(e21_now, 8),
+        "ema50": round(e50_now, 8),
+        "alignment": "9>21>50" if ema_side == "CALL" else "9<21<50" if ema_side == "PUT" else "MIXED",
     }
 
     adx_now = float(adx_series.iloc[-1]) if pd.notna(adx_series.iloc[-1]) else 0.0
@@ -3042,7 +3057,8 @@ def analyze_candles(candles: list[dict]) -> dict:
         "strategy_version": "V7_PARALLEL_MODULES_OBSERVATION",
         "primary_strategy": "PARALLEL_INDEPENDENT_STRATEGIES",
         "strategy_modules": modules,
-        "strategy_modules_mode": "OBSERVATION",
+        "strategy_modules_mode": "AUTO_SELECTOR_CONNECTED",
+        "strategy_modules_auto_connected": True,
         "strategy_modules_active": active,
         "strategy_modules_active_count": len(active),
         "strategy_modules_call_count": sum(modules[name]["direction"] == "CALL" for name in active),
