@@ -2011,9 +2011,9 @@ def _analyze_breakout_ma_rsi(candles: list[dict]) -> dict:
     i = len(df) - 1
     price = float(close.iloc[i])
     previous_close = float(close.iloc[i - 1])
-    e9, e21, e100 = float(ema9.iloc[i]), float(ema21.iloc[i]), float(ema50.iloc[i])
+    e9, e21, e50 = float(ema9.iloc[i]), float(ema21.iloc[i]), float(ema50.iloc[i])
     e9_prev, e21_prev = float(ema9.iloc[i - 1]), float(ema21.iloc[i - 1])
-    e100_prev = float(ema50.iloc[i - 3])
+    e50_prev = float(ema50.iloc[i - 3])
     rsi_value = float(rsi14.iloc[i])
 
     # A janela de referência termina na vela anterior: evita usar a própria
@@ -2029,8 +2029,8 @@ def _analyze_breakout_ma_rsi(candles: list[dict]) -> dict:
     bullish_breakout = price > prior_high
     bearish_breakout = price < prior_low
 
-    ma_bull = e9 > e21 and e21 > e100 and e9 > e9_prev and e21 > e21_prev
-    ma_bear = e9 < e21 and e21 < e100 and e9 < e9_prev and e21 < e21_prev
+    ma_bull = e9 > e21 and e21 > e50 and e9 > e9_prev and e21 > e21_prev
+    ma_bear = e9 < e21 and e21 < e50 and e9 < e9_prev and e21 < e21_prev
     # RSI confirma momentum, mas evita entradas já muito esticadas.
     rsi_bull = 52.0 <= rsi_value <= 72.0
     rsi_bear = 28.0 <= rsi_value <= 48.0
@@ -2071,10 +2071,10 @@ def _analyze_breakout_ma_rsi(candles: list[dict]) -> dict:
         "breakout_distance_bps": round(breakout_distance, 2),
         "ema9": round(e9, 8),
         "ema21": round(e21, 8),
-        "ema50": round(e100, 8),
+        "ema50": round(e50, 8),
         "ema_confirmation": "CALL" if ma_bull else "PUT" if ma_bear else "NEUTRO",
-        "ema50_direction": "CALL" if price > e100 and e100 > e100_prev
-                            else "PUT" if price < e100 and e100 < e100_prev else "NEUTRO",
+        "ema50_direction": "CALL" if price > e50 and e50 > e50_prev
+                            else "PUT" if price < e50 and e50 < e50_prev else "NEUTRO",
         "rsi": round(rsi_value, 2),
         "rsi_period": 14,
         "rsi_status": "COMPRA" if rsi_bull else "VENDA" if rsi_bear else "NEUTRO",
