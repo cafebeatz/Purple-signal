@@ -568,12 +568,10 @@ def _select_parallel_strategy_candidate(analysis: dict) -> dict:
                      if value in {"CALL", "PUT"} and value != side]
             if "ema_9_21" in same and len(same) >= 2 and len(same) > len(other):
                 selected, matching, opposing = side, same, other
-                if len(same) == 3:
-                    grade, approved = "A", True
-                    reason = "EMA 9/21/50 alinhada com ADX/DMI e MACD."
-                else:
-                    grade = "B"
-                    reason = "EMA 9/21/50 e uma confirmação independente; aguardando reforço."
+                # Preserva a rota original: EMA 9/21/50 + ADX/DMI ou MACD
+                # já é uma confluência A quando há pelo menos dois módulos alinhados.
+                grade, approved = "A", True
+                reason = "Tendência EMA 9/21/50 confirmada por ADX/DMI ou MACD."
                 break
             if "ema_9_21" in same and not other:
                 selected, matching = side, same
@@ -1300,7 +1298,7 @@ async def _process_delayed_entries(user_id: str, state: dict, session: BrokerSes
         if latest_ts < signal_ts:
             continue
 
-        # Só libera a preparação/envio automático na janela T-20s.
+        # A preparação automática ocorre imediatamente após o sinal; prepare_at já é definido como agora.
         prepare_at = doc.get("prepare_at")
         if prepare_at:
             try:
