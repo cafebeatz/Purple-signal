@@ -2551,8 +2551,29 @@ async def robot_start(
     session = _BROKER_SESSIONS.get(user_id)
     if not session or not session.connected:
         raise HTTPException(status_code=400, detail="A sessão da corretora não está conectada. Reconecte antes de ativar o automático.")
+
+    # Atualiza a lista diretamente na corretora antes de validar o Auto-trade.
+    # A lista recebida durante a conexão pode vir vazia ou ficar desatualizada.
+    try:
+        asset_counts = await refresh_market_assets(session)
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("Falha ao atualizar ativos antes de ativar o Auto-trade")
+        raise HTTPException(
+            status_code=502,
+            detail=f"Não foi possível confirmar os ativos na corretora: {str(exc)[:180]}",
+        )
+
     if not session.assets:
-        raise HTTPException(status_code=409, detail="A corretora não confirmou ativos disponíveis. Atualize os ativos antes de ativar o automático.")
+        raise HTTPException(
+            status_code=409,
+            detail="A corretora respondeu à atualização, mas não confirmou ativos disponíveis. Verifique a conexão e atualize o mercado na corretora.",
+        )
+    logger.info(
+        "Auto-trade: ativos atualizados antes da ativação; total=%s, turbo=%s, digital=%s",
+        asset_counts.get("total", len(session.assets)),
+        sum("turbo" in modes for modes in session.asset_modes.values()),
+        sum("digital" in modes for modes in session.asset_modes.values()),
+    )
     if state.get("risk_halted"):
         raise HTTPException(status_code=423, detail="Robô bloqueado pela proteção diária: " + state["risk_reason"])
 
