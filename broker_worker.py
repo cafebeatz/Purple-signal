@@ -50,56 +50,66 @@ def _patch_hosts(broker: str) -> None:
     stable_mod.IQOptionAPI = PatchedAPI
 
 
-def _open_assets(client) -> list[str]:
-    """Retorna todos os ativos binários/turbo ativos confirmados pela corretora."""
-    data = client.get_all_init_v2() or {}
-    names: set[str] = set()
+def _open_assets(client, broker: str = "iqoption") -> tuple[list[str], dict[str, list[str]]]:
+    """Descobre ativos Binary e Digital separadamente; Turbo não participa do scanner."""
+    modes: dict[str, set[str]] = {}
     rejected = 0
+    data = client.get_all_init_v2() or {}
+    binary_actives = (data.get("binary", {}) or {}).get("actives", {}) or {}
 
-    for kind in ("turbo", "binary"):
-        actives = (data.get(kind, {}) or {}).get("actives", {}) or {}
+    for active in binary_actives.values():
+        if not isinstance(active, dict):
+            rejected += 1
+            continue
+        if not active.get("enabled") or active.get("is_suspended"):
+            continue
+        raw_name = str(active.get("name") or "").strip()
+        candidate = raw_name.split(".", 1)[-1].strip()
+        if not candidate:
+            rejected += 1
+            continue
+        modes.setdefault(candidate, set()).add("binary")
 
-        for active in actives.values():
-            if not isinstance(active, dict):
-                rejected += 1
-                continue
+    digital_count = 0
+    if broker == "iqoption":
+        try:
+            payload = client.get_digital_underlying_list_data() or {}
+            now = time.time()
+            for item in (payload.get("underlying") or []):
+                if not isinstance(item, dict):
+                    rejected += 1
+                    continue
+                candidate = str(item.get("underlying") or "").strip()
+                if not candidate:
+                    rejected += 1
+                    continue
+                is_open = False
+                for window in (item.get("schedule") or []):
+                    try:
+                        opened = float(window.get("open") or 0)
+                        closed = float(window.get("close") or 0)
+                        if opened <= now < closed:
+                            is_open = True
+                            break
+                    except (TypeError, ValueError, AttributeError):
+                        continue
+                if is_open:
+                    modes.setdefault(candidate, set()).add("digital")
+                    digital_count += 1
+        except Exception:
+            logger.exception("Falha ao consultar ativos/agenda Digital; Binary continuará disponível")
 
-            if not active.get("enabled") or active.get("is_suspended"):
-                continue
-
-            raw_name = active.get("name")
-            if not raw_name:
-                rejected += 1
-                continue
-
-            # Divide apenas no primeiro ponto e aceita nomes sem prefixo.
-            raw_name = str(raw_name).strip()
-            candidate = raw_name.split(".", 1)[-1].strip()
-
-            # A lista ACTIVES local pode estar desatualizada; o nome recebido
-            # na resposta oficial de init_v2 é a fonte de disponibilidade.
-            if candidate:
-                names.add(candidate)
-            else:
-                rejected += 1
-
-    result = sorted(names)
+    asset_modes = {name: sorted(values) for name, values in sorted(modes.items())}
+    result = sorted(asset_modes)
     open_count = sum("OTC" not in name.upper() for name in result)
     otc_count = len(result) - open_count
-    crypto_bases = ("BTC", "ETH", "LTC", "XRP", "BCH", "ETC", "DASH", "EOS",
-                    "ADA", "SOL", "DOGE", "DOT", "LINK", "TRX", "XLM", "NEO",
-                    "ZEC", "BNB")
-    crypto_count = sum(
-        str(name).upper().replace("-OTC", "").replace("_", "").replace("/", "").replace("-", "").startswith(crypto_bases)
-        for name in result
-    )
     logger.info(
-        "Ativos retornados pela API: total=%d, mercado_aberto=%d, otc=%d, "
-        "cripto=%d (incluídos nos grupos originais), nomes_nao_reconhecidos=%d",
-        len(result), open_count, otc_count, crypto_count, rejected
+        "Ativos confirmados: total=%d, binary=%d, digital_abertos=%d, "
+        "mercado_aberto=%d, otc=%d, entradas_rejeitadas=%d",
+        len(result), sum("binary" in values for values in asset_modes.values()),
+        digital_count, open_count, otc_count, rejected,
     )
-    return result
-
+    return result, asset_modes
 
 def _asset_groups(assets: list[str]) -> dict[str, list[str]]:
     """Categorias exclusivas: OTC, cripto e demais ativos de mercado aberto."""
@@ -186,10 +196,12 @@ def worker_main(conn, broker: str, email: str, password: str, account_type: str)
         stage = "carregamento dos ativos"
         started = time.monotonic()
         active_asset_names = []
+        active_asset_modes = {}
         try:
-            logger.info("Iniciando carregamento dos ativos")
-            info["assets"] = _open_assets(client)
+            logger.info("Iniciando carregamento dos ativos Binary + Digital")
+            info["assets"], active_asset_modes = _open_assets(client, broker)
             active_asset_names = list(info["assets"])
+            info["asset_modes"] = active_asset_modes
             info["assets_by_market"] = _asset_groups(info["assets"])
             _log_stage(
                 "Carregamento dos ativos concluído; "
@@ -229,11 +241,12 @@ def worker_main(conn, broker: str, email: str, password: str, account_type: str)
                 logger.info("Comando de encerramento recebido")
                 break
             if op == "refresh_assets":
-                refreshed_assets = _open_assets(client)
+                refreshed_assets, refreshed_modes = _open_assets(client, broker)
                 if refreshed_assets:
                     active_asset_names = list(dict.fromkeys(refreshed_assets))
+                    active_asset_modes = refreshed_modes
                     assets_by_market = _asset_groups(active_asset_names)
-                    conn.send({"ok": True, "assets": active_asset_names, "assets_by_market": assets_by_market})
+                    conn.send({"ok": True, "assets": active_asset_names, "asset_modes": active_asset_modes, "assets_by_market": assets_by_market})
                     logger.info("Lista atualizada: total=%d, mercado_aberto=%d, OTC=%d, cripto=%d",
                                 len(active_asset_names), len(assets_by_market["open"]),
                                 len(assets_by_market["otc"]), len(assets_by_market["crypto"]))
@@ -292,12 +305,23 @@ def worker_main(conn, broker: str, email: str, password: str, account_type: str)
                 action = str(cmd.get("action") or "").strip().lower()
                 amount = float(cmd.get("amount") or 0)
                 minutes = int(cmd.get("minutes") or 0)
+                option_type = str(cmd.get("option_type") or "binary").strip().lower()
                 logger.info(
-                    "BUY recebido broker=%s conta=%s ativo=%s direcao=%s valor=%.2f expiração=%s ativo_confirmado=%s",
-                    broker, account_type, asset, action, amount, minutes, asset in active_asset_names,
+                    "BUY recebido broker=%s conta=%s modalidade=%s ativo=%s direcao=%s valor=%.2f expiração=%s ativo_confirmado=%s",
+                    broker, account_type, option_type, asset, action, amount, minutes,
+                    option_type in active_asset_modes.get(asset, []),
                 )
                 if asset not in active_asset_names:
                     conn.send({"ok": False, "error": f"Ativo '{asset}' não está na lista ativa recebida da corretora."})
+                    continue
+                if option_type not in {"binary", "digital"}:
+                    conn.send({"ok": False, "error": f"Modalidade inválida: '{option_type}'. Use binary/digital."})
+                    continue
+                if option_type not in active_asset_modes.get(asset, []):
+                    conn.send({"ok": False, "error": f"Ativo '{asset}' não está confirmado na modalidade {option_type.upper()}."})
+                    continue
+                if option_type == "digital" and broker != "iqoption":
+                    conn.send({"ok": False, "error": "A modalidade Digital está habilitada somente para IQ Option."})
                     continue
                 if action not in {"call", "put"}:
                     conn.send({"ok": False, "error": f"Direção inválida para IQ Option API: '{action}'. Use call/put."})
@@ -309,7 +333,10 @@ def worker_main(conn, broker: str, email: str, password: str, account_type: str)
                     conn.send({"ok": False, "error": f"Expiração não suportada pela integração: {minutes} minuto(s)."})
                     continue
                 try:
-                    ok, order_id = client.buy(amount, asset, action, minutes)
+                    if option_type == "digital":
+                        ok, order_id = client.buy_digital_spot(asset, amount, action, minutes)
+                    else:
+                        ok, order_id = client.buy(amount, asset, action, minutes)
                     elapsed = time.monotonic() - started
                     if ok and order_id not in (None, "", False):
                         logger.info("BUY aceito pela corretora ativo=%s order_id=%s tempo=%.2fs", asset, order_id, elapsed)
@@ -329,15 +356,31 @@ def worker_main(conn, broker: str, email: str, password: str, account_type: str)
                         "trace": traceback.format_exc()[-1200:],
                     })
             elif op == "check":
-                closed = client.api.socket_option_closed.get(cmd["order_id"])
-                if not closed:
-                    conn.send({"ok": True, "done": False})
+                option_type = str(cmd.get("option_type") or "binary").strip().lower()
+                if option_type == "digital":
+                    order_state = client.get_async_order(int(cmd["order_id"])) or {}
+                    event = order_state.get("position-changed") or {}
+                    message = event.get("msg") or {}
+                    if str(message.get("status") or "").lower() != "closed":
+                        conn.send({"ok": True, "done": False})
+                    else:
+                        close_reason = str(message.get("close_reason") or "").lower()
+                        if close_reason == "expired":
+                            profit = float(message.get("close_profit") or 0) - float(message.get("invest") or 0)
+                        else:
+                            profit = float(message.get("pnl_realized") or 0)
+                        win = "win" if profit > 0 else ("loose" if profit < 0 else "equal")
+                        conn.send({"ok": True, "done": True, "win": win, "profit": round(profit, 2)})
                 else:
-                    m = closed["msg"]
-                    win = m.get("win")
-                    profit = 0.0 if win == "equal" else (
-                        -float(m.get("sum", 0)) if win == "loose" else float(m.get("win_amount", 0)) - float(m.get("sum", 0)))
-                    conn.send({"ok": True, "done": True, "win": win, "profit": round(profit, 2)})
+                    closed = client.api.socket_option_closed.get(cmd["order_id"])
+                    if not closed:
+                        conn.send({"ok": True, "done": False})
+                    else:
+                        m = closed["msg"]
+                        win = m.get("win")
+                        profit = 0.0 if win == "equal" else (
+                            -float(m.get("sum", 0)) if win == "loose" else float(m.get("win_amount", 0)) - float(m.get("sum", 0)))
+                        conn.send({"ok": True, "done": True, "win": win, "profit": round(profit, 2)})
             else:
                 conn.send({"ok": False, "error": f"op desconhecida {op}"})
         except Exception as e:  # noqa: BLE001
