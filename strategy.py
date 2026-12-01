@@ -2912,7 +2912,7 @@ def _independent_strategy_modules(df: pd.DataFrame) -> dict:
         "adx_dmi": dict(neutral),
         "macd": dict(neutral),
     }
-    if len(df) < 102:
+    if len(df) < 100:
         return modules
 
     close, high, low, opn = df.close, df.high, df.low, df.open
@@ -3042,7 +3042,8 @@ def analyze_candles(candles: list[dict]) -> dict:
         "strategy_version": "V7_PARALLEL_MODULES_OBSERVATION",
         "primary_strategy": "PARALLEL_INDEPENDENT_STRATEGIES",
         "strategy_modules": modules,
-        "strategy_modules_mode": "OBSERVATION",
+        "strategy_modules_mode": "AUTO_SELECTOR_CONNECTED",
+        "strategy_modules_auto_connected": True,
         "strategy_modules_active": active,
         "strategy_modules_active_count": len(active),
         "strategy_modules_call_count": sum(modules[name]["direction"] == "CALL" for name in active),
