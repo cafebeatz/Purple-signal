@@ -925,7 +925,7 @@ def analyze_candles(candles: list[dict]) -> dict:
                 entry_context_warnings.append("REVERSAO_CONTRA_TENDENCIA")
             if ema50_direction != direction:
                 brain_score -= 5
-                entry_context_warnings.append("EMA100_CONTRARIA_A_REVERSAO")
+                entry_context_warnings.append("EMA50_CONTRARIA_A_REVERSAO")
             if flow * direction_sign <= -0.35:
                 entry_filter_reasons.append("FLUXO_FORTE_CONTRA_REVERSAO")
         else:
@@ -934,7 +934,7 @@ def analyze_candles(candles: list[dict]) -> dict:
                 entry_context_warnings.append("TENDENCIA_DIVERGENTE_PENALIZADA")
             if ema50_direction != direction:
                 brain_score -= 5
-                entry_context_warnings.append("EMA100_DIVERGENTE_PENALIZADA")
+                entry_context_warnings.append("EMA50_DIVERGENTE_PENALIZADA")
             aligned_flow_pressure = flow * direction_sign
             if aligned_flow_pressure <= -0.20:
                 brain_score -= 10
@@ -2592,7 +2592,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
                 entry_context_warnings.append("REVERSAO_CONTRA_TENDENCIA")
             if ema50_direction != direction:
                 brain_score -= 5
-                entry_context_warnings.append("EMA100_CONTRARIA_A_REVERSAO")
+                entry_context_warnings.append("EMA50_CONTRARIA_A_REVERSAO")
             if flow * direction_sign <= -0.35:
                 brain_score -= 8
                 entry_context_warnings.append("FLUXO_CONTRARIO_A_REVERSAO_PENALIZADO")
@@ -2602,7 +2602,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
                 entry_context_warnings.append("TENDENCIA_DIVERGENTE_PENALIZADA")
             if ema50_direction != direction:
                 brain_score -= 5
-                entry_context_warnings.append("EMA100_DIVERGENTE_PENALIZADA")
+                entry_context_warnings.append("EMA50_DIVERGENTE_PENALIZADA")
             aligned_flow_pressure = flow * direction_sign
             if aligned_flow_pressure <= -0.20:
                 brain_score -= 10
