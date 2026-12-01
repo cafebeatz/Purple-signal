@@ -2900,27 +2900,159 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
 
 
 
-def analyze_candles(candles: list[dict]) -> dict:
-    """Estratégia principal: rompimento, pullback e retorno à EMA 21.
 
-    As EMAs e o MACD são confirmações, não filtros obrigatórios de tendência
-    para definir o lado. A análise legada consolidada identifica o contexto,
-    inclui fluxo/estrutura/rompimentos e os setups de pullback e reversão à
-    média; os filtros clássicos continuam validando a entrada.
-    """
+def _independent_strategy_modules(df: pd.DataFrame) -> dict:
+    """Calcula setups independentes em paralelo, inicialmente em modo observação."""
+    neutral = {"direction": "NEUTRO", "active": False}
+    modules = {
+        "liquidity_sweep_rsi_kdj": dict(neutral),
+        "order_block_fvg": dict(neutral),
+        "bos": dict(neutral),
+        "ema_9_21": dict(neutral),
+        "adx_dmi": dict(neutral),
+        "macd": dict(neutral),
+    }
+    if len(df) < 102:
+        return modules
+
+    close, high, low, opn = df.close, df.high, df.low, df.open
+    rsi_series = rsi(close, 14)
+    _, _, j_series = kdj_custom(high, low, close, 21)
+    ema9_series, ema21_series = ema(close, 9), ema(close, 21)
+    adx_series, plus_di, minus_di, atr_series = _adx(high, low, close, 14)
+    macd_line, macd_signal, macd_hist = macd(close)
+    atr_value = float(atr_series.iloc[-1]) if pd.notna(atr_series.iloc[-1]) else 0.0
+    structure = _advanced_structure_v5(df, atr_value)
+
+    rsi_now, rsi_prev = float(rsi_series.iloc[-1]), float(rsi_series.iloc[-2])
+    j_now, j_prev = float(j_series.iloc[-1]), float(j_series.iloc[-2])
+    rsi_up, rsi_down = rsi_now > rsi_prev, rsi_now < rsi_prev
+    j_up, j_down = j_now > j_prev, j_now < j_prev
+    recent_rsi = rsi_series.tail(6)
+    call_exhaustion = float(recent_rsi.min()) <= 10.0
+    put_exhaustion = float(recent_rsi.max()) >= 90.0
+    sweep_side = structure["liquidity_sweep_direction"]
+    reversal_side = "NEUTRO"
+    if sweep_side == "CALL" and call_exhaustion and rsi_up and j_up:
+        reversal_side = "CALL"
+    elif sweep_side == "PUT" and put_exhaustion and rsi_down and j_down:
+        reversal_side = "PUT"
+    modules["liquidity_sweep_rsi_kdj"] = {
+        "direction": reversal_side, "active": reversal_side != "NEUTRO",
+        "liquidity_sweep": structure["liquidity_sweep"],
+        "rsi": round(rsi_now, 2),
+        "rsi_direction": "UP" if rsi_up else "DOWN" if rsi_down else "FLAT",
+        "rsi_exhaustion_call": bool(call_exhaustion),
+        "rsi_exhaustion_put": bool(put_exhaustion),
+        "kdj_j": round(j_now, 2),
+        "j_direction": "UP" if j_up else "DOWN" if j_down else "FLAT",
+    }
+
+    ob_side, fvg_side = structure["order_block_direction"], structure["fvg_direction"]
+    ob_low, ob_high = float(structure["order_block_low"]), float(structure["order_block_high"])
+    fvg_low, fvg_high = float(structure["fvg_low"]), float(structure["fvg_high"])
+    same_side = ob_side == fvg_side and ob_side in ("CALL", "PUT")
+    zone_gap = max(0.0, max(ob_low, fvg_low) - min(ob_high, fvg_high))
+    zones_near = bool(atr_value > 0 and zone_gap <= atr_value * 0.35)
+    retest = bool(same_side and float(low.iloc[-1]) <= max(ob_high, fvg_high)
+                  and float(high.iloc[-1]) >= min(ob_low, fvg_low))
+    bullish_reaction = float(close.iloc[-1]) > float(opn.iloc[-1])
+    bearish_reaction = float(close.iloc[-1]) < float(opn.iloc[-1])
+    ob_fvg_side = "NEUTRO"
+    if same_side and zones_near and retest:
+        if ob_side == "CALL" and bullish_reaction:
+            ob_fvg_side = "CALL"
+        elif ob_side == "PUT" and bearish_reaction:
+            ob_fvg_side = "PUT"
+    modules["order_block_fvg"] = {
+        "direction": ob_fvg_side, "active": ob_fvg_side != "NEUTRO",
+        "order_block": structure["order_block"], "fvg": structure["fvg"],
+        "zones_near": zones_near, "retest": retest,
+    }
+
+    candle_range = max(float(high.iloc[-1]) - float(low.iloc[-1]), 1e-12)
+    body_ratio = abs(float(close.iloc[-1]) - float(opn.iloc[-1])) / candle_range
+    bos_side = structure["smc_structure_direction"]
+    impulse = bool(atr_value > 0 and candle_range >= atr_value * 1.10 and body_ratio >= 0.55)
+    bos_signal = bos_side if impulse and structure["bos_choch"].endswith("_BOS") else "NEUTRO"
+    modules["bos"] = {
+        "direction": bos_signal, "active": bos_signal != "NEUTRO",
+        "structure": structure["bos_choch"], "impulse": impulse,
+        "body_ratio": round(body_ratio, 3),
+    }
+
+    e9_now, e21_now = float(ema9_series.iloc[-1]), float(ema21_series.iloc[-1])
+    e9_prev, e21_prev = float(ema9_series.iloc[-2]), float(ema21_series.iloc[-2])
+    ema_side = "CALL" if e9_now > e21_now and e9_now > e9_prev and e21_now >= e21_prev else (
+        "PUT" if e9_now < e21_now and e9_now < e9_prev and e21_now <= e21_prev else "NEUTRO"
+    )
+    modules["ema_9_21"] = {
+        "direction": ema_side, "active": ema_side != "NEUTRO",
+        "ema9": round(e9_now, 8), "ema21": round(e21_now, 8),
+    }
+
+    adx_now = float(adx_series.iloc[-1]) if pd.notna(adx_series.iloc[-1]) else 0.0
+    plus_now = float(plus_di.iloc[-1]) if pd.notna(plus_di.iloc[-1]) else 0.0
+    minus_now = float(minus_di.iloc[-1]) if pd.notna(minus_di.iloc[-1]) else 0.0
+    adx_side = "CALL" if adx_now >= 20 and plus_now > minus_now else (
+        "PUT" if adx_now >= 20 and minus_now > plus_now else "NEUTRO"
+    )
+    modules["adx_dmi"] = {
+        "direction": adx_side, "active": adx_side != "NEUTRO",
+        "adx": round(adx_now, 2), "di_plus": round(plus_now, 2),
+        "di_minus": round(minus_now, 2), "strength_threshold": 20,
+    }
+
+    line_now, line_prev = float(macd_line.iloc[-1]), float(macd_line.iloc[-2])
+    signal_now = float(macd_signal.iloc[-1])
+    hist_now, hist_prev = float(macd_hist.iloc[-1]), float(macd_hist.iloc[-2])
+    macd_side = "CALL" if line_now > signal_now and hist_now > hist_prev else (
+        "PUT" if line_now < signal_now and hist_now < hist_prev else "NEUTRO"
+    )
+    modules["macd"] = {
+        "direction": macd_side, "active": macd_side != "NEUTRO",
+        "line": round(line_now, 8), "signal": round(signal_now, 8),
+        "histogram": round(hist_now, 8),
+    }
+    return modules
+
+
+def analyze_candles(candles: list[dict]) -> dict:
+    """Motor legado preservado + seis estratégias independentes em observação."""
     result = _analyze_legacy_filters(candles)
     if not result.get("ready"):
         return result
 
-    indicators = dict(result.get("indicators") or {})
-    indicators["strategy_version"] = "V6_SOFT_STRENGTH_SCORING"
-    indicators["primary_strategy"] = "FLOW_CONTEXT_WITH_EMA_SPREAD_AND_CANDLE_STRENGTH"
-    indicators["soft_strength_scoring_active"] = True
-    indicators["ema_is_confirmation_not_direction_gate"] = False
-    indicators["macd_is_entry_confirmation"] = False
-    indicators["legacy_filters_active"] = True
-    indicators["entry_filter_reasons"] = list(
-        indicators.get("entry_filter_reasons") or []
+    df = pd.DataFrame(candles).copy()
+    for col in ("open", "high", "low", "close"):
+        df[col] = pd.to_numeric(df[col], errors="coerce")
+    if "volume" not in df:
+        df["volume"] = 0.0
+    df["volume"] = pd.to_numeric(df["volume"], errors="coerce").fillna(0.0).clip(lower=0.0)
+    df = df.dropna(subset=["open", "high", "low", "close"]).reset_index(drop=True)
+    valid = (df.high >= df[["open", "close", "low"]].max(axis=1)) & (
+        df.low <= df[["open", "close", "high"]].min(axis=1)
     )
+    df = df.loc[valid].reset_index(drop=True)
+
+    modules = _independent_strategy_modules(df)
+    active = [name for name, data in modules.items() if data.get("active")]
+    indicators = dict(result.get("indicators") or {})
+    indicators.update({
+        "strategy_version": "V7_PARALLEL_MODULES_OBSERVATION",
+        "primary_strategy": "PARALLEL_INDEPENDENT_STRATEGIES",
+        "strategy_modules": modules,
+        "strategy_modules_mode": "OBSERVATION",
+        "strategy_modules_active": active,
+        "strategy_modules_active_count": len(active),
+        "strategy_modules_call_count": sum(modules[name]["direction"] == "CALL" for name in active),
+        "strategy_modules_put_count": sum(modules[name]["direction"] == "PUT" for name in active),
+        "macd_is_entry_confirmation": False,
+        "adx_dmi_is_global_gate": False,
+        "rsi_exhaustion_upper": 90,
+        "rsi_exhaustion_lower": 10,
+        "kdj_direction_source": "J_SLOPE",
+    })
     result["indicators"] = indicators
     return result
+
