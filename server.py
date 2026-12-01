@@ -367,6 +367,10 @@ def _session_out(session: BrokerSession) -> dict:
         "currency": session.currency,
         "message": session.message,
         "assets_count": len(session.assets),
+        "asset_mode_counts": {
+            "binary": sum("binary" in modes for modes in session.asset_modes.values()),
+            "digital": sum("digital" in modes for modes in session.asset_modes.values()),
+        },
         "asset_counts": {
             "open": len(session.market_assets.get("open", [])),
             "otc": len(session.market_assets.get("otc", [])),
@@ -774,6 +778,7 @@ def _signal_doc(
         "session_id": state["session_id"],
         "session_started_at": state["session_started_at"],
         "asset": best["asset"],
+        "option_type": str(best.get("option_type") or "binary").lower(),
         "market_type": best.get("market_type") or market_type_for_asset(best["asset"]),
         "direction": best["direction"],
         "confidence": best["confidence"],
@@ -1148,6 +1153,11 @@ async def _auto_trade_locked(
         state["message"] = "Ordem bloqueada: ativo não confirmado na lista da corretora."
         _mark_order_blocked(doc, "ATIVO_NAO_CONFIRMADO", state["message"])
         return False
+    option_type = str(doc.get("option_type") or "binary").strip().lower()
+    if option_type not in session.asset_modes.get(doc.get("asset"), ["binary"]):
+        state["message"] = f"Ordem bloqueada: ativo não confirmado na modalidade {option_type.upper()}."
+        _mark_order_blocked(doc, "MODALIDADE_NAO_CONFIRMADA", state["message"])
+        return False
     expected_market = market_type_for_asset(doc.get("asset", ""))
     if doc.get("market_type", expected_market) != expected_market:
         state["message"] = "Ordem bloqueada: identificação do mercado não corresponde ao ativo."
@@ -1170,9 +1180,11 @@ async def _auto_trade_locked(
             doc["direction"],
             amount,
             doc["timeframe"],
+            option_type=option_type,
         )
         doc["trade"] = {
             "order_id": order_id,
+            "option_type": option_type,
             "amount": amount,
             "status": "ABERTA",
             "profit": None,
@@ -1616,7 +1628,10 @@ async def _settle_pending(user_id: str, session: BrokerSession) -> None:
             continue
 
         if trade.get("order_id") and not sig.get("simulated"):
-            result_data = await check_trade(session, trade["order_id"])
+            result_data = await check_trade(
+                session, trade["order_id"],
+                trade.get("option_type") or sig.get("option_type") or "binary",
+            )
             if not result_data.get("done"):
                 if safe_release_at is None or now < safe_release_at:
                     continue
@@ -1933,9 +1948,13 @@ async def _scan_loop(user_id: str) -> None:
                                 },
                                 **analysis,
                             }
-                            ranking_results.append(item)
-                            if is_candidate:
-                                signal_results.append(item)
+                            # Uma análise de candles alimenta as modalidades disponíveis
+                            # para o ativo; cada candidato mantém sua própria rota de execução.
+                            for option_type in session.asset_modes.get(asset, ["binary"]):
+                                mode_item = {**item, "option_type": option_type}
+                                ranking_results.append(mode_item)
+                                if is_candidate:
+                                    signal_results.append(mode_item)
 
 
                     progress["analyzed"] += 1
@@ -1964,6 +1983,7 @@ async def _scan_loop(user_id: str) -> None:
             ranking_results.sort(
                 key=lambda item: (
                     bool(item.get("entry_confirmed")),
+                    item.get("option_type") == ("digital" if (int(item.get("candle_ts") or 0) // 60) % 2 else "binary"),
                     bool(item.get("signal_ready")),
                     float(item.get("scanner_score") or 0),
                     float(item.get("learning_score", item.get("confidence") or 0)),
@@ -1975,6 +1995,7 @@ async def _scan_loop(user_id: str) -> None:
             signal_results.sort(
                 key=lambda item: (
                     bool(item.get("entry_confirmed")),
+                    item.get("option_type") == ("digital" if (int(item.get("candle_ts") or 0) // 60) % 2 else "binary"),
                     float(item.get("confidence") or 0) >= float(state.get("min_confidence") or 0),
                     float(item.get("scanner_score") or 0),
                     float(item.get("learning_score", item.get("confidence") or 0)),
@@ -1987,6 +2008,7 @@ async def _scan_loop(user_id: str) -> None:
                 ranking_results,
                 key=lambda item: (
                     bool(item.get("entry_confirmed")),
+                    item.get("option_type") == ("digital" if (int(item.get("candle_ts") or 0) // 60) % 2 else "binary"),
                     bool(item.get("signal_ready")),
                     float(item.get("scanner_score") or 0),
                     float(item.get("learning_score", item.get("confidence") or 0)),
@@ -2000,12 +2022,14 @@ async def _scan_loop(user_id: str) -> None:
 
             best = state["best"]
             if best and bool(best.get("entry_confirmed")) and float(best.get("confidence") or 0) >= state["min_confidence"]:
-                last_candle = state["last_signal_candle"].get(best["asset"])
+                signal_key = f"{best['asset']}:{best.get('option_type') or 'binary'}"
+                last_candle = state["last_signal_candle"].get(signal_key)
                 same = await db.signals.find_one(
                     {
                         "user_id": user_id,
                         "session_id": state["session_id"],
                         "asset": best["asset"],
+                        "option_type": best.get("option_type") or "binary",
                         "candle_ts": best["candle_ts"],
                     },
                     {"_id": 1},
@@ -2013,26 +2037,26 @@ async def _scan_loop(user_id: str) -> None:
 
                 if last_candle != best["candle_ts"] and not same:
                     doc = _signal_doc(user_id, best, tf, session, state)
-                    state["last_signal_candle"][best["asset"]] = best["candle_ts"]
+                    state["last_signal_candle"][signal_key] = best["candle_ts"]
 
                     await db.signals.insert_one(doc)
 
                     # O sinal aparece imediatamente; o automático revalida e envia
                     # na mesma iteração do scanner, sem aguardar janela T-20s/T-60s.
                     state["message"] = (
-                        f"Sinal identificado {tf}: {best['asset']} "
-                        f"{best['direction']} ({best['confidence']}%) — preparando entrada."
+                        f"Sinal identificado {tf} {str(best.get('option_type') or 'binary').upper()}: "
+                        f"{best['asset']} {best['direction']} ({best['confidence']}%) — preparando entrada."
                     )
 
             elif best and bool(best.get("entry_confirmed")):
                 state["message"] = (
-                    f"Sinal {best['direction']} identificado em {best['asset']} "
+                    f"Sinal {best['direction']} {str(best.get('option_type') or 'binary').upper()} identificado em {best['asset']} "
                     f"({best['confidence']}%), abaixo da confiança mínima de {state['min_confidence']}%. "
                     "O candidato permanece no ranking; nenhum registro de ordem foi criado."
                 )
             elif best:
                 state["message"] = (
-                    f"Candidato {best['direction']} em formação: {best['asset']} "
+                    f"Candidato {best['direction']} {str(best.get('option_type') or 'binary').upper()} em formação: {best['asset']} "
                     f"({best['confidence']}%). Aguardando confirmação técnica final; nenhuma ordem foi autorizada."
                 )
             elif not signal_results:
