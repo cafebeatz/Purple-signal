@@ -2874,9 +2874,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         "CALL": {
             "flow_setup": bool(flow_call),
             "reversal_setup": bool(reversal_call or reversal_alert_direction == "CALL"),
-            "ema9_20": bool(ma_bull),
             "rsi": bool(rsi_bull), "kdj": bool(kdj_bull),
-            "ema100": ema100_direction == "CALL",
             "trend": trend_direction == "CALL",
             "flow_pressure": flow_direction == "CALL" or flow >= 0.08,
             "structure": market_structure["direction"] == "CALL",
@@ -2886,9 +2884,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         "PUT": {
             "flow_setup": bool(flow_put),
             "reversal_setup": bool(reversal_put or reversal_alert_direction == "PUT"),
-            "ema9_20": bool(ma_bear),
             "rsi": bool(rsi_bear), "kdj": bool(kdj_bear),
-            "ema100": ema100_direction == "PUT",
             "trend": trend_direction == "PUT",
             "flow_pressure": flow_direction == "PUT" or flow <= -0.08,
             "structure": market_structure["direction"] == "PUT",
@@ -2897,8 +2893,8 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         },
     }
     candidate_weights = {
-        "flow_setup": 2, "reversal_setup": 2, "ema9_20": 2,
-        "rsi": 1, "kdj": 1, "ema100": 1, "trend": 2,
+        "flow_setup": 2, "reversal_setup": 2,
+        "rsi": 1, "kdj": 1, "trend": 2,
         "flow_pressure": 2, "structure": 2, "candle_pressure": 1,
         "pullback": 1,
     }
@@ -3032,8 +3028,22 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     entry_filter_reasons = [] if direction in ("CALL", "PUT") else [
         "AGUARDANDO_EXTREMO_KDJ_RSI_CRUZAMENTO_E_CONFIRMACAO"
     ]
+    ema_confirmation_passed = bool(
+        ma_bull if direction == "CALL"
+        else ma_bear if direction == "PUT"
+        else False
+    )
+    # Recalcula a nota sem pontuação de médias móveis na varredura.
+    # Médias entram somente como confirmação complementar (bônus pequeno).
     if direction in ("CALL", "PUT"):
-        brain_score = max(brain_score, 65)
+        brain_score = min(
+            90,
+            55 + min(20, int(flow_strength // 5))
+            + (8 if adx_value >= 20 else 4 if adx_value >= 16 else 0)
+            + (3 if ema_confirmation_passed else 0)
+        )
+    else:
+        brain_score = 0
     candidate_direction = direction
     final_confirmation_status = "NOT_REQUIRED"
     final_confirmation_reason = "SEM_FORCA_CONTRARIA_RELEVANTE"
@@ -3201,11 +3211,8 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         "ema20": round(ma20_value, 6),
         "ema100": round(ma100_value, 6),
         "ema_confirmation": ema_direction,
-        "ema_confirmation_passed": bool(
-            ma_bull if candidate_direction == "CALL"
-            else ma_bear if candidate_direction == "PUT"
-            else False
-        ),
+        "ema_confirmation_passed": bool(ema_confirmation_passed),
+        "ema_confirmation_role": "COMPLEMENTAR_NAO_BLOQUEANTE",
         "ema100_direction": ema100_direction,
         "ema100_filter": ema100_direction,
         "kdj_k": round(k_now, 2),
