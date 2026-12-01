@@ -1983,23 +1983,23 @@ async def _scan_loop(user_id: str) -> None:
             ranking_results.sort(
                 key=lambda item: (
                     bool(item.get("entry_confirmed")),
-                    item.get("option_type") == ("digital" if (int(item.get("candle_ts") or 0) // 60) % 2 else "binary"),
                     bool(item.get("signal_ready")),
                     float(item.get("scanner_score") or 0),
                     float(item.get("learning_score", item.get("confidence") or 0)),
                     float(item.get("confidence") or 0),
                     int(item.get("candle_ts") or 0),
+                    item.get("option_type") == ("digital" if (int(item.get("candle_ts") or 0) // 60) % 2 else "binary"),
                 ),
                 reverse=True,
             )
             signal_results.sort(
                 key=lambda item: (
                     bool(item.get("entry_confirmed")),
-                    item.get("option_type") == ("digital" if (int(item.get("candle_ts") or 0) // 60) % 2 else "binary"),
                     float(item.get("confidence") or 0) >= float(state.get("min_confidence") or 0),
                     float(item.get("scanner_score") or 0),
                     float(item.get("learning_score", item.get("confidence") or 0)),
                     float(item.get("confidence") or 0),
+                    item.get("option_type") == ("digital" if (int(item.get("candle_ts") or 0) // 60) % 2 else "binary"),
                 ),
                 reverse=True,
             )
@@ -2008,12 +2008,12 @@ async def _scan_loop(user_id: str) -> None:
                 ranking_results,
                 key=lambda item: (
                     bool(item.get("entry_confirmed")),
-                    item.get("option_type") == ("digital" if (int(item.get("candle_ts") or 0) // 60) % 2 else "binary"),
                     bool(item.get("signal_ready")),
                     float(item.get("scanner_score") or 0),
                     float(item.get("learning_score", item.get("confidence") or 0)),
                     float(item.get("confidence") or 0),
                     int(item.get("candle_ts") or 0),
+                    item.get("option_type") == ("digital" if (int(item.get("candle_ts") or 0) // 60) % 2 else "binary"),
                 ),
                 reverse=True,
             )
