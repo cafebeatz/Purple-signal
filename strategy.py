@@ -2424,11 +2424,24 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     kdj_prior_slope_bullish = bool(
         k_previous > k_before_previous and d_previous > d_before_previous
     )
+    # Regra direta RSI + KDJ:
+    # Compra: RSI em inclinação positiva e J cruza K de baixo para cima.
+    # Venda: RSI em inclinação negativa e J permanece abaixo de K e D.
+    # Filtros anti-extremo evitam comprar sobrecomprado ou vender sobrevendido.
+    j_crosses_up_k = bool(j_previous <= k_previous and j_now > k_now)
+    rsi_kdj_buy_overbought_block = bool(
+        rsi_value >= 70.0 or (k_now >= 80.0 and d_now >= 80.0)
+    )
+    rsi_kdj_sell_oversold_block = bool(
+        rsi_value <= 30.0 or (k_now <= 20.0 and d_now <= 20.0)
+    )
     rsi_kdj_bullish_alignment = bool(
-        rsi_rising and j_crosses_up_kd and kdj_prior_slope_bearish
+        rsi_rising and j_crosses_up_k and not rsi_kdj_buy_overbought_block
     )
     rsi_kdj_bearish_alignment = bool(
-        rsi_falling and j_crosses_down_kd and kdj_prior_slope_bullish
+        rsi_falling
+        and j_now < k_now and j_now < d_now
+        and not rsi_kdj_sell_oversold_block
     )
     rsi_kdj_j_priority = bool(
         rsi_kdj_bullish_alignment or rsi_kdj_bearish_alignment
@@ -3156,6 +3169,11 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         "early_rsi_kdj_reversal_put": bool(rsi_kdj_bearish_alignment),
         "rsi_kdj_j_cross_priority": bool(rsi_kdj_j_priority),
         "kdj_j_cross_up_k_and_d": bool(j_crosses_up_kd),
+        "kdj_j_cross_up_k": bool(j_crosses_up_k),
+        "rsi_kdj_buy_overbought_block": bool(rsi_kdj_buy_overbought_block),
+        "rsi_kdj_sell_oversold_block": bool(rsi_kdj_sell_oversold_block),
+        "rsi_kdj_buy_filter_levels": {"rsi_max": 70, "kdj_kd_max": 80},
+        "rsi_kdj_sell_filter_levels": {"rsi_min": 30, "kdj_kd_min": 20},
         "kdj_j_cross_down_k_and_d": bool(j_crosses_down_kd),
         "rsi_extreme_call_trigger": bool(rsi_extreme_call_trigger),
         "rsi_extreme_put_trigger": bool(rsi_extreme_put_trigger),
@@ -3288,7 +3306,7 @@ def analyze_candles(candles: list[dict]) -> dict:
         return result
 
     indicators = dict(result.get("indicators") or {})
-    indicators["strategy_version"] = "V13_RSI_KDJ_EARLY_REVERSAL_EMA20_PULLBACK_RSI50_REJECTION"
+    indicators["strategy_version"] = "V14_RSI_SLOPE_KDJ_JK_CROSS_EXTREME_FILTERS"
     indicators["candidate_discovery_active"] = True
     indicators["entry_authorization_separate"] = True
     indicators["primary_strategy"] = "FLOW_CONTEXT_WITH_EMA_SPREAD_AND_CANDLE_STRENGTH"
