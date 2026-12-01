@@ -716,17 +716,14 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
     if(!ind||typeof ind!=='object'||!Object.keys(ind).length){root.innerHTML='<div class="ps-indicator-empty">A API ainda não retornou indicadores para este sinal. Nenhum valor será estimado no painel.</div>';return}
     const n=(v,d=2)=>v===undefined||v===null||v===''?'—':fmt(Number(v),d);
     const trend=String(ind.ma_status||'SEM DADO').toUpperCase();
-    const macdStatus=String(ind.macd_status||'SEM DADO').replaceAll('_',' ');
     const rsiStatus=String(ind.rsi_status||'SEM DADO').replaceAll('_',' ');
     const flowDir=String(ind.flow_direction||ind.flow_status||'NÃO RETORNADO').replaceAll('_',' ');
     const cards=[];
     cards.push(indicatorCard('MA 9',n(ind.ma9,5),`MA21 ${n(ind.ma21,5)} · ${trend}`,Number(ind.ma9)>Number(ind.ma21)?'up':Number(ind.ma9)<Number(ind.ma21)?'down':'neutral'));
-    cards.push(indicatorCard('MACD',n(ind.macd,6),`${macdStatus} · Sinal ${n(ind.macd_signal,6)}`,Number(ind.macd)>Number(ind.macd_signal)?'up':Number(ind.macd)<Number(ind.macd_signal)?'down':'neutral'));
     cards.push(indicatorCard('RSI 14',n(ind.rsi,2),rsiStatus,Number(ind.rsi)>50?'up':Number(ind.rsi)<50?'down':'neutral'));
     cards.push(indicatorCard('DMI · DI+',n(ind.di_plus,2),`DI− ${n(ind.di_minus,2)} · ${String(ind.dmi_status||'SEM DADO').replaceAll('_',' ')}`,Number(ind.di_plus)>Number(ind.di_minus)?'up':Number(ind.di_plus)<Number(ind.di_minus)?'down':'neutral'));
     const flowValue=ind.flow_strength!==undefined?n(ind.flow_strength,2):ind.flow_pressure!==undefined?n(ind.flow_pressure,2):'—';
     cards.push(indicatorCard('FLUXO ESTIMADO',flowValue,flowDir,normalizeDirection(ind.flow_direction)==='CALL'?'up':normalizeDirection(ind.flow_direction)==='PUT'?'down':'neutral'));
-    cards.push(indicatorCard('MACD HIST.',n(ind.macd_hist,6),`Cruzamento: ${String(ind.macd_cross||'—').replaceAll('_',' ')}`,Number(ind.macd_hist)>0?'up':Number(ind.macd_hist)<0?'down':'neutral'));
     root.innerHTML=cards.join('');
   }
   function renderHero(x){
