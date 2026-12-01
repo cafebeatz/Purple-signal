@@ -1983,7 +1983,7 @@ def _analyze_breakout_ma_rsi(candles: list[dict]) -> dict:
     medido contra a máxima/mínima das 20 velas anteriores, sem incluir
     a vela avaliada. Mantém o contrato de retorno usado pelo server.py.
     """
-    if not isinstance(candles, (list, tuple)) or len(candles) < 102:
+    if not isinstance(candles, (list, tuple)) or len(candles) < 100:
         return {
             "ready": False,
             "reason": "Candles insuficientes para EMA 100 e rompimento.",
@@ -2014,7 +2014,7 @@ def _analyze_breakout_ma_rsi(candles: list[dict]) -> dict:
         & (df.low <= df[["open", "close", "high"]].min(axis=1))
     )
     df = df.loc[valid].reset_index(drop=True)
-    if len(df) < 102:
+    if len(df) < 100:
         return {
             "ready": False,
             "reason": "Candles válidos insuficientes para EMA 100.",
