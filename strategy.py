@@ -2207,17 +2207,6 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     )
 
     adx_value = float(adx_series.iloc[i])
-    # DMI descreve a tendência macro; é contexto e não veto de reversões.
-    dmi_up = high.diff()
-    dmi_down = -low.diff()
-    dmi_plus_dm = dmi_up.where((dmi_up > dmi_down) & (dmi_up > 0), 0.0)
-    dmi_minus_dm = dmi_down.where((dmi_down > dmi_up) & (dmi_down > 0), 0.0)
-    dmi_atr_safe = atr_series.replace(0, np.nan)
-    dmi_plus_line = 100.0 * dmi_plus_dm.ewm(alpha=1/14, adjust=False, min_periods=14).mean() / dmi_atr_safe
-    dmi_minus_line = 100.0 * dmi_minus_dm.ewm(alpha=1/14, adjust=False, min_periods=14).mean() / dmi_atr_safe
-    dmi_plus_value = float(dmi_plus_line.iloc[i]) if pd.notna(dmi_plus_line.iloc[i]) else 0.0
-    dmi_minus_value = float(dmi_minus_line.iloc[i]) if pd.notna(dmi_minus_line.iloc[i]) else 0.0
-    dmi_macro_direction = "CALL" if dmi_plus_value > dmi_minus_value else "PUT" if dmi_minus_value > dmi_plus_value else "NEUTRO"
     sideways = bool(adx_value < 16)
 
     atr_reference = atr_series.tail(50).dropna()
@@ -3014,7 +3003,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     # DMI classifica continuidade/reversão; não bloqueia sinais contrários.
     if approved_call and not approved_put:
         direction = "CALL"
-        signal_mode = "DMI_CONTEXT_EXHAUSTION"
+        signal_mode = "RSI_KDJ_EXHAUSTION_FLOW_STRUCTURE"
         confirm_count = 3
     elif approved_put and not approved_call:
         direction = "PUT"
@@ -3112,12 +3101,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
             brain_score = min(97, brain_score + 2)
     confidence = int(brain_score) if direction != "NEUTRO" else 0
     indicators = {
-        "strategy_version": "V16_DMI_RSI_KDJ_EXHAUSTION_NO_MA_SCAN",
-        "dmi_macro_direction": dmi_macro_direction,
-        "dmi_plus": round(dmi_plus_value, 2),
-        "dmi_minus": round(dmi_minus_value, 2),
-        "dmi_adx": round(adx_value, 2),
-        "dmi_is_directional_gate": False,
+        "strategy_version": "V16_RSI_KDJ_EXHAUSTION_NO_DMI_CRITERIA",
         "exhaustion_lookback_candles": exhaustion_lookback,
         "rsi_oversold_level": 12.94,
         "rsi_overbought_level": 91.1503,
