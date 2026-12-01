@@ -34,6 +34,12 @@ def test_strategy_smoke_with_valid_ohlcv():
     assert isinstance(result["confidence"], int)
     assert "strategy_version" in result["indicators"]
     assert "reversal_alert_status" in result["indicators"]
+    assert result["indicators"]["strategy_version"] == "V7_PARALLEL_MODULES_OBSERVATION"
+    assert result["indicators"]["strategy_modules_mode"] == "OBSERVATION"
+    assert set(result["indicators"]["strategy_modules"]) == {
+        "liquidity_sweep_rsi_kdj", "order_block_fvg", "bos",
+        "ema_9_21", "adx_dmi", "macd",
+    }
 
 
 def test_strategy_rejects_insufficient_history():
