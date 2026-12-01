@@ -650,21 +650,6 @@ def analyze_candles(candles: list[dict]) -> dict:
     
     adx_series, _ = _adx(high, low, close, 14)
     adx_value = float(adx_series.iloc[i])
-    # DMI completo: contexto macro (DI+/DI-) sem bloquear oportunidades contra a tendência.
-    dmi_up_move = high.diff()
-    dmi_down_move = -low.diff()
-    dmi_plus_dm = dmi_up_move.where((dmi_up_move > dmi_down_move) & (dmi_up_move > 0), 0.0)
-    dmi_minus_dm = dmi_down_move.where((dmi_down_move > dmi_up_move) & (dmi_down_move > 0), 0.0)
-    dmi_atr = atr_series.replace(0, np.nan)
-    dmi_plus_series = 100 * dmi_plus_dm.ewm(alpha=1 / 14, adjust=False, min_periods=14).mean() / dmi_atr
-    dmi_minus_series = 100 * dmi_minus_dm.ewm(alpha=1 / 14, adjust=False, min_periods=14).mean() / dmi_atr
-    dmi_plus_value = float(dmi_plus_series.iloc[i]) if pd.notna(dmi_plus_series.iloc[i]) else 0.0
-    dmi_minus_value = float(dmi_minus_series.iloc[i]) if pd.notna(dmi_minus_series.iloc[i]) else 0.0
-    dmi_macro_direction = (
-        "CALL" if dmi_plus_value > dmi_minus_value
-        else "PUT" if dmi_minus_value > dmi_plus_value
-        else "NEUTRO"
-    )
     sideways = bool(adx_value < 16)
 
     atr_reference = atr.tail(50).dropna()
@@ -989,48 +974,6 @@ def analyze_candles(candles: list[dict]) -> dict:
             else "REVERSAO_AGUARDANDO_FECHAMENTO_DO_PROXIMO_CANDLE"
         )
 
-    # Nova regra central: exaustão simultânea RSI/KDJ, cruzamento J/K,
-    # inclinação do RSI e confirmação independente por fluxo OU estrutura.
-    exhaustion_window = 12
-    recent_rsi = rsi14.tail(exhaustion_window)
-    recent_j = j.tail(exhaustion_window)
-    rsi_oversold_touched = bool((recent_rsi <= 12.94).any())
-    rsi_overbought_touched = bool((recent_rsi >= 91.1503).any())
-    kdj_oversold_touched = bool((recent_j <= -13.0).any())
-    kdj_overbought_touched = bool((recent_j >= 120.0).any())
-    exhaustion_call_ready = bool(rsi_oversold_touched and kdj_oversold_touched)
-    exhaustion_put_ready = bool(rsi_overbought_touched and kdj_overbought_touched)
-    j_crosses_up_k_new = bool(j_previous <= k_previous and j_now > k_now)
-    j_crosses_down_k_new = bool(j_previous >= k_previous and j_now < k_now)
-    exhaustion_call_trigger = bool(exhaustion_call_ready and j_crosses_up_k_new and rsi_rising)
-    exhaustion_put_trigger = bool(exhaustion_put_ready and j_crosses_down_k_new and rsi_falling)
-    exhaustion_call_validation = bool(bullish_flow_evidence or near_support or market_structure["higher_low"] or market_structure["higher_high"])
-    exhaustion_put_validation = bool(bearish_flow_evidence or near_resistance or market_structure["lower_high"] or market_structure["lower_low"])
-    exhaustion_call_approved = bool(exhaustion_call_trigger and exhaustion_call_validation)
-    exhaustion_put_approved = bool(exhaustion_put_trigger and exhaustion_put_validation)
-
-    # DMI apenas classifica o pano de fundo; reversões/correções contrárias continuam válidas.
-    if exhaustion_call_approved and not exhaustion_put_approved:
-        direction = "CALL"
-        signal_mode = "DMI_CONTEXT_EXHAUSTION_REVERSAL"
-        confirm_count = 4
-    elif exhaustion_put_approved and not exhaustion_call_approved:
-        direction = "PUT"
-        signal_mode = "DMI_CONTEXT_EXHAUSTION_REVERSAL"
-        confirm_count = 4
-    else:
-        direction = "NEUTRO"
-        signal_mode = "WAITING_FOR_EXHAUSTION_SETUP"
-        confirm_count = 0
-
-    # Descarta travas residuais da estratégia antiga: somente o novo conjunto
-    # exaustão + cruzamento + RSI + (fluxo OU estrutura) autoriza entrada.
-    entry_filter_reasons = []
-    if direction == "NEUTRO":
-        entry_filter_reasons.append("AGUARDANDO_EXAUSTAO_CRUZAMENTO_RSI_E_VALIDACAO")
-    else:
-        brain_score = max(brain_score, 65)
-
     candidate_direction = direction
     final_confirmation_status = "NOT_REQUIRED"
     final_confirmation_reason = "SEM_FORCA_CONTRARIA_RELEVANTE"
@@ -1213,15 +1156,15 @@ def analyze_candles(candles: list[dict]) -> dict:
         "reversal_alert_evidence": reversal_alert_evidence,
         "rsi": round(rsi_value, 2),
         "rsi_status": (
-            "SOBRECOMPRA" if rsi_value >= 91.1503 else
-            "SOBREVENDA" if rsi_value <= 12.94 else
+            "SOBRECOMPRA" if rsi_value >= 90 else
+            "SOBREVENDA" if rsi_value <= 10 else
             "COMPRA" if rsi_bull else
             "VENDA" if rsi_bear else
             "NEUTRO"
         ),
         "rsi_period": 14,
-        "rsi_overbought": 91.1503,
-        "rsi_oversold": 12.94,
+        "rsi_overbought": 90,
+        "rsi_oversold": 10,
         "adx": round(adx_value, 2),
         "adx_status": (
             "FORTE" if adx_value >= 25 else
@@ -2195,7 +2138,6 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     k_now, d_now, j_now = float(k.iloc[i]), float(d.iloc[i]), float(j.iloc[i])
     k_previous, d_previous = float(k.iloc[ip]), float(d.iloc[ip])
     k_before_previous = float(k.iloc[i - 2])
-    d_before_previous = float(d.iloc[i - 2])
     j_previous = float(j.iloc[ip])
     j_before_previous = float(j.iloc[i - 2])
     j_crosses_up_kd = bool(
@@ -2475,31 +2417,8 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     # Gatilho principal: RSI e linha J precisam concordar.
     # J deve cruzar K e D juntos; não há exigência de RSI em 10/90,
     # nem confirmação por candle, EMA ou fluxo.
-    kdj_prior_slope_bearish = bool(
-        k_previous < k_before_previous and d_previous < d_before_previous
-    )
-    kdj_prior_slope_bullish = bool(
-        k_previous > k_before_previous and d_previous > d_before_previous
-    )
-    # Regra direta RSI + KDJ:
-    # Compra: RSI em inclinação positiva e J cruza K de baixo para cima.
-    # Venda: RSI em inclinação negativa e J permanece abaixo de K e D.
-    # Filtros anti-extremo evitam comprar sobrecomprado ou vender sobrevendido.
-    j_crosses_up_k = bool(j_previous <= k_previous and j_now > k_now)
-    rsi_kdj_buy_overbought_block = bool(
-        rsi_value >= 70.0 or (k_now >= 80.0 and d_now >= 80.0)
-    )
-    rsi_kdj_sell_oversold_block = bool(
-        rsi_value <= 30.0 or (k_now <= 20.0 and d_now <= 20.0)
-    )
-    rsi_kdj_bullish_alignment = bool(
-        rsi_rising and j_crosses_up_k and not rsi_kdj_buy_overbought_block
-    )
-    rsi_kdj_bearish_alignment = bool(
-        rsi_falling
-        and j_now < k_now and j_now < d_now
-        and not rsi_kdj_sell_oversold_block
-    )
+    rsi_kdj_bullish_alignment = bool(rsi_rising and j_crosses_up_kd)
+    rsi_kdj_bearish_alignment = bool(rsi_falling and j_crosses_down_kd)
     rsi_kdj_j_priority = bool(
         rsi_kdj_bullish_alignment or rsi_kdj_bearish_alignment
     )
@@ -3122,29 +3041,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
             brain_score = min(97, brain_score + 2)
     confidence = int(brain_score) if direction != "NEUTRO" else 0
     indicators = {
-        "strategy_version": "V15_DMI_RSI_KDJ_EXHAUSTION_REVERSAL",
-        "dmi_macro_direction": dmi_macro_direction,
-        "dmi_plus": round(dmi_plus_value, 2),
-        "dmi_minus": round(dmi_minus_value, 2),
-        "dmi_adx": round(adx_value, 2),
-        "dmi_is_directional_gate": False,
-        "exhaustion_rsi_oversold_level": 12.94,
-        "exhaustion_rsi_overbought_level": 91.1503,
-        "exhaustion_kdj_j_oversold_level": -13.0,
-        "exhaustion_kdj_j_overbought_level": 120.0,
-        "exhaustion_lookback_candles": exhaustion_window,
-        "exhaustion_rsi_oversold_touched": rsi_oversold_touched,
-        "exhaustion_rsi_overbought_touched": rsi_overbought_touched,
-        "exhaustion_kdj_oversold_touched": kdj_oversold_touched,
-        "exhaustion_kdj_overbought_touched": kdj_overbought_touched,
-        "exhaustion_j_cross_up_k": j_crosses_up_k_new,
-        "exhaustion_j_cross_down_k": j_crosses_down_k_new,
-        "exhaustion_call_trigger": exhaustion_call_trigger,
-        "exhaustion_put_trigger": exhaustion_put_trigger,
-        "exhaustion_call_validation": exhaustion_call_validation,
-        "exhaustion_put_validation": exhaustion_put_validation,
-        "exhaustion_call_approved": exhaustion_call_approved,
-        "exhaustion_put_approved": exhaustion_put_approved,
+        "strategy_version": "V12_RSI_KDJ_DIRECTIONAL_PRIORITY",
         "price_action_pattern": advanced_structure["price_action_pattern"],
         "price_action_direction": advanced_structure["price_action_direction"],
         "bos_choch": advanced_structure["bos_choch"],
@@ -3230,10 +3127,6 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         "kdj_d": round(d_now, 2),
         "kdj_j": round(j_now, 2),
         "kdj_direction": kdj_direction,
-        "kdj_k_prior_slope": "DOWN" if k_previous < k_before_previous else "UP" if k_previous > k_before_previous else "FLAT",
-        "kdj_d_prior_slope": "DOWN" if d_previous < d_before_previous else "UP" if d_previous > d_before_previous else "FLAT",
-        "kdj_prior_slope_bearish": bool(kdj_prior_slope_bearish),
-        "kdj_prior_slope_bullish": bool(kdj_prior_slope_bullish),
         "rsi": round(rsi_value, 2),
         "rsi_ma": round(rsi_ma_value, 2) if np.isfinite(rsi_ma_value) else None,
         "rsi_ma_direction": "UP" if rsi_ma_rising else "DOWN",
@@ -3248,14 +3141,9 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         "early_rsi_kdj_reversal_put": bool(rsi_kdj_bearish_alignment),
         "rsi_kdj_j_cross_priority": bool(rsi_kdj_j_priority),
         "kdj_j_cross_up_k_and_d": bool(j_crosses_up_kd),
-        "kdj_j_cross_up_k": bool(j_crosses_up_k),
-        "rsi_kdj_buy_overbought_block": bool(rsi_kdj_buy_overbought_block),
-        "rsi_kdj_sell_oversold_block": bool(rsi_kdj_sell_oversold_block),
-        "rsi_kdj_buy_filter_levels": {"rsi_max": 70, "kdj_kd_max": 80},
-        "rsi_kdj_sell_filter_levels": {"rsi_min": 30, "kdj_kd_min": 20},
         "kdj_j_cross_down_k_and_d": bool(j_crosses_down_kd),
-        "rsi_extreme_call_trigger": bool(exhaustion_call_trigger),
-        "rsi_extreme_put_trigger": bool(exhaustion_put_trigger),
+        "rsi_extreme_call_trigger": bool(rsi_extreme_call_trigger),
+        "rsi_extreme_put_trigger": bool(rsi_extreme_put_trigger),
         "fast_ma_turning_up": bool(fast_ma_turning_up),
         "fast_ma_turning_down": bool(fast_ma_turning_down),
         "ema_bull_with_bearish_momentum": bool(ema_bull_with_bearish_momentum),
@@ -3286,17 +3174,17 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         "rsi_oversold": 10,
         "rsi_direction": "UP" if rsi_rising else "DOWN" if rsi_falling else "FLAT",
         "kdj_fast_direction": "UP" if kdj_flow_bull else "DOWN" if kdj_flow_bear else "FLAT",
-        "rsi_kdj_bullish_alignment": bool(exhaustion_call_trigger),
-        "rsi_kdj_bearish_alignment": bool(exhaustion_put_trigger),
+        "rsi_kdj_bullish_alignment": bool(rsi_kdj_bullish_alignment),
+        "rsi_kdj_bearish_alignment": bool(rsi_kdj_bearish_alignment),
         "rsi_kdj_directional_priority": bool(
             rsi_kdj_bullish_alignment or rsi_kdj_bearish_alignment
         ),
-        "kdj_overbought": bool(j_now >= 120.0),
-        "kdj_oversold": bool(j_now <= -13.0),
-        "kdj_overbought_range": [120.0, 134.0],
-        "kdj_oversold_level": -13.0,
-        "rsi_overbought_range": [91.1503, 100],
-        "rsi_oversold_range": [0, 12.94],
+        "kdj_overbought": bool(kdj_overbought),
+        "kdj_oversold": bool(kdj_oversold),
+        "kdj_overbought_range": [104, 134],
+        "kdj_oversold_level": 2,
+        "rsi_overbought_range": [90, 100],
+        "rsi_oversold_range": [0, 10],
         "adx": round(adx_value, 2),
         "adx_status": (
             "FORTE"
@@ -3385,7 +3273,7 @@ def analyze_candles(candles: list[dict]) -> dict:
         return result
 
     indicators = dict(result.get("indicators") or {})
-    indicators["strategy_version"] = "V15_DMI_RSI_KDJ_EXHAUSTION_REVERSAL"
+    indicators["strategy_version"] = "V13_RSI_KDJ_EARLY_REVERSAL_EMA20_PULLBACK_RSI50_REJECTION"
     indicators["candidate_discovery_active"] = True
     indicators["entry_authorization_separate"] = True
     indicators["primary_strategy"] = "FLOW_CONTEXT_WITH_EMA_SPREAD_AND_CANDLE_STRENGTH"
