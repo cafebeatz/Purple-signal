@@ -2449,8 +2449,14 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     flow_call_confirmations = sum(flow_call_conditions.values())
     flow_put_confirmations = sum(flow_put_conditions.values())
     # Quatro leituras de fluxo passam a compor a confiança, não um veto.
-    flow_call = flow_call_confirmations >= 3
-    flow_put = flow_put_confirmations >= 3
+    flow_call = (
+        rsi_rising and j_rising and not exhaustion_overbought
+        and flow_call_confirmations >= 3
+    )
+    flow_put = (
+        rsi_falling and j_falling and not exhaustion_oversold
+        and flow_put_confirmations >= 3
+    )
 
     # Reversão por exaustão: J e RSI precisam virar na mesma direção.
     kdj_reversal_put = bool(j_falling)
@@ -2525,6 +2531,20 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
             direction = "NEUTRO"
             confirm_count = 0
 
+    # Nenhum candidato segue para entrada se RSI e J não apontarem juntos.
+    # Em zona extrema, a direção só pode ser a da reversão após a virada.
+    if direction == "CALL" and (
+        not rsi_rising or not j_rising or exhaustion_overbought
+    ):
+        direction = "NEUTRO"
+        signal_mode = "NONE"
+        confirm_count = 0
+    elif direction == "PUT" and (
+        not rsi_falling or not j_falling or exhaustion_oversold
+    ):
+        direction = "NEUTRO"
+        signal_mode = "NONE"
+        confirm_count = 0
 
     diagnostics = _flow_diagnostics(df, atr_value)
     last_candle_direction = (
@@ -3090,6 +3110,8 @@ def analyze_candles(candles: list[dict]) -> dict:
         "rsi_exhaustion_upper": 92,
         "rsi_exhaustion_lower": 10,
         "kdj_direction_source": "J_SLOPE",
+        "entry_requires_rsi_j_alignment": True,
+        "exhaustion_requires_directional_turn": True,
         "kdj_k_period": 21,
         "kdj_k_smoothing": 3,
         "kdj_d_period": 9,
