@@ -514,101 +514,105 @@ def _analyze_with_confirmed_momentum_reversal(candles: list[dict]) -> dict:
 
 
 def _select_parallel_strategy_candidate(analysis: dict) -> dict:
-    """Classifica oportunidades A/B/C sem enfraquecer a autorização de execução."""
+    """Usa os módulos como filtros exploratórios e de prioridade, nunca como travas."""
     result = dict(analysis)
     indicators = dict(result.get("indicators") or {})
     modules = dict(indicators.get("strategy_modules") or {})
     if not modules:
-        result.update({"direction": "NEUTRO", "candidate_direction": "NEUTRO", "confidence": 0})
-        indicators.update({
-            "candidate_direction": "NEUTRO", "opportunity_grade": "C",
-            "candidate_stage": "C_OBSERVACAO",
-            "parallel_selector": {"status": "NO_MODULE_DATA",
-                "reason": "Módulos paralelos ainda não forneceram dados suficientes.",
-                "trigger_modules": [], "confirming_modules": []},
-            "final_entry_confirmation": "WAIT",
-            "final_entry_confirmation_passed": False, "entry_filter_passed": False,
-        })
+        indicators["parallel_selector"] = {
+            "status": "NO_MODULE_DATA",
+            "reason": "Módulos paralelos ainda sem amostra; estratégia principal preservada.",
+            "active_modules": [], "aligned_modules": [], "opposing_modules": [],
+            "module_filter_score": 0.0,
+        }
+        indicators["strategy_modules_mode"] = "ADVISORY_FILTERS"
         result["indicators"] = indicators
         return result
 
-    trigger_names = ("liquidity_sweep_rsi_kdj", "order_block_fvg", "bos")
-    confirmation_names = ("ema_9_21", "adx_dmi", "macd")
-
-    def active_direction(name):
+    weights = {
+        "liquidity_sweep_rsi_kdj": 1.35,
+        "order_block_fvg": 1.35,
+        "bos": 1.35,
+        "ema_9_21": 1.0,
+        "adx_dmi": 0.9,
+        "macd": 0.8,
+    }
+    votes = {}
+    for name in weights:
         item = modules.get(name) or {}
-        direction = str(item.get("direction") or "NEUTRO").upper()
-        return direction if item.get("active") and direction in {"CALL", "PUT"} else "NEUTRO"
+        side = str(item.get("direction") or "NEUTRO").upper()
+        votes[name] = side if item.get("active") and side in {"CALL", "PUT"} else "NEUTRO"
 
-    triggers = {name: active_direction(name) for name in trigger_names}
-    confirmations = {name: active_direction(name) for name in confirmation_names}
-    trigger_directions = {direction for direction in triggers.values() if direction != "NEUTRO"}
-    selected, reason, grade, approved = "NEUTRO", "Nenhum gatilho estrutural ou tendência identificada.", "C", False
-    matching, opposing = [], []
+    call_score = sum(weights[name] for name, side in votes.items() if side == "CALL")
+    put_score = sum(weights[name] for name, side in votes.items() if side == "PUT")
+    base_direction = str(
+        result.get("direction") or indicators.get("candidate_direction") or "NEUTRO"
+    ).upper()
+    if base_direction not in {"CALL", "PUT"}:
+        base_direction = "NEUTRO"
 
-    if len(trigger_directions) > 1:
-        reason = "Gatilhos estruturais ativos em direções opostas; manter em observação."
-    elif len(trigger_directions) == 1:
-        selected = next(iter(trigger_directions))
-        matching = [name for name, side in confirmations.items() if side == selected]
-        opposing = [name for name, side in confirmations.items()
-                    if side in {"CALL", "PUT"} and side != selected]
-        if len(matching) >= 2 and len(matching) > len(opposing):
-            grade, approved = "A", True
-            reason = "Gatilho estrutural confirmado por pelo menos dois módulos independentes."
-        elif len(matching) >= 1 and len(matching) > len(opposing):
-            grade = "B"
-            reason = "Gatilho estrutural e uma confirmação independente; aguardando reforço."
-        elif not matching and not opposing:
-            grade = "C"
-            reason = "Gatilho estrutural detectado, ainda sem confirmação independente."
-        else:
-            selected = "NEUTRO"
-            reason = "Conflito entre gatilho estrutural e módulos de confirmação."
+    # A estratégia principal mantém prioridade. Se estiver neutra, um módulo
+    # estrutural ativo pode descobrir o ativo e colocá-lo no radar do scanner.
+    if base_direction in {"CALL", "PUT"}:
+        selected, source = base_direction, "PRIMARY_STRATEGY"
+    elif max(call_score, put_score) >= 1.25 and abs(call_score - put_score) >= 0.5:
+        selected = "CALL" if call_score > put_score else "PUT"
+        source = "PARALLEL_DISCOVERY"
     else:
-        for side in ("CALL", "PUT"):
-            same = [name for name, value in confirmations.items() if value == side]
-            other = [name for name, value in confirmations.items()
-                     if value in {"CALL", "PUT"} and value != side]
-            if "ema_9_21" in same and len(same) >= 2 and len(same) > len(other):
-                selected, matching, opposing = side, same, other
-                # Preserva a rota original: EMA 9/21/50 + ADX/DMI ou MACD
-                # já é uma confluência A quando há pelo menos dois módulos alinhados.
-                grade, approved = "A", True
-                reason = "Tendência EMA 9/21/50 confirmada por ADX/DMI ou MACD."
-                break
-            if "ema_9_21" in same and not other:
-                selected, matching = side, same
-                grade, reason = "C", "Tendência EMA 9/21/50 observada, sem confirmação independente."
+        selected, source = "NEUTRO", "NO_DIRECTIONAL_EDGE"
 
-    active_modules = [name for name, item in modules.items() if item.get("active")]
+    aligned = [name for name, side in votes.items()
+               if selected in {"CALL", "PUT"} and side == selected]
+    opposing = [name for name, side in votes.items()
+                if selected in {"CALL", "PUT"} and side in {"CALL", "PUT"} and side != selected]
+    active = [name for name, side in votes.items() if side in {"CALL", "PUT"}]
+    aligned_score = call_score if selected == "CALL" else put_score if selected == "PUT" else 0.0
+    opposing_score = put_score if selected == "CALL" else call_score if selected == "PUT" else 0.0
+    net_score = round(aligned_score - opposing_score, 2)
+    grade = (
+        "A" if len(aligned) >= 3 and net_score >= 2.0 else
+        "B" if len(aligned) >= 2 and net_score > 0 else "C"
+    )
+    reason = (
+        "Divergência registrada como informação; nenhum módulo veta o candidato."
+        if opposing else
+        "Módulos alinhados reforçam a prioridade do ativo."
+        if aligned else
+        "Sem leitura paralela direcional; estratégia principal continua válida."
+    )
     indicators["parallel_selector"] = {
-        "status": "APPROVED" if approved else "OPPORTUNITY" if grade == "B" else "OBSERVE",
-        "direction": selected, "grade": grade,
-        "trigger_modules": [name for name, side in triggers.items() if side != "NEUTRO"],
-        "confirming_modules": matching, "opposing_modules": opposing,
-        "active_modules": active_modules, "reason": reason,
+        "status": "DIVERGENCE_RECORDED" if opposing else "SUPPORT" if aligned else "DISCOVERY",
+        "direction": selected, "grade": grade, "source": source,
+        "active_modules": active, "aligned_modules": aligned,
+        "opposing_modules": opposing,
+        "trigger_modules": [n for n in ("liquidity_sweep_rsi_kdj", "order_block_fvg", "bos") if votes[n] != "NEUTRO"],
+        "confirming_modules": [n for n in ("ema_9_21", "adx_dmi", "macd") if votes[n] == selected and selected in {"CALL", "PUT"}],
+        "call_score": round(call_score, 2), "put_score": round(put_score, 2),
+        "module_filter_score": net_score, "reason": reason,
     }
     indicators.update({
-        "candidate_direction": selected, "opportunity_grade": grade,
+        "candidate_direction": selected if selected in {"CALL", "PUT"} else base_direction,
+        "opportunity_grade": grade,
         "candidate_stage": {"A": "A_FORTE", "B": "B_OPORTUNIDADE", "C": "C_OBSERVACAO"}[grade],
-        "final_entry_confirmation": "APPROVED" if approved else "WAIT",
-        "final_entry_confirmation_passed": approved, "final_entry_confirmation_reason": reason,
-        "entry_filter_passed": approved, "strategy_modules_mode": "AUTO_SELECTOR_CONNECTED",
+        "strategy_modules_mode": "ADVISORY_FILTERS",
         "strategy_modules_auto_connected": True,
+        "module_filter_score": net_score,
+        "module_filter_source": source,
     })
-    result["direction"] = selected
-    result["candidate_direction"] = selected
-    result["confidence"] = (
-        min(92, 62 + 8 * len(indicators["parallel_selector"]["trigger_modules"]) + 5 * len(matching))
-        if approved else
-        min(78, 55 + 8 * len(indicators["parallel_selector"]["trigger_modules"]) + 5 * len(matching))
-        if grade == "B" else
-        min(58, 45 + 5 * len(indicators["parallel_selector"]["trigger_modules"]) + 3 * len(matching))
-        if selected in {"CALL", "PUT"} else 0
-    )
+    if base_direction == "NEUTRO" and selected in {"CALL", "PUT"}:
+        result["direction"] = selected
+        result["candidate_direction"] = selected
+        result["confidence"] = max(
+            float(result.get("confidence") or 0),
+            min(58, 42 + int(aligned_score * 4)),
+        )
+    else:
+        result["candidate_direction"] = indicators["candidate_direction"]
+
+    # A confirmação de entrada e os filtros da estratégia principal são preservados.
     result["indicators"] = indicators
     return result
+
 
 def _analyze_last_three_closed(candles: list[dict]) -> dict:
     """Descobre candidatos em 1/3, 2/3 ou 3/3; só 2/3 recentes identificam entrada."""
@@ -1788,7 +1792,10 @@ async def _scan_loop(user_id: str) -> None:
             tf = "M1"
             state["timeframe"] = "M1"
             tf_seconds = TIMEFRAME_SECONDS["M1"]
-            assets = list(session.assets)
+            assets = [
+                asset for asset in session.assets
+                if "digital" in session.asset_modes.get(asset, [])
+            ]
             progress = {
                 "total": len(assets), "fetched": 0, "analyzed": 0,
                 "remaining": len(assets), "errors": 0,
@@ -1948,10 +1955,8 @@ async def _scan_loop(user_id: str) -> None:
                                 },
                                 **analysis,
                             }
-                            # Uma análise de candles alimenta as modalidades disponíveis
-                            # para o ativo; cada candidato mantém sua própria rota de execução.
-                            for option_type in session.asset_modes.get(asset, ["binary"]):
-                                mode_item = {**item, "option_type": option_type}
+                            if "digital" in session.asset_modes.get(asset, []):
+                                mode_item = {**item, "option_type": "digital"}
                                 ranking_results.append(mode_item)
                                 if is_candidate:
                                     signal_results.append(mode_item)
@@ -1984,6 +1989,7 @@ async def _scan_loop(user_id: str) -> None:
                 key=lambda item: (
                     bool(item.get("entry_confirmed")),
                     bool(item.get("signal_ready")),
+                    float((item.get("indicators") or {}).get("module_filter_score") or 0),
                     float(item.get("scanner_score") or 0),
                     float(item.get("learning_score", item.get("confidence") or 0)),
                     float(item.get("confidence") or 0),
@@ -2136,10 +2142,14 @@ async def _start_scan_with_config(
             detail="Conecte uma corretora antes de iniciar o scanner",
         )
 
-    if not session.assets:
+    digital_assets = [
+        asset for asset in session.assets
+        if "digital" in session.asset_modes.get(asset, [])
+    ]
+    if not digital_assets:
         raise HTTPException(
             status_code=409,
-            detail="A corretora conectou, mas não confirmou ativos de Mercado Aberto nem OTC. Atualize a conexão; nenhuma lista fictícia será usada.",
+            detail="A corretora conectou, mas não confirmou ativos ativos na modalidade Digital. Atualize a conexão; o scanner não usará Binary.",
         )
 
     # Não bloquear conta real/demo com saldo em cache: a corretora é a
