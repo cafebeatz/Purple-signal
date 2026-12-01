@@ -1852,7 +1852,7 @@ async def _scan_loop(user_id: str) -> None:
                                     or (direction == "PUT" and rsi_direction == "UP" and kdj_direction == "UP")
                                 )
                             )
-                            three_candle_check = indicators.get("three_candle_check") or {}
+                            candle_confirmation = analysis.get("candle_confirmation") or indicators.get("candle_confirmation") or {}
                             is_confirmed = bool(
                                 is_candidate
                                 and direction in {"CALL", "PUT"}
@@ -1872,7 +1872,7 @@ async def _scan_loop(user_id: str) -> None:
                                 "candle_ts": signal_candle_ts,
                                 "candle_close_at": int(utc_now().timestamp()) + tf_seconds,
                                 "confirmation_candle_timestamps": [
-                                    int(candle.get("ts", 0)) for candle in closed[-3:]
+                                    int(candle.get("ts", 0)) for candle in closed[-2:]
                                 ],
                                 "signal_ready": is_candidate,
                                 "entry_confirmed": is_confirmed,
