@@ -2902,7 +2902,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
 
 
 def _independent_strategy_modules(df: pd.DataFrame) -> dict:
-    """Calcula setups independentes em paralelo, inicialmente em modo observação."""
+    """Calcula setups paralelos para descoberta e pontuação; nenhum módulo bloqueia sozinho."""
     neutral = {"direction": "NEUTRO", "active": False}
     modules = {
         "liquidity_sweep_rsi_kdj": dict(neutral),
@@ -3042,10 +3042,10 @@ def analyze_candles(candles: list[dict]) -> dict:
     active = [name for name, data in modules.items() if data.get("active")]
     indicators = dict(result.get("indicators") or {})
     indicators.update({
-        "strategy_version": "V7_PARALLEL_MODULES_OBSERVATION",
+        "strategy_version": "V8_ADVISORY_PARALLEL_FILTERS",
         "primary_strategy": "PARALLEL_INDEPENDENT_STRATEGIES",
         "strategy_modules": modules,
-        "strategy_modules_mode": "AUTO_SELECTOR_CONNECTED",
+        "strategy_modules_mode": "ADVISORY_FILTERS",
         "strategy_modules_auto_connected": True,
         "strategy_modules_active": active,
         "strategy_modules_active_count": len(active),
