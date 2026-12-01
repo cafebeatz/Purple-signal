@@ -2207,6 +2207,17 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     )
 
     adx_value = float(adx_series.iloc[i])
+    # DMI descreve a tendência macro; é contexto e não veto de reversões.
+    dmi_up = high.diff()
+    dmi_down = -low.diff()
+    dmi_plus_dm = dmi_up.where((dmi_up > dmi_down) & (dmi_up > 0), 0.0)
+    dmi_minus_dm = dmi_down.where((dmi_down > dmi_up) & (dmi_down > 0), 0.0)
+    dmi_atr_safe = atr_series.replace(0, np.nan)
+    dmi_plus_line = 100.0 * dmi_plus_dm.ewm(alpha=1/14, adjust=False, min_periods=14).mean() / dmi_atr_safe
+    dmi_minus_line = 100.0 * dmi_minus_dm.ewm(alpha=1/14, adjust=False, min_periods=14).mean() / dmi_atr_safe
+    dmi_plus_value = float(dmi_plus_line.iloc[i]) if pd.notna(dmi_plus_line.iloc[i]) else 0.0
+    dmi_minus_value = float(dmi_minus_line.iloc[i]) if pd.notna(dmi_minus_line.iloc[i]) else 0.0
+    dmi_macro_direction = "CALL" if dmi_plus_value > dmi_minus_value else "PUT" if dmi_minus_value > dmi_plus_value else "NEUTRO"
     sideways = bool(adx_value < 16)
 
     atr_reference = atr_series.tail(50).dropna()
@@ -2979,11 +2990,59 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
 
         brain_score = max(0, min(97, brain_score))
 
+    # Regra de entrada única: zonas extremas recentes + cruzamento J/K
+    # + inclinação do RSI. Médias móveis não participam da seleção do ativo/sinal.
+    exhaustion_lookback = 12
+    recent_rsi_exhaustion = rsi14.iloc[max(0, i - exhaustion_lookback + 1):i + 1]
+    recent_j_exhaustion = j.iloc[max(0, i - exhaustion_lookback + 1):i + 1]
+    rsi_os_touched = bool((recent_rsi_exhaustion <= 12.94).any())
+    rsi_ob_touched = bool((recent_rsi_exhaustion >= 91.1503).any())
+    j_os_touched = bool((recent_j_exhaustion <= -13.0).any())
+    j_ob_touched = bool((recent_j_exhaustion >= 120.0).any())
+    j_cross_up_k = bool(j_previous <= k_previous and j_now > k_now)
+    j_cross_down_k = bool(j_previous >= k_previous and j_now < k_now)
+    setup_call = bool(rsi_os_touched and j_os_touched and j_cross_up_k and rsi_rising)
+    setup_put = bool(rsi_ob_touched and j_ob_touched and j_cross_down_k and rsi_falling)
+
+    # Confirmação por fluxo estimado OHLCV OU suporte/resistência.
+    # Não há feed de book real nesta rotina; não rotular OHLCV como fluxo real.
+    confirm_call_flow = bool(bullish_flow_evidence)
+    confirm_put_flow = bool(bearish_flow_evidence)
+    confirm_call_structure = bool(near_support or market_structure["higher_low"] or market_structure["higher_high"])
+    confirm_put_structure = bool(near_resistance or market_structure["lower_high"] or market_structure["lower_low"])
+    confirm_call = bool(confirm_call_flow or confirm_call_structure)
+    confirm_put = bool(confirm_put_flow or confirm_put_structure)
+    approved_call = bool(setup_call and confirm_call)
+    approved_put = bool(setup_put and confirm_put)
+
+    # DMI classifica continuidade/reversão; não bloqueia sinais contrários.
+    if approved_call and not approved_put:
+        direction = "CALL"
+        signal_mode = "DMI_CONTEXT_EXHAUSTION"
+        confirm_count = 3
+    elif approved_put and not approved_call:
+        direction = "PUT"
+        signal_mode = "DMI_CONTEXT_EXHAUSTION"
+        confirm_count = 3
+    else:
+        direction = "NEUTRO"
+        signal_mode = "WAITING_EXHAUSTION_CONFIRMATION"
+        confirm_count = 0
+
+    entry_filter_reasons = [] if direction in ("CALL", "PUT") else [
+        "AGUARDANDO_EXTREMO_KDJ_RSI_CRUZAMENTO_E_CONFIRMACAO"
+    ]
+    if direction in ("CALL", "PUT"):
+        brain_score = max(brain_score, 65)
     candidate_direction = direction
     final_confirmation_status = "NOT_REQUIRED"
     final_confirmation_reason = "SEM_FORCA_CONTRARIA_RELEVANTE"
     opposing_force_detected = False
-    final_confirmation_passed = direction != "NEUTRO"
+    final_confirmation_passed = bool(
+        approved_call if direction == "CALL"
+        else approved_put if direction == "PUT"
+        else False
+    )
 
     if direction in ("CALL", "PUT"):
         opposite_direction = "PUT" if direction == "CALL" else "CALL"
@@ -3015,9 +3074,11 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
             final_confirmation_reason = "FORCA_CONTRARIA_PONTUADA_SEM_BLOQUEIO"
             final_confirmation_passed = True
         elif direction != "NEUTRO":
-            final_confirmation_status = "APPROVED"
-            final_confirmation_reason = "SEM_CONFLITO_DE_FORCA_CONTRARIA"
-            final_confirmation_passed = True
+            final_confirmation_status = "APPROVED" if final_confirmation_passed else "WAIT"
+            final_confirmation_reason = (
+                "FLUXO_OU_SUPORTE_RESISTENCIA_CONFIRMOU"
+                if final_confirmation_passed else "SEM_CONFIRMacao_DE_FLUXO_OU_ESTRUTURA"
+            )
     else:
         final_confirmation_status = "NO_CANDIDATE"
         final_confirmation_reason = "SEM_SINAL_PRINCIPAL_PARA_CONFIRMAR"
@@ -3041,7 +3102,31 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
             brain_score = min(97, brain_score + 2)
     confidence = int(brain_score) if direction != "NEUTRO" else 0
     indicators = {
-        "strategy_version": "V12_RSI_KDJ_DIRECTIONAL_PRIORITY",
+        "strategy_version": "V16_DMI_RSI_KDJ_EXHAUSTION_NO_MA_SCAN",
+        "dmi_macro_direction": dmi_macro_direction,
+        "dmi_plus": round(dmi_plus_value, 2),
+        "dmi_minus": round(dmi_minus_value, 2),
+        "dmi_adx": round(adx_value, 2),
+        "dmi_is_directional_gate": False,
+        "exhaustion_lookback_candles": exhaustion_lookback,
+        "rsi_oversold_level": 12.94,
+        "rsi_overbought_level": 91.1503,
+        "kdj_j_oversold_level": -13.0,
+        "kdj_j_overbought_level": 120.0,
+        "rsi_oversold_touched": rsi_os_touched,
+        "rsi_overbought_touched": rsi_ob_touched,
+        "kdj_oversold_touched": j_os_touched,
+        "kdj_overbought_touched": j_ob_touched,
+        "kdj_j_cross_up_k": j_cross_up_k,
+        "kdj_j_cross_down_k": j_cross_down_k,
+        "exhaustion_call_trigger": setup_call,
+        "exhaustion_put_trigger": setup_put,
+        "confirmation_call_flow_estimated": confirm_call_flow,
+        "confirmation_put_flow_estimated": confirm_put_flow,
+        "confirmation_call_support_resistance": confirm_call_structure,
+        "confirmation_put_support_resistance": confirm_put_structure,
+        "exhaustion_call_approved": approved_call,
+        "exhaustion_put_approved": approved_put,
         "price_action_pattern": advanced_structure["price_action_pattern"],
         "price_action_direction": advanced_structure["price_action_direction"],
         "bos_choch": advanced_structure["bos_choch"],
