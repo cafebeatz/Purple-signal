@@ -28,11 +28,6 @@ def rsi(series: pd.Series, period: int = 14) -> pd.Series:
     return (100 - 100 / (1 + rs)).fillna(50)
 
 
-def macd(series: pd.Series, fast: int = 12, slow: int = 26, signal: int = 9):
-    line = ema(series, fast) - ema(series, slow)
-    signal_line = ema(line, signal)
-    return line, signal_line, line - signal_line
-
 
 def didi_index(high: pd.Series, low: pd.Series, close: pd.Series, period: int = 14):
     up = high.diff()
@@ -603,7 +598,6 @@ def analyze_candles(candles: list[dict]) -> dict:
 
     close, high, low = df.close, df.high, df.low
     ma9, ma21, ma100 = ema(close, 9), ema(close, 21), ema(close, 100)
-    macd_line, macd_signal, macd_hist = macd(close)
     
     rsi14 = rsi(close, 14)
     cog_series = center_of_gravity(close, period=10)
@@ -692,15 +686,6 @@ def analyze_candles(candles: list[dict]) -> dict:
         "FRACA" if adx_value >= 16 else
         "LATERAL"
     )
-
-    macd_bull = (
-        float(macd_line.iloc[i]) > float(macd_signal.iloc[i])
-        and float(macd_hist.iloc[i]) >= float(macd_hist.iloc[ip])
-    )
-    macd_bear = (
-        float(macd_line.iloc[i]) < float(macd_signal.iloc[i])
-        and float(macd_hist.iloc[i]) <= float(macd_hist.iloc[ip])
-    )
     
     rsi_bull = rsi_value <= 10 or (rsi_value < 45 and cog_value > 0)
     rsi_bear = rsi_value >= 92 or (rsi_value > 55 and cog_value < 0)
@@ -724,11 +709,11 @@ def analyze_candles(candles: list[dict]) -> dict:
 
     confirms_for = {
         "CALL": [
-            macd_bull, rsi_bull, adx_confirms,
+            rsi_bull, adx_confirms,
             kdj_bull, ma_bull, ema100_bull,
         ],
         "PUT": [
-            macd_bear, rsi_bear, adx_confirms,
+            rsi_bear, adx_confirms,
             kdj_bear, ma_bear, ema100_bear,
         ],
     }
@@ -824,7 +809,7 @@ def analyze_candles(candles: list[dict]) -> dict:
         and bullish_reversal_candle
     ):
         mean_reversion_confirmations = sum(
-            [macd_bull, rsi_value < 50, kdj_bull]
+            [rsi_value < 50, kdj_bull]
         )
         if mean_reversion_confirmations >= 2:
             mean_reversion_direction = "CALL"
@@ -835,7 +820,7 @@ def analyze_candles(candles: list[dict]) -> dict:
         and bearish_reversal_candle
     ):
         mean_reversion_confirmations = sum(
-            [macd_bear, rsi_value > 50, kdj_bear]
+            [rsi_value > 50, kdj_bear]
         )
         if mean_reversion_confirmations >= 2:
             mean_reversion_direction = "PUT"
@@ -1044,15 +1029,6 @@ def analyze_candles(candles: list[dict]) -> dict:
         if advanced_structure["liquidity_sweep_direction"] == direction:
             brain_score = min(97, brain_score + 2)
     confidence = int(brain_score) if direction != "NEUTRO" else 0
-
-    macd_cross_up = (
-        float(macd_line.iloc[ip]) <= float(macd_signal.iloc[ip])
-        and macd_bull
-    )
-    macd_cross_down = (
-        float(macd_line.iloc[ip]) >= float(macd_signal.iloc[ip])
-        and macd_bear
-    )
     di_cross_up = (
         float(plus_di_series.iloc[ip]) <= float(minus_di_series.iloc[ip])
         and extra_dmi_bull if "extra_dmi_bull" in locals() else dp > dm
@@ -1153,14 +1129,6 @@ def analyze_candles(candles: list[dict]) -> dict:
         "rsi_oversold_active": bool(rsi_oversold),
         "exhaustion_overbought": bool(exhaustion_overbought),
         "exhaustion_oversold": bool(exhaustion_oversold),
-        "macd": round(float(macd_line.iloc[i]), 6),
-        "macd_signal": round(float(macd_signal.iloc[i]), 6),
-        "macd_status": (
-            "COMPRA" if macd_cross_up else
-            "VENDA" if macd_cross_down else
-            "ALTA" if macd_bull else
-            "BAIXA"
-        ),
         "rsi": round(rsi_value, 2),
         "rsi_status": (
             "SOBRECOMPRA" if rsi_value >= 92 else
@@ -1255,11 +1223,6 @@ def rsi(series: pd.Series, period: int = 14) -> pd.Series:
     rs = avg_gain / avg_loss.replace(0, np.nan)
     return (100 - 100 / (1 + rs)).fillna(50)
 
-
-def macd(series: pd.Series, fast: int = 12, slow: int = 26, signal: int = 9):
-    line = ema(series, fast) - ema(series, slow)
-    signal_line = ema(line, signal)
-    return line, signal_line, line - signal_line
 
 
 def didi_index(
@@ -2112,7 +2075,6 @@ def _analyze_breakout_ma_rsi(candles: list[dict]) -> dict:
         "entry_filter_reasons": [] if direction in ("CALL", "PUT") else [
             "ROMPIMENTO_MA_RSI_NAO_ALINHADOS"
         ],
-        "macd_status": "NAO_UTILIZADO",
         "didi_status": "NAO_UTILIZADO",
         "flow_direction": "NAO_UTILIZADO",
         "signal_mode": "BREAKOUT" if direction in ("CALL", "PUT") else "NONE",
@@ -2159,7 +2121,6 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
 
     close, high, low = df.close, df.high, df.low
     ma9, ma21, ma100 = ema(close, 9), ema(close, 21), ema(close, 100)
-    macd_line, macd_signal, macd_hist = macd(close)
 
     rsi14 = rsi(close, 14)
     cog_series = center_of_gravity(close, period=10)
@@ -2291,15 +2252,6 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         else "LATERAL"
     )
 
-    macd_bull = (
-        float(macd_line.iloc[i]) > float(macd_signal.iloc[i])
-        and float(macd_hist.iloc[i]) >= float(macd_hist.iloc[ip])
-    )
-    macd_bear = (
-        float(macd_line.iloc[i]) < float(macd_signal.iloc[i])
-        and float(macd_hist.iloc[i]) <= float(macd_hist.iloc[ip])
-    )
-
     # RSI confirma direção pela inclinação; extremos são tratados como exaustão.
     rsi_bull = rsi_rising
     rsi_bear = rsi_falling
@@ -2345,7 +2297,6 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
 
     confirms_for = {
         "CALL": [
-            macd_bull,
             rsi_bull,
             adx_confirms,
             kdj_bull,
@@ -2353,7 +2304,6 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
             ema100_bull,
         ],
         "PUT": [
-            macd_bear,
             rsi_bear,
             adx_confirms,
             kdj_bear,
@@ -2751,13 +2701,6 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         if advanced_structure["liquidity_sweep_direction"] == direction:
             brain_score = min(97, brain_score + 2)
     confidence = int(brain_score) if direction != "NEUTRO" else 0
-
-    macd_cross_up = (
-        float(macd_line.iloc[ip]) <= float(macd_signal.iloc[ip]) and macd_bull
-    )
-    macd_cross_down = (
-        float(macd_line.iloc[ip]) >= float(macd_signal.iloc[ip]) and macd_bear
-    )
     di_cross_up = (
         float(plus_di_series.iloc[ip]) <= float(minus_di_series.iloc[ip])
         and extra_dmi_bull
@@ -2843,23 +2786,6 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
             else ma_bear if candidate_direction == "PUT"
             else False
         ),
-        "macd_confirmation_passed": bool(
-            macd_bull if candidate_direction == "CALL"
-            else macd_bear if candidate_direction == "PUT"
-            else False
-        ),
-        "ema_macd_confirmation": {
-            "ema": bool(
-                ma_bull if candidate_direction == "CALL"
-                else ma_bear if candidate_direction == "PUT"
-                else False
-            ),
-            "macd": bool(
-                macd_bull if candidate_direction == "CALL"
-                else macd_bear if candidate_direction == "PUT"
-                else False
-            ),
-        },
         "ema100_direction": ema100_direction,
         "ema100_filter": ema100_direction,
         "kdj_k": round(k_now, 2),
@@ -2874,17 +2800,6 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         "rsi_oversold_active": bool(rsi_oversold),
         "exhaustion_overbought": bool(exhaustion_overbought),
         "exhaustion_oversold": bool(exhaustion_oversold),
-        "macd": round(float(macd_line.iloc[i]), 6),
-        "macd_signal": round(float(macd_signal.iloc[i]), 6),
-        "macd_status": (
-            "COMPRA"
-            if macd_cross_up
-            else "VENDA"
-            if macd_cross_down
-            else "ALTA"
-            if macd_bull
-            else "BAIXA"
-        ),
         "rsi": round(rsi_value, 2),
         "rsi_status": (
             "SOBRECOMPRA"
@@ -2978,7 +2893,6 @@ def _independent_strategy_modules(df: pd.DataFrame) -> dict:
         "bos": dict(neutral),
         "ema_9_21": dict(neutral),
         "adx_dmi": dict(neutral),
-        "macd": dict(neutral),
     }
     if len(df) < 100:
         return modules
@@ -2988,7 +2902,6 @@ def _independent_strategy_modules(df: pd.DataFrame) -> dict:
     _, _, j_series = kdj_custom(high, low, close, 21)
     ema9_series, ema21_series = ema(close, 9), ema(close, 21)
     adx_series, plus_di, minus_di, atr_series = _adx(high, low, close, 14)
-    macd_line, macd_signal, macd_hist = macd(close)
     atr_value = float(atr_series.iloc[-1]) if pd.notna(atr_series.iloc[-1]) else 0.0
     structure = _advanced_structure_v5(df, atr_value)
 
@@ -3078,23 +2991,11 @@ def _independent_strategy_modules(df: pd.DataFrame) -> dict:
         "adx": round(adx_now, 2), "di_plus": round(plus_now, 2),
         "di_minus": round(minus_now, 2), "strength_threshold": 20,
     }
-
-    line_now, line_prev = float(macd_line.iloc[-1]), float(macd_line.iloc[-2])
-    signal_now = float(macd_signal.iloc[-1])
-    hist_now, hist_prev = float(macd_hist.iloc[-1]), float(macd_hist.iloc[-2])
-    macd_side = "CALL" if line_now > signal_now and hist_now > hist_prev else (
-        "PUT" if line_now < signal_now and hist_now < hist_prev else "NEUTRO"
-    )
-    modules["macd"] = {
-        "direction": macd_side, "active": macd_side != "NEUTRO",
-        "line": round(line_now, 8), "signal": round(signal_now, 8),
-        "histogram": round(hist_now, 8),
-    }
     return modules
 
 
 def analyze_candles(candles: list[dict]) -> dict:
-    """Motor legado preservado + seis estratégias independentes em observação."""
+    """Motor legado preservado + cinco estratégias independentes em observação."""
     result = _analyze_legacy_filters(candles)
     if not result.get("ready"):
         return result
@@ -3124,7 +3025,6 @@ def analyze_candles(candles: list[dict]) -> dict:
         "strategy_modules_active_count": len(active),
         "strategy_modules_call_count": sum(modules[name]["direction"] == "CALL" for name in active),
         "strategy_modules_put_count": sum(modules[name]["direction"] == "PUT" for name in active),
-        "macd_is_entry_confirmation": False,
         "adx_dmi_is_global_gate": False,
         "rsi_exhaustion_upper": 92,
         "rsi_exhaustion_lower": 10,
