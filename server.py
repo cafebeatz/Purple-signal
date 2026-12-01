@@ -1317,8 +1317,8 @@ async def _process_delayed_entries(user_id: str, state: dict, session: BrokerSes
         opposing_momentum = bool(
             not rsi_kdj_j_priority
             and (
-                (direction == "CALL" and rsi_direction == "DOWN" and kdj_direction == "DOWN")
-                or (direction == "PUT" and rsi_direction == "UP" and kdj_direction == "UP")
+                (chosen_direction == "CALL" and rsi_direction == "DOWN" and kdj_direction == "DOWN")
+                or (chosen_direction == "PUT" and rsi_direction == "UP" and kdj_direction == "UP")
             )
         )
         confirmed = (
