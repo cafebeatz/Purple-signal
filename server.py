@@ -2348,6 +2348,12 @@ async def _member_record_today(user_id: str) -> None:
 @api.get("/members/overview")
 async def members_overview(user=Depends(get_current_user)):
     await _member_record_today(user["id"])
+    if not user.get("affiliate_tracking_token") and not _member_admin(user):
+        token = secrets.token_urlsafe(24)
+        await db.users.update_one({"id": user["id"], "affiliate_tracking_token": {"$exists": False}},
+                                  {"$set": {"affiliate_tracking_token": token, "affiliate_verified": False}})
+        user["affiliate_tracking_token"] = token
+        user["affiliate_verified"] = bool(user.get("affiliate_verified", False))
     today = utc_now().date()
     monday = today - timedelta(days=today.weekday())
     start, end = monday.isoformat(), today.isoformat()
