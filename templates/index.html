@@ -1596,54 +1596,7 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
 
 
 
-<script>
-/* Sala virtual: personagens autônomos, circulação e entrega de sinais reais. */
-(function(){
-  const room=document.getElementById('ps-robot-room');
-  if(!room)return;
-  const seed=room.querySelector('.ps-robot');
-  const extraStarts=[[30,29],[50,25],[70,29],[30,73],[50,78],[70,73]];
-  extraStarts.forEach((p,i)=>{
-    const clone=seed.cloneNode(true);clone.className='ps-robot';clone.dataset.robot=String(i+4);clone.dataset.role=['VOLUME','PRECISÃO','CONFIANÇA','ESTRATÉGIA','RADAR','INTELIGÊNCIA'][i];
-    clone.style.left=p[0]+'%';clone.style.top=p[1]+'%';clone.querySelector('.ps-robot-tag').textContent='ANALISTA '+(i+5)+' · '+clone.dataset.role;
-    room.insertBefore(clone,room.querySelector('.ps-command-table'));
-  });
-  const robots=[...room.querySelectorAll('.ps-robot')];
-  const state=document.getElementById('ps-room-state');
-  const tableSignal=document.getElementById('ps-table-signal');
-  const deliveries=document.getElementById('ps-room-deliveries');
-  const table=room.querySelector('.ps-command-table');
-  const homes=[
-    {x:15,y:29},{x:32,y:26},{x:50,y:24},{x:68,y:26},{x:85,y:29},
-    {x:15,y:72},{x:32,y:76},{x:50,y:79},{x:68,y:76},{x:85,y:72}
-  ];
-  const zones=homes.map((home,index)=>{
-    const col=index%5,row=index<5?0:1;
-    const baseX=14+col*18,baseY=row?72:27;
-    return [
-      {x:Math.max(8,baseX-4),y:baseY-7},
-      {x:Math.min(92,baseX+5),y:baseY+2},
-      {x:baseX,y:baseY+8},
-      {x:home.x,y:home.y}
-    ];
-  });
-  const busy=new Set();let delivered=0,lastKey='';
-  const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
-  function place(robot,x,y){const previous=parseFloat(robot.style.left)||x;robot.classList.toggle('facing-left',x<previous);robot.style.left=x+'%';robot.style.top=y+'%';}
-  function patrolLabel(){if(!busy.size)state.textContent='ANALISTAS EM ATIVIDADE';}
-  async function wander(robot,index){
-    while(room.isConnected){
-      if(!busy.has(index)){
-        const target=zones[index];
-        robot.classList.add('walking');place(robot,target.x,target.y);
-        await sleep(1450+Math.random()*550);robot.classList.remove('walking');
-        await sleep(900+Math.random()*2100);
-      }else{await sleep(350);}
-    }
-  }
-  robots.forEach((robot,index)=>{setTimeout(()=>wander(robot,index),index*420);});
-  async function mission(robot,index,asset,direction){
-    busy.add(index);robo<style>
+<style>
 /* Sala 2D clássica: leitura limpa, personagens separados e sem cenário 3D pesado. */
 .ps-pixi-room{height:500px!important;min-height:500px!important;background:#111326!important;border:1px solid rgba(168,85,247,.35)!important}
 .ps-pixi-stage{position:absolute;inset:38px 8px 34px;overflow:hidden}
