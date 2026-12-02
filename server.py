@@ -2216,7 +2216,7 @@ async def affstore_postback(
     """
     Endpoint dedicado ao evento Registration da Affstore.
     Só aceita chamadas quando AFFSTORE_POSTBACK_SECRET estiver configurado.
-    Registra eventos de forma idempotente; não concede benefício por si só.
+    Registra eventos de forma idempotente e deixa a liberação exclusivamente para o administrador.
     """
     expected_secret = os.environ.get("AFFSTORE_POSTBACK_SECRET", "")
     if not expected_secret:
@@ -2271,31 +2271,27 @@ async def affstore_postback(
         logger.warning("Falha ao gravar evento Affstore %s: %s", clean_event_id, exc)
         raise HTTPException(status_code=503, detail="Não foi possível registrar o evento.")
 
-    # Só uma Registration Revenue com token pessoal válido libera o painel.
-    # A unicidade do event_id evita reaplicar o mesmo evento.
-    await db.users.update_one(
-        {"id": member["id"], "affiliate_tracking_token": clean_afftrack},
-        {"$set": {"affiliate_verified": True, "affiliate_verified_at": now,
-                  "affiliate_trader_id": clean_trader_id, "affiliate_event_id": clean_event_id}},
-    )
+    # A Affstore apenas registra a conversão e a associa ao membro.
+    # A liberação do painel é sempre manual, pelo administrador do Purple Signal.
     await db.affiliate_clicks.update_one(
         {"user_id": member["id"]},
         {"$set": {"user_id": member["id"], "user_name": member.get("name"),
                   "email": member.get("email"), "affiliate_id": "844436",
-                  "aff_model": "revenue", "status": "verified",
-                  "verified_at": now, "trader_id": clean_trader_id}},
+                  "aff_model": "revenue", "status": "pending_admin_review",
+                  "trader_id": clean_trader_id, "registration_received_at": now}},
         upsert=True,
     )
     await db.affstore_events.update_one(
         {"event_id": clean_event_id},
-        {"$set": {"status": "matched_member_verified", "purple_signal_user_id": member["id"],
+        {"$set": {"status": "pending_admin_review", "purple_signal_user_id": member["id"],
                   "purple_signal_email": member.get("email")}},
     )
     stored = await db.affstore_events.find_one({"event_id": clean_event_id}, {"_id": 0})
     return {
         "ok": True,
         "duplicate": bool(stored and stored.get("received_at") != now),
-        "status": (stored or {}).get("status", "matched_member_verified"),
+        "status": (stored or {}).get("status", "pending_admin_review"),
+        "message": "Cadastro recebido. A liberação depende da aprovação do administrador.",
     }
 
 
