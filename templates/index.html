@@ -374,6 +374,41 @@ body:after{opacity:.18;background-image:linear-gradient(90deg,transparent 0 47px
 .ps-robot-room.has-delivery .ps-table-core{animation:psTablePulse .7s ease-in-out 2}
 @media(max-width:850px){.ps-robot-room{height:178px}.ps-command-table{width:82px;height:60px}}
 @media(prefers-reduced-motion:reduce){.ps-robot,.ps-table-ring,.ps-table-core{animation:none!important;transition:none!important}}
+
+/* Personagens humanoides e navegação autônoma */
+.ps-robot{width:58px;height:76px;display:block;transition:left 1.65s cubic-bezier(.2,.72,.22,1),top 1.65s cubic-bezier(.2,.72,.22,1);z-index:5}
+.ps-avatar{position:absolute;left:50%;top:50%;width:42px;height:58px;transform:translate(-50%,-50%);filter:drop-shadow(0 5px 5px #000b)}
+.ps-avatar-head{position:absolute;left:10px;top:1px;width:23px;height:19px;border:1px solid #d9c5ff;border-radius:9px 9px 7px 7px;background:linear-gradient(145deg,#f1eaff,#8b69d8 62%,#253c70);box-shadow:0 0 12px #a855f7aa,inset 0 2px 3px #fff}
+.ps-avatar-head:after{content:"";position:absolute;left:4px;right:4px;bottom:4px;height:5px;border-radius:4px;background:linear-gradient(90deg,#22d3ee,#8b5cf6);box-shadow:0 0 7px #22d3ee}
+.ps-avatar-head i,.ps-avatar-head b{position:absolute;top:6px;width:3px;height:3px;border-radius:50%;background:#67f7ff;box-shadow:0 0 5px #22d3ee;z-index:2}
+.ps-avatar-head i{left:5px}.ps-avatar-head b{right:5px}
+.ps-avatar-antenna{position:absolute;left:20px;top:-5px;width:2px;height:7px;background:#a78bfa}
+.ps-avatar-antenna:after{content:"";position:absolute;left:-2px;top:-3px;width:6px;height:6px;border-radius:50%;background:#67e8f9;box-shadow:0 0 8px #22d3ee}
+.ps-avatar-neck{position:absolute;left:19px;top:19px;width:6px;height:5px;background:#8b78c9}
+.ps-avatar-torso{position:absolute;left:7px;top:23px;width:29px;height:21px;border:1px solid #c4b5fd;border-radius:7px 7px 5px 5px;background:linear-gradient(145deg,#e9ddff,#7951c5 58%,#263d70);box-shadow:inset 0 1px 3px #fff8,0 0 8px #8b5cf688}
+.ps-avatar-torso:after{content:"";position:absolute;left:10px;top:5px;width:7px;height:7px;border-radius:3px;background:linear-gradient(145deg,#22d3ee,#7c3aed);box-shadow:0 0 8px #22d3ee}
+.ps-avatar-torso i,.ps-avatar-torso b{position:absolute;top:3px;width:4px;height:4px;border-radius:50%;background:#dbeafe}
+.ps-avatar-torso i{left:3px}.ps-avatar-torso b{right:3px}
+.ps-avatar-arm{position:absolute;top:25px;width:7px;height:21px;border:1px solid #bba8f5;border-radius:5px;background:linear-gradient(#c9b7ff,#6546a7);transform-origin:top center}
+.ps-avatar-arm.left{left:2px;transform:rotate(13deg)}.ps-avatar-arm.right{right:2px;transform:rotate(-13deg)}
+.ps-avatar-leg{position:absolute;top:43px;width:9px;height:14px;border:1px solid #a995e8;border-radius:3px 3px 5px 5px;background:linear-gradient(#7956bd,#263d70);transform-origin:top center}
+.ps-avatar-leg.left{left:12px}.ps-avatar-leg.right{right:12px}
+.ps-robot-tag{position:absolute;left:50%;top:68px;transform:translateX(-50%);font-size:6px;letter-spacing:.07em;color:#e9d5ff;background:#170d2cdd;border:1px solid #a855f777;border-radius:5px;padding:2px 4px;white-space:nowrap}
+.ps-robot.walking .ps-avatar-leg.left{animation:psWalkLeg .28s ease-in-out infinite alternate}
+.ps-robot.walking .ps-avatar-leg.right{animation:psWalkLeg .28s ease-in-out infinite alternate-reverse}
+.ps-robot.walking .ps-avatar-arm.left{animation:psWalkArm .28s ease-in-out infinite alternate}
+.ps-robot.walking .ps-avatar-arm.right{animation:psWalkArm .28s ease-in-out infinite alternate-reverse}
+.ps-robot:not(.walking) .ps-avatar{animation:psIdle .0s}
+.ps-robot.on-mission .ps-robot-tag{color:#67e8f9;border-color:#22d3ee}
+.ps-robot.facing-left .ps-avatar{transform:translate(-50%,-50%) scaleX(-1)}
+.ps-robot-carry{left:43px;top:3px;width:16px;height:16px}
+@keyframes psWalkLeg{from{transform:rotate(-22deg)}to{transform:rotate(22deg)}}
+@keyframes psWalkArm{from{transform:rotate(18deg)}to{transform:rotate(-18deg)}}
+@keyframes psIdle{0%,100%{translate:0 0}50%{translate:0 -2px}}
+.ps-robot-room.has-delivery .ps-command-table{box-shadow:0 0 34px rgba(34,211,238,.58),inset 0 0 22px rgba(168,85,247,.4)}
+@media(max-width:850px){.ps-robot{transform:scale(.82)}.ps-robot-tag{font-size:5px}}
+@media(prefers-reduced-motion:reduce){.ps-robot.walking .ps-avatar-leg,.ps-robot.walking .ps-avatar-arm{animation:none!important}}
+
 /* ===== END SALA ROBÓTICA VIRTUAL ===== */
 
 </style>
@@ -491,10 +526,10 @@ body:after{opacity:.18;background-image:linear-gradient(90deg,transparent 0 47px
         <div class="ps-robot-room" id="ps-robot-room" aria-label="Sala virtual de robôs do Purple Signal">
           <div class="ps-room-topline"><span><i></i> SALA DE OPERAÇÕES</span><b id="ps-room-state">ROBÔS EM PATRULHA</b></div>
           <div class="ps-room-grid"></div><div class="ps-room-track ps-track-a"></div><div class="ps-room-track ps-track-b"></div>
-          <div class="ps-robot robot-a" data-robot="0" style="left:12%;top:24%"><span class="ps-robot-carry"></span><span class="ps-robot-body"><i></i><b></b></span></div>
-          <div class="ps-robot robot-b" data-robot="1" style="left:76%;top:22%"><span class="ps-robot-carry"></span><span class="ps-robot-body"><i></i><b></b></span></div>
-          <div class="ps-robot robot-c" data-robot="2" style="left:18%;top:75%"><span class="ps-robot-carry"></span><span class="ps-robot-body"><i></i><b></b></span></div>
-          <div class="ps-robot robot-d" data-robot="3" style="left:83%;top:72%"><span class="ps-robot-carry"></span><span class="ps-robot-body"><i></i><b></b></span></div>
+          <div class="ps-robot robot-a" data-robot="0" data-role="RSI" style="left:12%;top:24%"><span class="ps-robot-carry"></span><span class="ps-avatar"><span class="ps-avatar-antenna"></span><span class="ps-avatar-head"><i></i><b></b></span><span class="ps-avatar-neck"></span><span class="ps-avatar-torso"><i></i><b></b></span><span class="ps-avatar-arm left"></span><span class="ps-avatar-arm right"></span><span class="ps-avatar-leg left"></span><span class="ps-avatar-leg right"></span></span><span class="ps-robot-tag">RSI</span></div>
+          <div class="ps-robot robot-b" data-robot="1" data-role="KDJ" style="left:76%;top:22%"><span class="ps-robot-carry"></span><span class="ps-avatar"><span class="ps-avatar-antenna"></span><span class="ps-avatar-head"><i></i><b></b></span><span class="ps-avatar-neck"></span><span class="ps-avatar-torso"><i></i><b></b></span><span class="ps-avatar-arm left"></span><span class="ps-avatar-arm right"></span><span class="ps-avatar-leg left"></span><span class="ps-avatar-leg right"></span></span><span class="ps-robot-tag">KDJ</span></div>
+          <div class="ps-robot robot-c" data-robot="2" data-role="TENDÊNCIA" style="left:18%;top:75%"><span class="ps-robot-carry"></span><span class="ps-avatar"><span class="ps-avatar-antenna"></span><span class="ps-avatar-head"><i></i><b></b></span><span class="ps-avatar-neck"></span><span class="ps-avatar-torso"><i></i><b></b></span><span class="ps-avatar-arm left"></span><span class="ps-avatar-arm right"></span><span class="ps-avatar-leg left"></span><span class="ps-avatar-leg right"></span></span><span class="ps-robot-tag">TENDÊNCIA</span></div>
+          <div class="ps-robot robot-d" data-robot="3" data-role="PRICE ACTION" style="left:83%;top:72%"><span class="ps-robot-carry"></span><span class="ps-avatar"><span class="ps-avatar-antenna"></span><span class="ps-avatar-head"><i></i><b></b></span><span class="ps-avatar-neck"></span><span class="ps-avatar-torso"><i></i><b></b></span><span class="ps-avatar-arm left"></span><span class="ps-avatar-arm right"></span><span class="ps-avatar-leg left"></span><span class="ps-avatar-leg right"></span></span><span class="ps-robot-tag">PRICE ACTION</span></div>
           <div class="ps-command-table"><span class="ps-table-ring"></span><span class="ps-table-core">PS</span><small>MESA CENTRAL</small><b id="ps-table-signal">AGUARDANDO SINAL</b></div>
           <div class="ps-room-footer"><span><i></i> MOVIMENTAÇÃO VIRTUAL ATIVA</span><span id="ps-room-deliveries">0 SINAIS ENTREGUES</span></div>
         </div>
@@ -1325,7 +1360,7 @@ body:after{opacity:.18;background-image:linear-gradient(90deg,transparent 0 47px
 
 
 <script>
-/* Sala virtual: patrulha contínua e missões disparadas somente por sinais reais renderizados pela API. */
+/* Sala virtual: personagens autônomos, circulação e entrega de sinais reais. */
 (function(){
   const room=document.getElementById('ps-robot-room');
   if(!room)return;
@@ -1335,30 +1370,46 @@ body:after{opacity:.18;background-image:linear-gradient(90deg,transparent 0 47px
   const deliveries=document.getElementById('ps-room-deliveries');
   const table=room.querySelector('.ps-command-table');
   const homes=[{x:12,y:24},{x:76,y:22},{x:18,y:75},{x:83,y:72}];
+  const zones=[
+    [{x:12,y:24},{x:25,y:25},{x:22,y:42},{x:12,y:52}],
+    [{x:76,y:22},{x:88,y:29},{x:78,y:42},{x:88,y:52}],
+    [{x:18,y:75},{x:30,y:68},{x:25,y:85},{x:12,y:83}],
+    [{x:83,y:72},{x:70,y:68},{x:78,y:86},{x:90,y:82}]
+  ];
   const busy=new Set();let delivered=0,lastKey='';
   const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
-  function place(robot,x,y){robot.style.left=x+'%';robot.style.top=y+'%';}
-  function patrolLabel(){if(!busy.size)state.textContent='ROBÔS EM PATRULHA';}
+  function place(robot,x,y){const previous=parseFloat(robot.style.left)||x;robot.classList.toggle('facing-left',x<previous);robot.style.left=x+'%';robot.style.top=y+'%';}
+  function patrolLabel(){if(!busy.size)state.textContent='ANALISTAS EM ATIVIDADE';}
+  async function wander(robot,index){
+    while(room.isConnected){
+      if(!busy.has(index)){
+        const options=zones[index];const target=options[Math.floor(Math.random()*options.length)];
+        robot.classList.add('walking');place(robot,target.x,target.y);
+        await sleep(1450+Math.random()*550);robot.classList.remove('walking');
+        await sleep(900+Math.random()*2100);
+      }else{await sleep(350);}
+    }
+  }
+  robots.forEach((robot,index)=>{setTimeout(()=>wander(robot,index),index*420);});
   async function mission(robot,index,asset,direction){
-    busy.add(index);robot.classList.add('on-mission');
-    state.textContent='TRANSPORTANDO SINAL';
+    busy.add(index);robot.classList.add('on-mission','walking');
+    state.textContent='ANALISTA LEVANDO LEITURA';
     const sign=direction==='CALL'?'COMPRA':'VENDA';
     const carry=robot.querySelector('.ps-robot-carry');
     carry.style.borderColor=direction==='CALL'?'#43e6bd':'#fb7185';
     carry.style.boxShadow=direction==='CALL'?'0 0 12px #43e6bd':'0 0 12px #fb7185';
     place(robot,50,52);
-    await sleep(1350);
+    await sleep(1750);
+    robot.classList.remove('walking');
     tableSignal.textContent=(asset||'ATIVO')+' · '+sign;
-    table.classList.add('delivered');
-    room.classList.add('has-delivery');
+    table.classList.add('delivered');room.classList.add('has-delivery');
     delivered++;deliveries.textContent=delivered+' SINAIS ENTREGUES';
-    state.textContent='SINAL ENTREGUE À MESA';
-    await sleep(1900);
-    place(robot,homes[index].x,homes[index].y);
-    await sleep(1250);
-    robot.classList.remove('on-mission');
-    busy.delete(index);room.classList.remove('has-delivery');
-    patrolLabel();
+    state.textContent='SENTINELA RECEBEU A LEITURA';
+    await sleep(2100);
+    robot.classList.add('walking');place(robot,homes[index].x,homes[index].y);
+    await sleep(1750);
+    robot.classList.remove('walking','on-mission');
+    busy.delete(index);room.classList.remove('has-delivery');patrolLabel();
   }
   window.PSRobotRoom={
     dispatch(signal,direction){
@@ -1369,13 +1420,12 @@ body:after{opacity:.18;background-image:linear-gradient(90deg,transparent 0 47px
       const asset=String(signal?.asset||signal?.symbol||signal?.pair||'ATIVO').replace(/[^a-zA-Z0-9/_-]/g,'').slice(0,16);
       const normalized=['CALL','BUY','COMPRA'].includes(dir)?'CALL':'PUT';
       const index=robots.findIndex((_,i)=>!busy.has(i));
-      if(index<0){state.textContent='ROBÔS EM MISSÃO · FILA ATIVA';return;}
+      if(index<0){state.textContent='EQUIPE EM MISSÃO · AGUARDANDO';return;}
       mission(robots[index],index,asset,normalized);
     }
   };
   patrolLabel();
-})();
-</script>
+})();</script>
 
 </body>
 </html>
