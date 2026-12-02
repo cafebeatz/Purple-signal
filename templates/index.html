@@ -445,6 +445,69 @@ body:after{opacity:.18;background-image:linear-gradient(90deg,transparent 0 47px
 
 /* ===== END SALA ROBÓTICA VIRTUAL ===== */
 
+
+/* PURPLE SIGNAL · SALA ISOMÉTRICA ANIMADA */
+.ps-robot-room{
+  position:relative!important;isolation:isolate!important;width:100%!important;height:690px!important;min-height:690px!important;
+  overflow:hidden!important;border:2px solid rgba(168,85,247,.58)!important;border-radius:22px!important;
+  background:
+    radial-gradient(ellipse at 50% 47%,rgba(34,211,238,.18),transparent 25%),
+    linear-gradient(180deg,rgba(8,12,35,.12) 0 29%,transparent 29%),
+    repeating-linear-gradient(0deg,transparent 0 47px,rgba(87,112,190,.16) 48px 49px),
+    repeating-linear-gradient(90deg,transparent 0 47px,rgba(87,112,190,.16) 48px 49px),
+    linear-gradient(145deg,#10132f 0%,#17143b 48%,#080f27 100%)!important;
+  box-shadow:inset 0 0 100px rgba(0,0,0,.72),inset 0 -50px 90px rgba(124,58,237,.16),0 0 38px rgba(124,58,237,.2)!important;
+}
+.ps-robot-room:before{
+  content:"";position:absolute;z-index:-1;left:8%;right:8%;top:13%;bottom:5%;
+  background:
+    linear-gradient(135deg,transparent 49.6%,rgba(34,211,238,.32) 50%,transparent 50.4%),
+    linear-gradient(45deg,transparent 49.6%,rgba(168,85,247,.35) 50%,transparent 50.4%),
+    repeating-linear-gradient(0deg,transparent 0 58px,rgba(34,211,238,.11) 59px 60px),
+    repeating-linear-gradient(90deg,transparent 0 58px,rgba(34,211,238,.11) 59px 60px);
+  clip-path:polygon(50% 0,100% 24%,100% 77%,50% 100%,0 77%,0 24%);
+  background-color:rgba(10,18,46,.72);border:1px solid rgba(34,211,238,.25);
+  box-shadow:0 0 60px rgba(34,211,238,.14);transform:perspective(900px) rotateX(12deg);
+}
+.ps-robot-room:after{
+  content:"";position:absolute;z-index:0;inset:0;pointer-events:none;
+  background:
+    linear-gradient(90deg,transparent 0 8%,rgba(34,211,238,.1) 8.2%,transparent 8.5% 91.5%,rgba(168,85,247,.12) 92%,transparent 92.3%),
+    linear-gradient(180deg,rgba(124,58,237,.12),transparent 24% 78%,rgba(34,211,238,.08));
+  animation:ps-room-lights 8s ease-in-out infinite alternate;
+}
+@keyframes ps-room-lights{from{opacity:.45}to{opacity:1}}
+.ps-room-grid{display:none!important}
+.ps-room-track{z-index:1!important;border:1px solid rgba(34,211,238,.2)!important;border-radius:50%!important;transform:translate(-50%,-50%) rotateX(58deg)!important;box-shadow:0 0 25px rgba(34,211,238,.07)!important}
+.ps-track-a{left:50%!important;top:55%!important;width:70%!important;height:40%!important}
+.ps-track-b{left:50%!important;top:55%!important;width:49%!important;height:28%!important}
+.ps-command-table{z-index:5!important;left:50%!important;top:53%!important;width:220px!important;height:158px!important;border:2px solid rgba(34,211,238,.75)!important;border-radius:28px!important;background:radial-gradient(circle at 50% 35%,rgba(34,211,238,.34),rgba(22,13,62,.96) 66%)!important;box-shadow:0 0 0 10px rgba(124,58,237,.12),0 0 48px rgba(34,211,238,.48),inset 0 0 34px rgba(168,85,247,.4)!important;transform:translate(-50%,-50%)!important}
+.ps-table-ring{width:145px!important;height:86px!important;border:2px solid #22d3ee!important;box-shadow:0 0 25px #22d3ee88!important;animation:ps-ring-pulse 3s ease-in-out infinite!important}
+.ps-table-core{width:62px!important;height:62px!important;border:2px solid #c084fc!important;background:radial-gradient(circle,#e9d5ff,#7c3aed 52%,#171044)!important;box-shadow:0 0 30px #a855f7!important;animation:ps-core-pulse 2.4s ease-in-out infinite!important}
+@keyframes ps-ring-pulse{50%{transform:scale(1.08);opacity:.65}}
+@keyframes ps-core-pulse{50%{filter:brightness(1.4);box-shadow:0 0 44px #22d3ee}}
+.ps-command-table small,.ps-command-table>b{position:relative;z-index:2;text-shadow:0 2px 5px #000!important}
+.ps-robot{z-index:3!important;width:92px!important;height:132px!important;transform:translate(-50%,-50%)!important;transform-origin:50% 85%!important;filter:drop-shadow(0 12px 10px rgba(0,0,0,.7))!important}
+.ps-avatar{width:78px!important;height:108px!important;image-rendering:pixelated!important}
+.ps-avatar-head{background:linear-gradient(145deg,#f8fafc,#a5b4fc 42%,#475569)!important;border:3px solid #c4b5fd!important;box-shadow:0 0 22px #a855f7!important}
+.ps-avatar-head:after{background:linear-gradient(90deg,#22d3ee,#e0f2fe,#22d3ee)!important;box-shadow:0 0 12px #22d3ee!important}
+.ps-avatar-torso{background:linear-gradient(135deg,#f8fafc,#a5b4fc 38%,#312e81)!important;border:3px solid #c4b5fd!important;box-shadow:inset 0 0 10px #fff,0 0 20px #8b5cf6!important}
+.ps-avatar-torso:after{background:radial-gradient(circle,#ecfeff,#22d3ee 48%,#2563eb)!important;box-shadow:0 0 15px #22d3ee!important}
+.ps-avatar-arm,.ps-avatar-leg{background:linear-gradient(90deg,#334155,#e2e8f0 48%,#475569)!important;border:2px solid #a5b4fc!important}
+.ps-avatar-antenna{background:#22d3ee!important;box-shadow:0 0 12px #22d3ee!important}
+.ps-robot-tag{top:112px!important;left:50%!important;transform:translateX(-50%)!important;white-space:nowrap!important;padding:5px 9px!important;border:1px solid rgba(34,211,238,.55)!important;border-radius:8px!important;background:rgba(8,10,30,.96)!important;color:#e9d5ff!important;font-size:10px!important;font-weight:900!important;box-shadow:0 0 15px rgba(34,211,238,.16)!important}
+.ps-robot-carry{z-index:5!important}
+.ps-robot.walking .ps-avatar{animation:ps-robot-walk .32s ease-in-out infinite alternate!important}
+.ps-robot:not(.walking) .ps-avatar{animation:ps-robot-idle 2.8s ease-in-out infinite!important}
+.ps-robot.on-mission{z-index:8!important}
+@keyframes ps-robot-walk{from{transform:translateY(0) rotate(-3deg)}to{transform:translateY(-5px) rotate(3deg)}}
+@keyframes ps-robot-idle{0%,100%{transform:translateY(0)}50%{transform:translateY(-3px)}}
+.ps-robot.facing-left .ps-avatar{transform:scaleX(-1)!important}
+.ps-room-topline,.ps-room-footer{z-index:10!important;left:20px!important;right:20px!important;color:#c4b5fd!important;text-shadow:0 2px 5px #000!important}
+.ps-room-topline{top:15px!important}.ps-room-footer{bottom:13px!important}
+@media(max-width:1050px){.ps-robot-room{height:600px!important;min-height:600px!important}.ps-robot{transform:translate(-50%,-50%) scale(.84)!important}}
+@media(max-width:700px){.ps-robot-room{height:520px!important;min-height:520px!important}.ps-robot{transform:translate(-50%,-50%) scale(.68)!important}.ps-command-table{width:150px!important;height:118px!important}.ps-table-core{width:43px!important;height:43px!important}.ps-room-topline,.ps-room-footer{font-size:8px!important}}
+
 </style>
 <style>
 /* PURPLE SIGNAL — painel completo com navegação lateral e três áreas operacionais */
@@ -1544,10 +1607,10 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
   const room=document.getElementById('ps-robot-room');
   if(!room)return;
   const seed=room.querySelector('.ps-robot');
-  const extraStarts=[[30,27],[50,24],[70,27],[24,48],[76,48],[30,75]];
+  const extraStarts=[[30,29],[50,25],[70,29],[30,73],[50,78],[70,73]];
   extraStarts.forEach((p,i)=>{
-    const clone=seed.cloneNode(true);clone.className='ps-robot';clone.dataset.robot=String(i+4);clone.dataset.role='EQUIPE';
-    clone.style.left=p[0]+'%';clone.style.top=p[1]+'%';clone.querySelector('.ps-robot-tag').textContent='EQUIPE '+(i+1);
+    const clone=seed.cloneNode(true);clone.className='ps-robot';clone.dataset.robot=String(i+4);clone.dataset.role=['VOLUME','PRECISÃO','CONFIANÇA','ESTRATÉGIA','RADAR','INTELIGÊNCIA'][i];
+    clone.style.left=p[0]+'%';clone.style.top=p[1]+'%';clone.querySelector('.ps-robot-tag').textContent='ANALISTA '+(i+5)+' · '+clone.dataset.role;
     room.insertBefore(clone,room.querySelector('.ps-command-table'));
   });
   const robots=[...room.querySelectorAll('.ps-robot')];
@@ -1556,8 +1619,8 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
   const deliveries=document.getElementById('ps-room-deliveries');
   const table=room.querySelector('.ps-command-table');
   const homes=[
-    {x:14,y:25},{x:30,y:25},{x:50,y:23},{x:70,y:25},{x:86,y:25},
-    {x:14,y:72},{x:30,y:75},{x:50,y:77},{x:70,y:75},{x:86,y:72}
+    {x:15,y:29},{x:32,y:26},{x:50,y:24},{x:68,y:26},{x:85,y:29},
+    {x:15,y:72},{x:32,y:76},{x:50,y:79},{x:68,y:76},{x:85,y:72}
   ];
   const zones=homes.map((home,index)=>{
     const col=index%5,row=index<5?0:1;
@@ -1576,7 +1639,7 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
   async function wander(robot,index){
     while(room.isConnected){
       if(!busy.has(index)){
-        const target=zones[Math.floor(Math.random()*zones.length)];
+        const target=zones[index];
         robot.classList.add('walking');place(robot,target.x,target.y);
         await sleep(1450+Math.random()*550);robot.classList.remove('walking');
         await sleep(900+Math.random()*2100);
