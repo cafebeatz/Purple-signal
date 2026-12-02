@@ -136,6 +136,11 @@ class MemberAutoGrantIn(BaseModel):
     days: int = Field(default=30, ge=1, le=30)
 
 
+class MemberStatusIn(BaseModel):
+    blocked: bool
+    reason: Optional[str] = Field(default=None, max_length=240)
+
+
 class BrokerConnectIn(BaseModel):
     broker: str = Field(pattern="^(iqoption|polarium)$")
     email: str = ""
@@ -235,6 +240,8 @@ async def get_current_user(request: Request) -> dict:
     )
     if not user:
         raise HTTPException(status_code=401, detail="Usuário não encontrado")
+    if str(user.get("membership_status", "active")).lower() in {"blocked", "suspended", "banned"} and str(user.get("role", "")).lower() != "admin":
+        raise HTTPException(status_code=403, detail="Conta bloqueada. Entre em contato com o suporte.")
     return user
 
 
@@ -2389,6 +2396,26 @@ async def admin_members(user=Depends(get_current_user)):
     return {"members": members, "auto_requests": requests, "support_tickets": tickets}
 
 
+@api.post("/admin/members/{user_id}/status")
+async def admin_set_member_status(user_id: str, payload: MemberStatusIn, user=Depends(get_current_user)):
+    if not _member_admin(user):
+        raise HTTPException(status_code=403, detail="Acesso exclusivo do administrador.")
+    member = await db.users.find_one({"id": user_id, "role": {"$ne": "admin"}})
+    if not member:
+        raise HTTPException(status_code=404, detail="Membro não encontrado.")
+    status = "blocked" if payload.blocked else "active"
+    update = {"membership_status": status, "membership_status_updated_at": iso_now(),
+              "membership_status_updated_by": user["id"]}
+    if payload.blocked:
+        update["blocked_at"] = iso_now()
+        update["blocked_reason"] = (payload.reason or "").strip() or "Bloqueio administrativo"
+    else:
+        update["blocked_at"] = None
+        update["blocked_reason"] = None
+    await db.users.update_one({"id": user_id}, {"$set": update})
+    return {"ok": True, "user_id": user_id, "membership_status": status}
+
+
 @api.post("/admin/members/{user_id}/auto-grant")
 async def admin_grant_member_auto(user_id: str, payload: MemberAutoGrantIn, user=Depends(get_current_user)):
     if not _member_admin(user):
@@ -3546,6 +3573,14 @@ async def purple_bank_candles(
 
 app.include_router(api)
 
+
+
+@app.get("/admin", include_in_schema=False)
+async def serve_admin_portal():
+    html_file = ROOT_DIR / "admin.html"
+    if not html_file.is_file():
+        raise HTTPException(status_code=404, detail="Portal administrativo não encontrado.")
+    return FileResponse(html_file, media_type="text/html")
 
 
 @app.get("/purple-bank", include_in_schema=False)
