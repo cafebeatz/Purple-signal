@@ -894,6 +894,12 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
 
   <section id="members-panel" class="ps-card hidden" style="grid-column:1/-1;margin:14px 0 24px">
     <div class="ps-section-head"><div><span class="ps-kicker">COMUNIDADE PURPLE SIGNAL</span><h2>Área de Membros</h2><p>Ranking de atividade, acesso adicional ao automático e suporte direto ao administrador.</p></div><div class="flex items-center gap-2"><span class="ps-chip">MEMBERS</span><button id="members-back" class="btn btn-secondary text-xs" type="button">Voltar ao painel</button></div></div>
+    <div class="ps-card mb-4 border border-purple-400/40" id="member-affiliate-card">
+      <div class="ps-card-title"><i data-lucide="handshake"></i><h2>Ative sua conta pela nossa indicação</h2></div>
+      <p class="ps-help mb-3">Acesse a IQ Option pelo nosso link oficial de afiliado e conclua seu cadastro. Depois, a confirmação será conferida pelo registro da Affstore. Apenas clicar no link não libera o modo automático.</p>
+      <div class="flex flex-wrap items-center gap-3"><a id="member-affiliate-link" class="btn btn-primary" href="https://iqoption.net/lp/islamic-trading-account/?aff=844436&aff_model=revenue" target="_blank" rel="noopener noreferrer">Cadastrar na IQ Option pelo link Purple Signal ↗</a><span id="member-affiliate-status" class="ps-help">Indicação ainda não iniciada.</span></div>
+      <p class="ps-help mt-2">Após entrar/cadastrar sua conta no Purple Signal, o painel completo fica disponível. O modo automático continua protegido pelas regras de autorização e validade de até 30 dias.</p>
+    </div>
     <div class="grid grid-cols-1 md:grid-cols-3 gap-3 mb-4">
       <div class="ps-card"><div class="ps-kicker">PONTOS DE HOJE</div><div id="member-today-points" class="text-3xl font-black text-cyan-300">—</div><p class="ps-help">1 ponto por dia com acesso. Não soma por hora.</p></div>
       <div class="ps-card"><div class="ps-kicker">PONTOS NA SEMANA</div><div id="member-week-points" class="text-3xl font-black text-purple-300">—</div><p class="ps-help">Acumulado semanal de segunda a domingo.</p></div>
@@ -963,6 +969,8 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
       $('member-auto-status').textContent=overview.user.role==='admin'?'ADMINISTRADOR — acesso completo':(overview.auto_access.active?'ATIVO':'BLOQUEADO — acesso adicional');
       $('member-auto-expiry').textContent=overview.auto_access.expires_at?'Válido até '+dateFmt(overview.auto_access.expires_at):'Solicite a liberação após a confirmação do pagamento.';
       $('member-auto-request').classList.toggle('hidden',overview.user.role==='admin'||overview.auto_access.active);
+      const affiliateStatus=$('member-affiliate-status');
+      if(affiliateStatus) affiliateStatus.textContent=overview.affiliate?.status==='awaiting_affstore_confirmation'?'Link acessado. Aguardando confirmação oficial da Affstore.':overview.user.role==='admin'?'Conta administradora.':'Indicação ainda não iniciada.';
       $('member-weekly-rank').innerHTML=rank.top3.length?rank.top3.map((x,i)=>'<div class="flex justify-between items-center p-3 rounded-lg border border-purple-500/20 bg-black/20"><span>'+(i===0?'🥇':i===1?'🥈':'🥉')+' '+escapeMemberHtml(x.name)+'</span><b class="text-cyan-300">'+x.points+' pts</b></div>').join(''):'<p class="ps-help">O ranking aparece conforme os membros acumulam dias ativos.</p>';
       $('member-support-list').innerHTML=tickets.items.map(t=>'<div class="p-3 rounded-lg border border-purple-500/20"><b>'+escapeMemberHtml(t.subject)+'</b><span class="pill ml-2">'+escapeMemberHtml(t.status)+'</span><div class="ps-help">'+(t.messages||[]).map(m=>'<p><b>'+escapeMemberHtml(m.from==='admin'?'Suporte':'Você')+':</b> '+escapeMemberHtml(m.message)+'</p>').join('')+'</div></div>').join('')||'<p class="ps-help">Nenhuma conversa aberta.</p>';
       if(overview.user.role==='admin'){
@@ -975,6 +983,10 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
       if(window.lucide)lucide.createIcons();
     }catch(err){toast('Área de membros: '+err.message)}
   }
+  $('member-affiliate-link')?.addEventListener('click',async e=>{
+    try{await api('/members/affiliate/click',{method:'POST',body:JSON.stringify({})});$('member-affiliate-status').textContent='Indicação registrada. Aguardando confirmação oficial da Affstore.';}
+    catch(err){toast('Não foi possível registrar o clique: '+err.message);e.preventDefault();}
+  });
   $('members-nav')?.addEventListener('click',e=>{e.preventDefault();loadMembersPanel()});
   $('members-back')?.addEventListener('click',()=>{$('members-panel').classList.add('hidden');$('ps-layout').classList.remove('hidden')});
   $('member-support-form')?.addEventListener('submit',async e=>{e.preventDefault();try{await api('/members/support',{method:'POST',body:JSON.stringify({subject:$('member-support-subject').value,message:$('member-support-message').value})});$('member-support-message').value='';toast('Mensagem enviada ao suporte.');await loadMembersPanel()}catch(err){toast(err.message)}});
