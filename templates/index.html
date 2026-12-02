@@ -1618,10 +1618,10 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
  const state=document.getElementById('ps-room-state'),deliveries=document.getElementById('ps-room-deliveries');
  let W=900,H=520,last=performance.now(),elapsed=0,delivered=0,lastKey='',scale=1;
  const rand=(a,b)=>a+Math.random()*(b-a);
- const iso=(x,y,z=0)=>({x:W*.5+(x-y)*34*scale,y:H*.49+(x+y)*17*scale-z*scale});
+ const iso=(x,y,z=0)=>({x:W*.5+((x-6)*40+(y-4)*14)*scale,y:H*.47+((x-6)*8+(y-4)*20)*scale-z*scale});
  function resize(){
   const dpr=Math.min(window.devicePixelRatio||1,2),r=host.getBoundingClientRect();
-  W=Math.max(320,r.width);H=Math.max(300,r.height);scale=Math.min(W/900,H/520)*.72;
+  W=Math.max(320,r.width);H=Math.max(300,r.height);scale=Math.min(W/900,H/520);
   canvas.width=Math.round(W*dpr);canvas.height=Math.round(H*dpr);
   canvas.style.width=W+'px';canvas.style.height=H+'px';
   ctx.setTransform(dpr,0,0,dpr,0,0);layout();
