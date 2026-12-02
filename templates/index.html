@@ -409,6 +409,40 @@ body:after{opacity:.18;background-image:linear-gradient(90deg,transparent 0 47px
 @media(max-width:850px){.ps-robot{transform:scale(.82)}.ps-robot-tag{font-size:5px}}
 @media(prefers-reduced-motion:reduce){.ps-robot.walking .ps-avatar-leg,.ps-robot.walking .ps-avatar-arm{animation:none!important}}
 
+
+/* Mini-equipe em estilo jogo isométrico: avatares compactos em circulação */
+.ps-robot-room{height:238px;background-image:linear-gradient(155deg,rgba(13,10,36,.18),rgba(8,14,35,.28)),radial-gradient(ellipse at 50% 65%,rgba(110,65,190,.34),transparent 58%),linear-gradient(145deg,#0b1026,#100923 58%,#071321)}
+.ps-room-grid{opacity:.13;background-size:19px 19px;transform:perspective(300px) rotateX(28deg) scale(1.4);transform-origin:center 78%}
+.ps-room-track{border-style:solid;border-color:rgba(168,85,247,.15)}
+.ps-robot{width:34px;height:47px;z-index:5}
+.ps-avatar{width:28px;height:40px;transform:translate(-50%,-50%)}
+.ps-avatar-head{left:7px;top:0;width:16px;height:14px;border-radius:6px 6px 5px 5px}
+.ps-avatar-head:after{left:3px;right:3px;bottom:3px;height:3px}
+.ps-avatar-head i,.ps-avatar-head b{top:4px;width:2px;height:2px}
+.ps-avatar-head i{left:3px}.ps-avatar-head b{right:3px}
+.ps-avatar-antenna{left:13px;top:-4px;height:5px}
+.ps-avatar-antenna:after{left:-2px;top:-2px;width:5px;height:5px}
+.ps-avatar-neck{left:12px;top:14px;width:4px;height:3px}
+.ps-avatar-torso{left:4px;top:17px;width:20px;height:14px;border-radius:5px 5px 4px 4px}
+.ps-avatar-torso:after{left:7px;top:4px;width:5px;height:5px}
+.ps-avatar-torso i,.ps-avatar-torso b{top:2px;width:3px;height:3px}
+.ps-avatar-torso i{left:2px}.ps-avatar-torso b{right:2px}
+.ps-avatar-arm{top:18px;width:5px;height:14px}
+.ps-avatar-arm.left{left:1px}.ps-avatar-arm.right{right:1px}
+.ps-avatar-leg{top:30px;width:6px;height:10px}
+.ps-avatar-leg.left{left:8px}.ps-avatar-leg.right{right:8px}
+.ps-robot-tag{top:43px;font-size:5px;padding:1px 3px;opacity:.9}
+.ps-robot:nth-of-type(3n) .ps-avatar-head{background:linear-gradient(145deg,#d7fff8,#279eaa 65%,#17436c)}
+.ps-robot:nth-of-type(4n) .ps-avatar-head{background:linear-gradient(145deg,#ffe6c7,#c47b43 65%,#57346f)}
+.ps-robot:nth-of-type(5n) .ps-avatar-head{background:linear-gradient(145deg,#fff0ff,#b65bc9 65%,#46306f)}
+.ps-robot:nth-of-type(3n) .ps-avatar-torso{background:linear-gradient(145deg,#b8fff4,#247e91 60%,#203c70)}
+.ps-robot:nth-of-type(4n) .ps-avatar-torso{background:linear-gradient(145deg,#ffe0b5,#a95c40 60%,#263d70)}
+.ps-robot:nth-of-type(5n) .ps-avatar-torso{background:linear-gradient(145deg,#f7caff,#9b4fbd 60%,#263d70)}
+.ps-robot-tag{background:#100a25e8}
+.ps-robot.walking .ps-avatar{animation:psMiniBob .28s ease-in-out infinite alternate}
+@keyframes psMiniBob{to{translate:0 -2px}}
+@media(max-width:850px){.ps-robot-room{height:220px}.ps-robot{transform:scale(.92)}}
+
 /* ===== END SALA ROBÓTICA VIRTUAL ===== */
 
 </style>
@@ -1364,6 +1398,13 @@ body:after{opacity:.18;background-image:linear-gradient(90deg,transparent 0 47px
 (function(){
   const room=document.getElementById('ps-robot-room');
   if(!room)return;
+  const seed=room.querySelector('.ps-robot');
+  const extraStarts=[[34,18],[48,22],[64,18],[35,78],[49,83],[65,77]];
+  extraStarts.forEach((p,i)=>{
+    const clone=seed.cloneNode(true);clone.className='ps-robot';clone.dataset.robot=String(i+4);clone.dataset.role='EQUIPE';
+    clone.style.left=p[0]+'%';clone.style.top=p[1]+'%';clone.querySelector('.ps-robot-tag').textContent='EQUIPE '+(i+1);
+    room.insertBefore(clone,room.querySelector('.ps-command-table'));
+  });
   const robots=[...room.querySelectorAll('.ps-robot')];
   const state=document.getElementById('ps-room-state');
   const tableSignal=document.getElementById('ps-table-signal');
@@ -1383,7 +1424,7 @@ body:after{opacity:.18;background-image:linear-gradient(90deg,transparent 0 47px
   async function wander(robot,index){
     while(room.isConnected){
       if(!busy.has(index)){
-        const options=zones[index];const target=options[Math.floor(Math.random()*options.length)];
+        const target=zones[Math.floor(Math.random()*zones.length)];
         robot.classList.add('walking');place(robot,target.x,target.y);
         await sleep(1450+Math.random()*550);robot.classList.remove('walking');
         await sleep(900+Math.random()*2100);
