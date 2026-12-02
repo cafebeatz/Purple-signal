@@ -680,7 +680,7 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
     </div>
   </header>
 
-  <div class="ps-layout">
+  <div class="ps-layout" id="ps-layout">
     <nav class="ps-rail" aria-label="Navegação principal">
       <a href="#overview-panel" class="ps-rail-link active" title="Visão geral"><i data-lucide="layout-dashboard"></i><span>Visão geral</span></a>
       <a href="#market-news-panel" class="ps-rail-link" title="Notícias"><i data-lucide="newspaper"></i><span>Notícias</span></a>
@@ -689,6 +689,7 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
       <a href="#history-panel" class="ps-rail-link" title="Histórico"><i data-lucide="history"></i><span>Histórico</span></a>
       <a href="#performance-panel" class="ps-rail-link" title="Desempenho"><i data-lucide="chart-no-axes-combined"></i><span>Desempenho</span></a>
       <a href="#broker-view" class="ps-rail-link" title="Conexão com a corretora"><i data-lucide="plug-zap"></i><span>Conexão</span></a>
+      <a href="#members-panel" id="members-nav" class="ps-rail-link" title="Membros"><i data-lucide="users"></i><span>Membros</span></a>
       <div class="ps-rail-spacer"></div><div class="ps-rail-core"><span></span> SENTINELA</div>
     </nav>
 
@@ -890,6 +891,24 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
   </div>
 
 
+
+  <section id="members-panel" class="ps-card hidden" style="grid-column:1/-1;margin:14px 0 24px">
+    <div class="ps-section-head"><div><span class="ps-kicker">COMUNIDADE PURPLE SIGNAL</span><h2>Área de Membros</h2><p>Ranking de atividade, acesso adicional ao automático e suporte direto ao administrador.</p></div><span class="ps-chip">MEMBERS</span></div>
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-3 mb-4">
+      <div class="ps-card"><div class="ps-kicker">PONTOS DE HOJE</div><div id="member-today-points" class="text-3xl font-black text-cyan-300">—</div><p class="ps-help">1 ponto por dia com acesso. Não soma por hora.</p></div>
+      <div class="ps-card"><div class="ps-kicker">PONTOS NA SEMANA</div><div id="member-week-points" class="text-3xl font-black text-purple-300">—</div><p class="ps-help">Acumulado semanal de segunda a domingo.</p></div>
+      <div class="ps-card"><div class="ps-kicker">MODO AUTOMÁTICO</div><div id="member-auto-status" class="text-sm font-bold mt-2">Verificando…</div><p id="member-auto-expiry" class="ps-help"></p><button id="member-auto-request" class="btn btn-primary w-full mt-3" type="button">Solicitar modo automático</button></div>
+    </div>
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-3">
+      <div class="ps-card"><div class="ps-card-title"><i data-lucide="trophy"></i><h2>Top 3 da semana</h2></div><div id="member-weekly-rank" class="space-y-2"><p class="ps-help">Carregando ranking…</p></div></div>
+      <div class="ps-card"><div class="ps-card-title"><i data-lucide="life-buoy"></i><h2>Suporte</h2></div>
+        <form id="member-support-form" class="ps-form-stack"><label>Assunto<input id="member-support-subject" class="field mt-1" required maxlength="120" placeholder="Ex.: Dúvida sobre acesso"></label><label>Mensagem<textarea id="member-support-message" class="field mt-1" rows="4" required maxlength="3000" placeholder="Descreva como podemos ajudar"></textarea></label><button class="btn btn-primary" type="submit">Enviar mensagem ao suporte</button></form>
+        <div id="member-support-list" class="mt-3 space-y-2"></div>
+      </div>
+    </div>
+    <div id="member-admin-panel" class="ps-card hidden mt-3"><div class="ps-card-title"><i data-lucide="shield-check"></i><h2>Painel administrativo — membros</h2></div><div id="member-admin-content" class="space-y-3">Carregando…</div></div>
+  </section>
+
   <div id="toast" class="fixed bottom-4 right-4 max-w-sm panel px-4 py-3 text-sm hidden" role="status"></div>
 </main>
 
@@ -929,6 +948,43 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
   function showApp(){$('auth-panel').classList.add('hidden');$('dashboard').classList.remove('hidden');if(window.lucide)lucide.createIcons()}
   $('auth-toggle').addEventListener('click',()=>{authMode=authMode==='login'?'register':'login';$('auth-name-wrap').classList.toggle('hidden',authMode!=='register');$('auth-submit').textContent=authMode==='login'?'Entrar':'Criar conta';$('auth-toggle').textContent=authMode==='login'?'Criar uma conta':'Já tenho conta';$('auth-password').autocomplete=authMode==='login'?'current-password':'new-password';$('auth-message').textContent=''});
   $('auth-form').addEventListener('submit',async e=>{e.preventDefault();const payload={email:$('auth-email').value.trim(),password:$('auth-password').value};if(authMode==='register')payload.name=$('auth-name').value.trim();try{await api(authMode==='login'?'/auth/login':'/auth/register',{method:'POST',body:JSON.stringify(payload)});authenticated=true;showApp();await refreshAll();startPolling();}catch(err){$('auth-message').textContent=err.message}});
+
+  // Área de membros: módulo independente do scanner e da estratégia.
+  function escapeMemberHtml(value){return String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+  async function loadMembersPanel(){
+    $('members-panel').classList.remove('hidden');
+    $('ps-layout').classList.add('hidden');
+    try{
+      const [overview,rank,tickets]=await Promise.all([
+        api('/members/overview'),api('/members/leaderboard?period=weekly'),api('/members/support')
+      ]);
+      $('member-today-points').textContent=overview.today.points;
+      $('member-week-points').textContent=overview.week_points;
+      $('member-auto-status').textContent=overview.auto_access.active?'ATIVO':'BLOQUEADO — acesso adicional';
+      $('member-auto-expiry').textContent=overview.auto_access.expires_at?'Válido até '+dateFmt(overview.auto_access.expires_at):'Solicite a liberação após a confirmação do pagamento.';
+      $('member-auto-request').classList.toggle('hidden',overview.user.role==='admin'||overview.auto_access.active);
+      $('member-weekly-rank').innerHTML=rank.top3.length?rank.top3.map((x,i)=>'<div class="flex justify-between items-center p-3 rounded-lg border border-purple-500/20 bg-black/20"><span>'+(i===0?'🥇':i===1?'🥈':'🥉')+' '+escapeMemberHtml(x.name)+'</span><b class="text-cyan-300">'+x.points+' pts</b></div>').join(''):'<p class="ps-help">O ranking aparece conforme os membros acumulam dias ativos.</p>';
+      $('member-support-list').innerHTML=tickets.items.map(t=>'<div class="p-3 rounded-lg border border-purple-500/20"><b>'+escapeMemberHtml(t.subject)+'</b><span class="pill ml-2">'+escapeMemberHtml(t.status)+'</span><div class="ps-help">'+(t.messages||[]).map(m=>'<p><b>'+escapeMemberHtml(m.from==='admin'?'Suporte':'Você')+':</b> '+escapeMemberHtml(m.message)+'</p>').join('')+'</div></div>').join('')||'<p class="ps-help">Nenhuma conversa aberta.</p>';
+      if(overview.user.role==='admin'){
+        const admin=await api('/admin/members');
+        $('member-admin-panel').classList.remove('hidden');
+        $('member-admin-content').innerHTML='<div class="ps-help">Membros: '+admin.members.length+' · Solicitações do automático: '+admin.auto_requests.length+' · Chamados: '+admin.support_tickets.length+'</div>'+
+          admin.auto_requests.map(r=>'<div class="p-3 rounded-lg border border-purple-500/20"><b>'+escapeMemberHtml(r.user_name||r.email)+'</b> — '+escapeMemberHtml(r.status)+'<button class="btn btn-secondary mt-2" data-grant-member="'+escapeMemberHtml(r.user_id)+'" type="button">Confirmar pagamento e liberar 30 dias</button></div>').join('')+
+          admin.support_tickets.map(t=>'<div class="p-3 rounded-lg border border-cyan-500/20"><b>'+escapeMemberHtml(t.user_name||t.user_id)+'</b> · '+escapeMemberHtml(t.subject)+'<div class="ps-help">'+escapeMemberHtml((t.messages||[]).at(-1)?.message||'')+'</div><button class="btn btn-secondary mt-2" data-reply-ticket="'+escapeMemberHtml(t.id)+'" type="button">Responder suporte</button></div>').join('');
+      }
+      if(window.lucide)lucide.createIcons();
+    }catch(err){toast('Área de membros: '+err.message)}
+  }
+  $('members-nav')?.addEventListener('click',e=>{e.preventDefault();loadMembersPanel()});
+  $('member-support-form')?.addEventListener('submit',async e=>{e.preventDefault();try{await api('/members/support',{method:'POST',body:JSON.stringify({subject:$('member-support-subject').value,message:$('member-support-message').value})});$('member-support-message').value='';toast('Mensagem enviada ao suporte.');await loadMembersPanel()}catch(err){toast(err.message)}});
+  $('member-auto-request')?.addEventListener('click',async()=>{try{await api('/members/auto/request',{method:'POST'});toast('Solicitação enviada ao administrador.');await loadMembersPanel()}catch(err){toast(err.message)}});
+  $('member-admin-content')?.addEventListener('click',async e=>{
+    const grant=e.target.closest('[data-grant-member]');
+    if(grant){try{const id=grant.dataset.grantMember;const result=await api('/admin/members/'+id+'/auto-grant',{method:'POST',body:JSON.stringify({user_id:id,days:30})});alert('Senha temporária: '+result.temporary_password+'\nValidade: '+dateFmt(result.expires_at));await loadMembersPanel()}catch(err){toast(err.message)}}
+    const reply=e.target.closest('[data-reply-ticket]');
+    if(reply){const message=prompt('Digite a resposta ao membro:');if(message){try{await api('/members/support/'+reply.dataset.replyTicket+'/reply',{method:'POST',body:JSON.stringify({message})});toast('Resposta enviada.');await loadMembersPanel()}catch(err){toast(err.message)}}}
+  });
+
   $('logout').addEventListener('click',async()=>{try{await api('/auth/logout',{method:'POST'})}catch(_){}stopPolling();authenticated=false;brokerConnected=false;scanning=false;showAuth('Sessão encerrada. Entre novamente.');});
   async function checkAuth(){try{await api('/auth/me');authenticated=true;showApp();return true}catch(_){authenticated=false;showAuth();return false}}
 
