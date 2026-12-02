@@ -2184,6 +2184,93 @@ async def api_root():
 
 
 # ---------------------------------------------------------------------------
+# Affstore: recebimento de eventos Registration (sem liberação automática)
+# ---------------------------------------------------------------------------
+
+@api.get("/affstore/postback")
+async def affstore_postback(
+    request: Request,
+    key: str = Query(default=""),
+    event_id: str = Query(min_length=1, max_length=200),
+    trader_id: str = Query(min_length=1, max_length=200),
+    aff_model: str = Query(min_length=1, max_length=40),
+    afftrack: Optional[str] = Query(default=None, max_length=200),
+    clickid: Optional[str] = Query(default=None, max_length=200),
+    country_code: Optional[str] = Query(default=None, max_length=8),
+    platform: Optional[str] = Query(default=None, max_length=80),
+    advertiser: Optional[str] = Query(default=None, max_length=120),
+):
+    """
+    Endpoint dedicado ao evento Registration da Affstore.
+    Só aceita chamadas quando AFFSTORE_POSTBACK_SECRET estiver configurado.
+    Registra eventos de forma idempotente; não concede benefício por si só.
+    """
+    expected_secret = os.environ.get("AFFSTORE_POSTBACK_SECRET", "")
+    if not expected_secret:
+        raise HTTPException(status_code=503, detail="Postback Affstore ainda não foi habilitado no servidor.")
+    if not hmac.compare_digest(key, expected_secret):
+        raise HTTPException(status_code=401, detail="Postback não autorizado.")
+
+    if aff_model.strip().lower() != "revenue":
+        raise HTTPException(status_code=400, detail="Modelo de afiliado diferente de Revenue.")
+
+    expected_afftrack = os.environ.get("AFFSTORE_EXPECTED_AFFTRACK", "").strip()
+    if expected_afftrack and (afftrack or "").strip() != expected_afftrack:
+        raise HTTPException(status_code=403, detail="Identificador afftrack não corresponde ao configurado.")
+
+    clean_event_id = event_id.strip()
+    clean_trader_id = trader_id.strip()
+    if not clean_event_id or not clean_trader_id:
+        raise HTTPException(status_code=422, detail="event_id e trader_id são obrigatórios.")
+
+    now = iso_now()
+    event_doc = {
+        "event_id": clean_event_id,
+        "trader_id": clean_trader_id,
+        "event_type": "registration",
+        "aff_model": "revenue",
+        "afftrack": (afftrack or "").strip() or None,
+        "clickid": (clickid or "").strip() or None,
+        "country_code": (country_code or "").strip() or None,
+        "platform": (platform or "").strip() or None,
+        "advertiser": (advertiser or "").strip() or None,
+        "received_at": now,
+        "status": "received_pending_review",
+        "source": "affstore_postback",
+    }
+    try:
+        await db.affstore_events.update_one(
+            {"event_id": clean_event_id},
+            {"$setOnInsert": event_doc},
+            upsert=True,
+        )
+    except Exception as exc:
+        # A chave única também protege contra eventos duplicados concorrentes.
+        logger.warning("Falha ao gravar evento Affstore %s: %s", clean_event_id, exc)
+        raise HTTPException(status_code=503, detail="Não foi possível registrar o evento.")
+
+    stored = await db.affstore_events.find_one({"event_id": clean_event_id}, {"_id": 0})
+    return {
+        "ok": True,
+        "duplicate": bool(stored and stored.get("received_at") != now),
+        "status": (stored or {}).get("status", "received_pending_review"),
+    }
+
+
+@api.get("/admin/affstore/events")
+async def admin_affstore_events(
+    user=Depends(get_current_user),
+    limit: int = Query(default=100, ge=1, le=500),
+):
+    if not _member_admin(user):
+        raise HTTPException(status_code=403, detail="Acesso exclusivo do administrador.")
+    events = await db.affstore_events.find({}, {"_id": 0}).sort("received_at", DESCENDING).to_list(limit)
+    return {"items": events, "count": len(events)}
+
+
+
+
+# ---------------------------------------------------------------------------
 # Área de membros: ranking, suporte e liberação temporária do automático
 # ---------------------------------------------------------------------------
 
@@ -3517,6 +3604,7 @@ INDEXES: dict[str, list[IndexModel]] = {
         ),
     ],
     "member_activity": [IndexModel([("user_id", ASCENDING), ("day", ASCENDING)], unique=True, name="member_daily_unique")],
+    "affstore_events": [IndexModel([("event_id", ASCENDING)], unique=True, name="affstore_event_id_unique"), IndexModel([("trader_id", ASCENDING), ("received_at", DESCENDING)], name="affstore_trader_received")],
     "member_support": [IndexModel([("user_id", ASCENDING), ("updated_at", DESCENDING)], name="member_support_updated")],
     "member_auto_requests": [IndexModel([("user_id", ASCENDING), ("created_at", DESCENDING)], name="member_auto_requests_created")],
     "strategy_brain_events": [
