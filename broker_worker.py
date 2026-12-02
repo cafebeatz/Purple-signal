@@ -51,7 +51,7 @@ def _patch_hosts(broker: str) -> None:
 
 
 def _open_assets(client, broker: str = "iqoption") -> tuple[list[str], dict[str, list[str]]]:
-    """Descobre ativos confirmados em Binary, Turbo e Digital."""
+    """Descobre ativos confirmados em Binary e Digital, conforme a versão estável."""
     modes: dict[str, set[str]] = {}
     rejected = 0
     data = client.get_all_init_v2() or {}
@@ -69,22 +69,6 @@ def _open_assets(client, broker: str = "iqoption") -> tuple[list[str], dict[str,
             rejected += 1
             continue
         modes.setdefault(candidate, set()).add("binary")
-
-    turbo_actives = (data.get("turbo", {}) or {}).get("actives", {}) or {}
-    turbo_count = 0
-    for active in turbo_actives.values():
-        if not isinstance(active, dict):
-            rejected += 1
-            continue
-        if not active.get("enabled") or active.get("is_suspended"):
-            continue
-        raw_name = str(active.get("name") or "").strip()
-        candidate = raw_name.split(".", 1)[-1].strip()
-        if not candidate:
-            rejected += 1
-            continue
-        modes.setdefault(candidate, set()).add("turbo")
-        turbo_count += 1
 
     digital_count = 0
     digital_open_now = 0
@@ -150,10 +134,10 @@ def _open_assets(client, broker: str = "iqoption") -> tuple[list[str], dict[str,
     open_count = sum("OTC" not in name.upper() for name in result)
     otc_count = len(result) - open_count
     logger.info(
-        "Ativos confirmados: total=%d, binary=%d, turbo=%d, digital_listados=%d, "
+        "Ativos confirmados: total=%d, binary=%d, digital_listados=%d, "
         "digital_abertos_agora=%d, mercado_aberto=%d, otc=%d, entradas_rejeitadas=%d",
         len(result), sum("binary" in values for values in asset_modes.values()),
-        turbo_count, digital_count, digital_open_now, open_count, otc_count, rejected,
+        digital_count, digital_open_now, open_count, otc_count, rejected,
     )
     return result, asset_modes
 
@@ -256,9 +240,15 @@ def worker_main(conn, broker: str, email: str, password: str, account_type: str)
                 f"otc={len(info['assets_by_market']['otc'])}",
                 started
             )
-        except Exception:
-            info["assets"] = []
-            logger.exception("Falha ao carregar ativos; seguindo sem lista de ativos")
+        except Exception as exc:
+            logger.exception("Falha ao carregar ativos; conexão não será confirmada")
+            raise RuntimeError(f"Falha ao carregar a lista de ativos: {exc}") from exc
+
+        if not info["assets"]:
+            raise RuntimeError(
+                "Login realizado, mas a IQ Option não retornou ativos Binary ou Digital. "
+                "A sessão não será marcada como conectada sem uma lista válida."
+            )
 
         stage = "envio da confirmação ao servidor"
         started = time.monotonic()
