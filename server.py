@@ -2762,6 +2762,75 @@ async def scan_start(
     )
 
 
+class ScanRankSelectionIn(BaseModel):
+    asset: str = Field(min_length=1, max_length=120)
+    option_type: str = Field(default="binary", max_length=30)
+    candle_ts: int
+
+
+@api.post("/scan/select")
+async def scan_select_ranked_signal(payload: ScanRankSelectionIn, user=Depends(get_current_user)):
+    """Cria uma aprovação manual a partir de um candidato atual do ranking."""
+    user_id = user["id"]
+    state = _state(user_id)
+    session = _BROKER_SESSIONS.get(user_id)
+
+    if not state.get("running") or state.get("auto_trade"):
+        raise HTTPException(status_code=409, detail="A seleção manual pelo ranking está disponível somente com o Semiautomático ativo.")
+    if not session or not session.connected:
+        raise HTTPException(status_code=400, detail="Conecte a corretora antes de selecionar um sinal.")
+    if state.get("paused"):
+        raise HTTPException(status_code=409, detail="Scanner pausado; retome o Semiautomático para selecionar um sinal.")
+    if state.get("risk_halted"):
+        raise HTTPException(status_code=423, detail="Proteção de banca ativada; nenhuma nova entrada pode ser criada.")
+
+    asset = payload.asset.strip()
+    option_type = payload.option_type.strip().lower()
+    candidate = next((
+        item for item in (state.get("ranking") or [])
+        if str(item.get("asset") or "") == asset
+        and str(item.get("option_type") or "binary").lower() == option_type
+        and int(item.get("candle_ts") or 0) == int(payload.candle_ts)
+    ), None)
+    if not candidate:
+        raise HTTPException(status_code=409, detail="Este item saiu do ranking ou foi atualizado. Selecione o sinal atual.")
+    direction = str(candidate.get("direction") or "").upper()
+    confidence = float(candidate.get("confidence") or 0)
+    if not bool(candidate.get("entry_confirmed")) or direction not in {"CALL", "PUT"}:
+        raise HTTPException(status_code=409, detail="Este ativo ainda não possui sinal confirmado pela estratégia. Aguarde a confirmação no ranking.")
+    if confidence < float(state.get("min_confidence") or 0):
+        raise HTTPException(status_code=409, detail="Confiança abaixo do mínimo configurado. Nenhuma ordem foi criada.")
+    if asset not in session.assets or option_type not in session.asset_modes.get(asset, ["binary"]):
+        raise HTTPException(status_code=409, detail="Ativo ou modalidade não confirmado pela corretora.")
+
+    close_ts = int(candidate.get("candle_close_at") or 0)
+    if close_ts <= int(utc_now().timestamp()):
+        raise HTTPException(status_code=409, detail="A janela deste sinal terminou. Aguarde a próxima leitura do ativo.")
+
+    existing = await db.signals.find_one({
+        "user_id": user_id,
+        "session_id": state["session_id"],
+        "asset": asset,
+        "option_type": option_type,
+        "candle_ts": int(payload.candle_ts),
+    }, {"_id": 0, "id": 1, "approval_status": 1})
+    if existing:
+        if existing.get("approval_status") == "AGUARDANDO_CONFIRMACAO":
+            return {"ok": True, "signal_id": existing["id"], "message": "Este sinal já está aguardando sua confirmação."}
+        raise HTTPException(status_code=409, detail="Este sinal já foi processado ou está registrado.")
+
+    doc = _signal_doc(user_id, candidate, "M1", session, state)
+    doc["manual_rank_selection"] = True
+    doc["selected_from"] = "scanner_ranking"
+    await db.signals.insert_one(doc)
+    state["last_signal_candle"][f"{asset}:{option_type}"] = int(payload.candle_ts)
+    return {
+        "ok": True,
+        "signal_id": doc["id"],
+        "message": f"Sinal {direction} de {asset} selecionado. O sistema está preparando a confirmação para envio à corretora.",
+    }
+
+
 @api.post("/scan/rescan")
 async def scan_rescan(user=Depends(get_current_user)):
     """Executa uma nova varredura completa sem apagar sessão nem histórico."""
