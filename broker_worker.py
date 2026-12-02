@@ -55,20 +55,42 @@ def _open_assets(client, broker: str = "iqoption") -> tuple[list[str], dict[str,
     modes: dict[str, set[str]] = {}
     rejected = 0
     data = client.get_all_init_v2() or {}
-    binary_actives = (data.get("binary", {}) or {}).get("actives", {}) or {}
+    # A IQ Option separa os ativos por modalidade dentro do payload init_v2.
+    # Não inferimos Turbo a partir de Binary: lemos cada catálogo próprio.
+    def collect_catalog(mode_name: str) -> int:
+        nonlocal rejected
+        section = data.get(mode_name) or {}
+        actives = section.get("actives") or {}
+        if isinstance(actives, list):
+            iterable = enumerate(actives)
+        elif isinstance(actives, dict):
+            iterable = actives.items()
+        else:
+            logger.warning("Catálogo %s em formato inesperado: %s", mode_name, type(actives).__name__)
+            return 0
 
-    for active in binary_actives.values():
-        if not isinstance(active, dict):
-            rejected += 1
-            continue
-        if not active.get("enabled") or active.get("is_suspended"):
-            continue
-        raw_name = str(active.get("name") or "").strip()
-        candidate = raw_name.split(".", 1)[-1].strip()
-        if not candidate:
-            rejected += 1
-            continue
-        modes.setdefault(candidate, set()).add("binary")
+        added = 0
+        for _, active in iterable:
+            if not isinstance(active, dict):
+                rejected += 1
+                continue
+            # Algumas versões omitem enabled; nesse caso, a presença no catálogo
+            # ativo é válida, mas suspended/disabled explícitos são respeitados.
+            if active.get("enabled") is False or active.get("is_enabled") is False:
+                continue
+            if active.get("is_suspended") is True or active.get("suspended") is True:
+                continue
+            raw_name = str(active.get("name") or active.get("underlying") or "").strip()
+            candidate = raw_name.split(".", 1)[-1].strip()
+            if not candidate:
+                rejected += 1
+                continue
+            modes.setdefault(candidate, set()).add(mode_name)
+            added += 1
+        return added
+
+    binary_count = collect_catalog("binary")
+    turbo_count = collect_catalog("turbo")
 
     digital_count = 0
     digital_open_now = 0
@@ -134,10 +156,10 @@ def _open_assets(client, broker: str = "iqoption") -> tuple[list[str], dict[str,
     open_count = sum("OTC" not in name.upper() for name in result)
     otc_count = len(result) - open_count
     logger.info(
-        "Ativos confirmados: total=%d, binary=%d, digital_listados=%d, "
+        "Ativos confirmados: total=%d, binary=%d, turbo=%d, digital_listados=%d, "
         "digital_abertos_agora=%d, mercado_aberto=%d, otc=%d, entradas_rejeitadas=%d",
-        len(result), sum("binary" in values for values in asset_modes.values()),
-        digital_count, digital_open_now, open_count, otc_count, rejected,
+        len(result), binary_count, turbo_count, digital_count, digital_open_now,
+        open_count, otc_count, rejected,
     )
     return result, asset_modes
 
@@ -228,7 +250,7 @@ def worker_main(conn, broker: str, email: str, password: str, account_type: str)
         active_asset_names = []
         active_asset_modes = {}
         try:
-            logger.info("Iniciando carregamento dos ativos Binary + Turbo + Digital")
+            logger.info("Iniciando carregamento dos catálogos Binary + Turbo + Digital")
             info["assets"], active_asset_modes = _open_assets(client, broker)
             active_asset_names = list(info["assets"])
             info["asset_modes"] = active_asset_modes
