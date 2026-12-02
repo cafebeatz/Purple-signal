@@ -729,10 +729,13 @@ def _signal_doc(
     now = utc_now()
     tf_seconds = TIMEFRAME_SECONDS[tf]
     candle_close_ts = int(best.get("candle_close_at") or (now.timestamp() + tf_seconds))
-    # No automático, a preparação começa imediatamente após a confirmação do sinal.
-    # O fechamento/expiração da operação continua ancorado no aceite da corretora.
+    # No automático, aguarda o fechamento da vela que estava em formação
+    # quando o candidato foi identificado. Mantém uma janela curta para a
+    # reavaliação final após o fechamento, sem deixar sinal antigo executar.
     prepare_ts = now.timestamp()
     candle_close_iso = datetime.fromtimestamp(candle_close_ts, timezone.utc).isoformat()
+    expires_ts = candle_close_ts + tf_seconds if state.get("auto_trade") else candle_close_ts
+    expires_iso = datetime.fromtimestamp(expires_ts, timezone.utc).isoformat()
     prepare_iso = datetime.fromtimestamp(prepare_ts, timezone.utc).isoformat()
     return {
         "id": str(uuid.uuid4()),
@@ -766,7 +769,7 @@ def _signal_doc(
             "seconds_before_close": 0,
             "prepared_at": None,
         },
-        "expires_at": candle_close_iso,
+        "expires_at": expires_iso,
         "result": "PENDENTE",
         "approval_status": "AGUARDANDO_REAVALIACAO" if state.get("auto_trade") else "AGUARDANDO_CONFIRMACAO",
         "entry_review": {
@@ -1281,6 +1284,27 @@ async def _process_delayed_entries(user_id: str, state: dict, session: BrokerSes
         if latest_ts < signal_ts:
             continue
 
+        # No automático, continua reavaliando a vela em formação, mas não envia
+        # a ordem antes do fechamento. Ao fechar, a decisão final usa somente
+        # candles confirmados, nunca o candle novo que acabou de começar.
+        target_close_ts = 0
+        try:
+            target_close_ts = int(parse_iso(doc.get("candle_close_at")).timestamp())
+        except (TypeError, ValueError):
+            target_close_ts = int(doc.get("candle_ts") or signal_ts) + TIMEFRAME_SECONDS.get(
+                doc.get("timeframe", "M1"), TIMEFRAME_SECONDS["M1"]
+            )
+        if state.get("auto_trade") and utc_now().timestamp() >= target_close_ts:
+            closed_candles = state.get("candles", {}).get(asset) or []
+            target_candle_ts = target_close_ts - TIMEFRAME_SECONDS.get(
+                doc.get("timeframe", "M1"), TIMEFRAME_SECONDS["M1"]
+            )
+            if not closed_candles or int(closed_candles[-1].get("ts", 0)) < target_candle_ts:
+                continue
+            candles = closed_candles
+            latest_live = candles[-1]
+            latest_ts = int(latest_live.get("ts", 0))
+
         # A preparação automática ocorre imediatamente após o sinal; prepare_at já é definido como agora.
         prepare_at = doc.get("prepare_at")
         if prepare_at:
@@ -1334,6 +1358,24 @@ async def _process_delayed_entries(user_id: str, state: dict, session: BrokerSes
                 "kdj_direction": kdj_direction,
                 "opposing_momentum": opposing_momentum,
                 "last_three_candle_check": analysis.get("three_candle_check"),
+            })
+            await db.signals.update_one(
+                {"id": doc["id"], "user_id": user_id, "approval_status": "AGUARDANDO_REAVALIACAO"},
+                {"$set": {"entry_review": review}},
+            )
+            continue
+
+        if state.get("auto_trade") and utc_now().timestamp() < target_close_ts:
+            review.update({
+                "status": "AGUARDANDO_FECHAMENTO_DA_VELA",
+                "last_checked_candle_ts": latest_ts,
+                "last_final_confirmation": final_status,
+                "last_final_confirmation_reason": indicators.get("final_entry_confirmation_reason"),
+                "last_candidate_direction": candidate_direction,
+                "last_analysis_direction": chosen_direction,
+                "rsi_direction": rsi_direction,
+                "kdj_direction": kdj_direction,
+                "opposing_momentum": opposing_momentum,
             })
             await db.signals.update_one(
                 {"id": doc["id"], "user_id": user_id, "approval_status": "AGUARDANDO_REAVALIACAO"},
@@ -1851,6 +1893,13 @@ async def _scan_loop(user_id: str) -> None:
                             # Vela em formação fica só para exibição.
                             analysis = _analyze_last_three_closed(closed)
                             signal_candle_ts = int(closed[-1].get("ts", 0))
+                            live_for_asset = state.get("live_candles", {}).get(asset) or []
+                            active_candle_ts = int((live_for_asset[-1] if live_for_asset else {}).get("ts", 0) or 0)
+                            candle_close_ts = (
+                                active_candle_ts + tf_seconds
+                                if active_candle_ts > 0
+                                else (int(utc_now().timestamp() // tf_seconds) + 1) * tf_seconds
+                            )
                             direction = str(analysis.get("direction", "NEUTRO")).upper()
                             is_ready = bool(analysis.get("ready"))
                             indicators = analysis.get("indicators") or {}
@@ -1900,7 +1949,7 @@ async def _scan_loop(user_id: str) -> None:
                                     else ("OTC" if market_type_for_asset(asset) == "otc" else "Mercado Aberto")
                                 ),
                                 "candle_ts": signal_candle_ts,
-                                "candle_close_at": int(utc_now().timestamp()) + tf_seconds,
+                                "candle_close_at": candle_close_ts,
                                 "confirmation_candle_timestamps": [
                                     int(candle.get("ts", 0)) for candle in closed[-2:]
                                 ],
