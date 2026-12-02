@@ -1621,7 +1621,7 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
  const iso=(x,y,z=0)=>({x:W*.5+(x-y)*34*scale,y:H*.49+(x+y)*17*scale-z*scale});
  function resize(){
   const dpr=Math.min(window.devicePixelRatio||1,2),r=host.getBoundingClientRect();
-  W=Math.max(320,r.width);H=Math.max(300,r.height);scale=Math.min(W/900,H/520);
+  W=Math.max(320,r.width);H=Math.max(300,r.height);scale=Math.min(W/900,H/520)*.72;
   canvas.width=Math.round(W*dpr);canvas.height=Math.round(H*dpr);
   canvas.style.width=W+'px';canvas.style.height=H+'px';
   ctx.setTransform(dpr,0,0,dpr,0,0);layout();
@@ -1657,12 +1657,13 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
   // Mesa, pés, monitor e teclado desenhados em planos separados.
   poly([[x-.62,y-.35,.12],[x+.62,y-.35,.12],[x+.62,y+.35,.12],[x-.62,y+.35,.12]],'#59466f','#b69be8');
   poly([[x-.62,y-.35,.12],[x+.62,y-.35,.12],[x+.62,y+.35,.12],[x-.62,y+.35,.12]],'#765b91','#d3b8ff');
-  const p=iso(x,y-.12,.48);rect(p.x-11,p.y-13,22,15,'#11182c',accent);rect(p.x-8,p.y-10,16,8,'#153c50');
-  rect(p.x-6,p.y-8,4,2,accent);rect(p.x+1,p.y-8,5,2,'#a78bfa');
+  const p=iso(x,y-.12,.48);rect(p.x-13,p.y-15,26,18,'#11182c','#a78bfa');rect(p.x-10,p.y-12,20,11,'#153c50');
+  rect(p.x-8,p.y-9,6,2,accent);rect(p.x+1,p.y-9,7,2,'#a78bfa');rect(p.x-8,p.y-5,15,1,'#67e8f9');
+  rect(p.x-2,p.y+3,4,5,'#9a87b8');
   const k=iso(x,y+.16,.25);rect(k.x-9,k.y-2,18,4,'#b3a4c8');
  }
  function drawFurniture(){
-  // Estações laterais com computadores e cadeiras.
+  // Estações laterais com computadores, cadeiras e monitores com brilho animado.
   robots.forEach((r,i)=>{const x=r.home.x,y=r.home.y;desk(x,y,r.color);const c=iso(x,y+.65,.08);rect(c.x-6,c.y-5,12,8,'#353d5b','#8792b5');rect(c.x-2,c.y+2,4,5,'#697394');label(r.role,x,y-.48,r.color,8);});
   // Estante de dados na parede do fundo.
   const shelf=iso(9.9,.55,.2);rect(shelf.x-28,shelf.y-24,56,31,'#392d53','#9b7bc4');
@@ -1674,7 +1675,7 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
   poly([[5.0,3.0,.28],[7.0,3.0,.28],[7.0,4.35,.28],[5.0,4.35,.28]],'#6d4e91','#d8b4fe');
   const p=iso(6,3.5,.65);rect(p.x-36,p.y-17,72,27,'#101a31','#22d3ee');rect(p.x-29,p.y-11,58,15,'#173e53');
   rect(p.x-22,p.y-7,13,3,'#43e6bd');rect(p.x-4,p.y-7,23,3,'#a78bfa');rect(p.x-22,p.y,40,2,'#67e8f9');
-  label('SENTINELA',6,2.85,'#e9d5ff',12);
+  label('SENTINELA · CENTRAL',6,2.85,'#e9d5ff',10);
   const status=iso(6,4.55,.3);rect(status.x-25,status.y-4,50,7,'#19253d','#8b5cf6');
   rect(status.x-20,status.y-2,10,3,'#43e6bd');rect(status.x-6,status.y-2,20,3,'#a855f7');
  }
@@ -1685,13 +1686,17 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
  function drawRobot(r){
   const p=iso(r.x,r.y,.05+Math.sin(elapsed*4+r.phase)*.025);
   const moving=Math.hypot(r.tx-r.x,r.ty-r.y)>.06,swing=moving?Math.sin(elapsed*12+r.phase)*2:0;
-  // Sombra e sprite pixelado com contorno definido.
-  ctx.fillStyle='#090b18';ctx.fillRect(p.x-8,p.y+12,16,4);
-  rect(p.x-5+swing,p.y+5,4,8,'#aebbd3','#27334c');rect(p.x+2-swing,p.y+5,4,8,'#aebbd3','#27334c');
-  rect(p.x-9,p.y-7,18,14,'#394866',r.color);rect(p.x-7,p.y-4,14,7,r.color);
-  rect(p.x-9,p.y-23,18,15,'#d5dced',r.color);rect(p.x-6,p.y-19,12,7,'#15213a');
-  rect(p.x-4,p.y-17,3,3,r.color);rect(p.x+2,p.y-17,3,3,r.color);
-  rect(p.x-2,p.y-28,4,5,r.color);rect(p.x-4,p.y-30,8,3,'#c4b5fd');
+  const skin=['#d9a27f','#edc09a','#b97855','#e6b18b'][Math.floor(r.phase*3)%4];
+  const shirt=r.color, hair=['#30243b','#211b2a','#49302b','#c9a36a'][Math.floor(r.phase*5)%4];
+  // Sombra, pernas, tronco, braços e cabeça: analista humano em pixel art.
+  ctx.fillStyle='#090b18';ctx.fillRect(p.x-9,p.y+12,18,4);
+  rect(p.x-5+swing,p.y+5,4,8,'#29344f','#111a2d');rect(p.x+2-swing,p.y+5,4,8,'#29344f','#111a2d');
+  rect(p.x-7,p.y-7,14,13,shirt,'#d8c9f2');
+  rect(p.x-10,p.y-5,4,10,shirt);rect(p.x+6,p.y-5,4,10,shirt);
+  rect(p.x-6,p.y-18,12,11,skin,'#3b2b3e');
+  rect(p.x-7,p.y-21,14,6,hair);rect(p.x-7,p.y-18,3,4,hair);rect(p.x+4,p.y-18,3,4,hair);
+  rect(p.x-4,p.y-14,2,2,'#17182b');rect(p.x+2,p.y-14,2,2,'#17182b');
+  rect(p.x-2,p.y-10,4,1,'#8b4d55');
   ctx.font='bold 8px monospace';ctx.textAlign='center';ctx.fillStyle='#0a0c19';ctx.fillText(r.role,p.x+1,p.y+24);
   ctx.fillStyle=r.color;ctx.fillText(r.role,p.x,p.y+23);
  }
