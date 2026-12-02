@@ -839,12 +839,12 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
 
     <aside class="ps-right-column">
       <section class="ps-card ps-signal-card">
-        <div class="ps-card-title"><i data-lucide="radio-tower"></i><h2>Sinal em foco</h2></div>
-        <div class="ps-signal-direction" id="signal-direction-card">AGUARDANDO</div>
+        <div class="ps-card-title"><i data-lucide="radio-tower"></i><h2>Sinal selecionado para entrada</h2></div>
+        <div class="ps-signal-direction" id="signal-direction-card">AGUARDANDO SCANNER</div>
         <div class="ps-signal-metrics"><div><span>CONFIANÇA</span><strong id="signal-confidence-card">—</strong></div><div><span>PREÇO</span><strong id="signal-price-card">—</strong></div></div>
-        <p class="ps-help">O painel mostra apenas o sinal retornado pelo scanner e registrado pelo servidor.</p>
+        <p id="selected-signal-mode" class="ps-help" aria-live="polite">Aguardando o scanner selecionar uma oportunidade válida.</p>
       </section>
-      <section class="ps-card">
+      <section class="ps-card hidden" aria-hidden="true">
         <div class="ps-section-head"><div><span class="ps-kicker">ATIVOS MONITORADOS</span><h2>Ranking do scanner</h2></div><span id="scanner-count" class="ps-chip">0 ativos</span></div>
         <div id="scanner-list" class="ps-scanner-list"><div class="skeleton text-sm">Aguardando dados reais do scanner…</div></div>
       </section>
@@ -1171,7 +1171,10 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
     $('hero-direction').className='text-xl font-black '+directionClass(dir);
     const conf=x.confidence??x.confidence_pct??x.score;
     $('hero-confidence').textContent='Confiança: '+(conf==null?'—':conf+'%');
-    $('hero-meta').textContent=[x.expiration?`Expiração: ${x.expiration}`:null,x.timestamp?`Atualizado: ${dateFmt(x.timestamp)}`:null].filter(Boolean).join(' · ')||'Sinal retornado pelo scanner';
+    const signalMeta=[x.expiration?('Expiração: '+x.expiration):null,x.timestamp?('Atualizado: '+dateFmt(x.timestamp)):null].filter(Boolean).join(' · ');
+    $('hero-meta').textContent=(robotActive?'MODO AUTOMÁTICO · ATIVO SELECIONADO PARA EXECUÇÃO':'SINAL SELECIONADO PELO SCANNER')+(signalMeta?' · '+signalMeta:'');
+    const modeNote=$('selected-signal-mode');
+    if(modeNote)modeNote.textContent=robotActive?'Modo automático ativo: este é o único sinal selecionado pelo scanner para avaliação de entrada. A execução continua sujeita às validações e proteções do servidor.':'Este é o único sinal selecionado pelo scanner. A justificativa técnica aparece abaixo.';
     $('hero-price').textContent=x.price!=null?fmt(x.price,5):x.close!=null?fmt(x.close,5):'Aguardando candle';
     $('hero-timeframe').textContent=$('timeframe').value;
     const ind=x.indicators||x.analysis||null;
