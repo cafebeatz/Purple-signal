@@ -953,7 +953,7 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
   function showAuth(message=''){$('auth-panel').classList.remove('hidden');$('dashboard').classList.add('hidden');$('auth-message').textContent=message}
   function showApp(){$('auth-panel').classList.add('hidden');$('dashboard').classList.remove('hidden');if(window.lucide)lucide.createIcons()}
   $('auth-toggle').addEventListener('click',()=>{authMode=authMode==='login'?'register':'login';$('auth-name-wrap').classList.toggle('hidden',authMode!=='register');$('auth-submit').textContent=authMode==='login'?'Entrar':'Criar conta';$('auth-toggle').textContent=authMode==='login'?'Criar uma conta':'Já tenho conta';$('auth-password').autocomplete=authMode==='login'?'current-password':'new-password';$('auth-message').textContent=''});
-  $('auth-form').addEventListener('submit',async e=>{e.preventDefault();const payload={email:$('auth-email').value.trim(),password:$('auth-password').value};if(authMode==='register'){payload.name=$('auth-name').value.trim();payload.affiliate_ref=new URLSearchParams(location.search).get('ref')||'';}try{const registering=authMode==='register';await api(registering?'/auth/register':'/auth/login',{method:'POST',body:JSON.stringify(payload)});authenticated=true;showApp();await refreshAll();startPolling();if(registering){await loadMembersPanel();toast('Cadastro concluído. Bem-vindo à área do cliente do PURPLE SIGNAL.');}}catch(err){$('auth-message').textContent=err.message}});
+  $('auth-form').addEventListener('submit',async e=>{e.preventDefault();const payload={email:$('auth-email').value.trim(),password:$('auth-password').value};if(authMode==='register'){payload.name=$('auth-name').value.trim();payload.affiliate_ref=new URLSearchParams(location.search).get('ref')||'';}try{const registering=authMode==='register';await api(registering?'/auth/register':'/auth/login',{method:'POST',body:JSON.stringify(payload)});authenticated=true;showApp();const me=await api('/auth/me');const verified=!!me.user?.affiliate_verified||me.user?.role==='admin';if(!verified){await loadMembersPanel();$('members-back').classList.add('hidden');toast('Cadastro criado. Conclua sua indicação para liberar o painel.');}else{ $('members-panel').classList.add('hidden');$('ps-layout').classList.remove('hidden');await refreshAll();startPolling();if(registering)toast('Cadastro confirmado. Bem-vindo ao PURPLE SIGNAL.');}}catch(err){$('auth-message').textContent=err.message}});
 
   // Área de membros: módulo independente do scanner e da estratégia.
   function escapeMemberHtml(value){return String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
@@ -964,13 +964,18 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
       const [overview,rank,tickets]=await Promise.all([
         api('/members/overview'),api('/members/leaderboard?period=weekly'),api('/members/support')
       ]);
+      const affiliateLink=$('member-affiliate-link');
+      if(affiliateLink&&overview.affiliate?.link) affiliateLink.href=overview.affiliate.link;
+      const affiliateVerified=!!overview.affiliate?.verified||overview.user.role==='admin';
+      $('members-back').classList.toggle('hidden',!affiliateVerified);
+      $('member-affiliate-card').classList.toggle('hidden',affiliateVerified);
       $('member-today-points').textContent=overview.today.points;
       $('member-week-points').textContent=overview.week_points;
       $('member-auto-status').textContent=overview.user.role==='admin'?'ADMINISTRADOR — acesso completo':(overview.auto_access.active?'ATIVO':'BLOQUEADO — acesso adicional');
       $('member-auto-expiry').textContent=overview.auto_access.expires_at?'Válido até '+dateFmt(overview.auto_access.expires_at):'Solicite a liberação após a confirmação do pagamento.';
       $('member-auto-request').classList.toggle('hidden',overview.user.role==='admin'||overview.auto_access.active);
       const affiliateStatus=$('member-affiliate-status');
-      if(affiliateStatus) affiliateStatus.textContent=overview.affiliate?.status==='awaiting_affstore_confirmation'?'Link acessado. Aguardando confirmação oficial da Affstore.':overview.user.role==='admin'?'Conta administradora.':'Indicação ainda não iniciada.';
+      if(affiliateStatus) affiliateStatus.textContent=affiliateVerified?'Cadastro confirmado pela Affstore. Painel liberado.':overview.affiliate?.status==='awaiting_affstore_confirmation'?'Link acessado. Aguardando confirmação oficial da Affstore.':'Clique no link para concluir seu cadastro IQ Option. O painel será liberado após confirmação da Affstore.';
       $('member-weekly-rank').innerHTML=rank.top3.length?rank.top3.map((x,i)=>'<div class="flex justify-between items-center p-3 rounded-lg border border-purple-500/20 bg-black/20"><span>'+(i===0?'🥇':i===1?'🥈':'🥉')+' '+escapeMemberHtml(x.name)+'</span><b class="text-cyan-300">'+x.points+' pts</b></div>').join(''):'<p class="ps-help">O ranking aparece conforme os membros acumulam dias ativos.</p>';
       $('member-support-list').innerHTML=tickets.items.map(t=>'<div class="p-3 rounded-lg border border-purple-500/20"><b>'+escapeMemberHtml(t.subject)+'</b><span class="pill ml-2">'+escapeMemberHtml(t.status)+'</span><div class="ps-help">'+(t.messages||[]).map(m=>'<p><b>'+escapeMemberHtml(m.from==='admin'?'Suporte':'Você')+':</b> '+escapeMemberHtml(m.message)+'</p>').join('')+'</div></div>').join('')||'<p class="ps-help">Nenhuma conversa aberta.</p>';
       if(overview.user.role==='admin'){
@@ -1002,7 +1007,7 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
   });
 
   $('logout').addEventListener('click',async()=>{try{await api('/auth/logout',{method:'POST'})}catch(_){}stopPolling();authenticated=false;brokerConnected=false;scanning=false;showAuth('Sessão encerrada. Entre novamente.');});
-  async function checkAuth(){try{await api('/auth/me');authenticated=true;showApp();return true}catch(_){authenticated=false;showAuth();return false}}
+  async function checkAuth(){try{const me=await api('/auth/me');authenticated=true;showApp();if(me.user?.role==='admin'||me.user?.affiliate_verified){$('members-panel').classList.add('hidden');$('members-back').classList.remove('hidden');$('ps-layout').classList.remove('hidden');}else{await loadMembersPanel();$('members-back').classList.add('hidden');}return true}catch(_){authenticated=false;showAuth();return false}}
 
   $('broker-form').addEventListener('submit',async e=>{
     e.preventDefault();
