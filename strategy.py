@@ -2394,6 +2394,47 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         confirm_count += 1
 
     market_structure = _market_structure_analysis(df, atr_value)
+    diagnostics = _flow_diagnostics(df, atr_value)
+
+    # Contexto de mercado flexível: fluxo, tendência, estrutura e candle
+    # orientam a direção; nenhum componente isolado é um bloqueio obrigatório.
+    structure_tolerance = max(atr_value * 0.65, abs(price) * 0.0001)
+    last_swing_high = float(market_structure["last_swing_high"])
+    last_swing_low = float(market_structure["last_swing_low"])
+    near_resistance = bool(
+        last_swing_high > 0
+        and -structure_tolerance <= last_swing_high - price <= structure_tolerance
+    )
+    near_support = bool(
+        last_swing_low > 0
+        and -structure_tolerance <= price - last_swing_low <= structure_tolerance
+    )
+    context_weights = {
+        "flow": 1.15,
+        "trend": 0.95,
+        "structure": 0.85,
+        "candle": 0.95,
+    }
+    context_score = sum(
+        context_weights[name] * (
+            1 if side == "CALL" else -1 if side == "PUT" else 0
+        )
+        for name, side in {
+            "flow": flow_direction,
+            "trend": trend_direction,
+            "structure": market_structure["direction"],
+            "candle": diagnostics["candle_strength_direction"],
+        }.items()
+    )
+    if near_support and bullish_reversal_candle:
+        context_score += 0.45
+    if near_resistance and bearish_reversal_candle:
+        context_score -= 0.45
+    if context_score >= 1.35:
+        direction = "CALL"
+    elif context_score <= -1.35:
+        direction = "PUT"
+    direction_strength = min(100, int(abs(context_score) / 4.75 * 100))
 
     flow_call_conditions = {
         "rsi_pointing_up": bool(rsi_rising),
@@ -2427,17 +2468,6 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     rsi_reversal_put = bool(rsi_falling)
     rsi_reversal_call = bool(rsi_rising)
 
-    structure_tolerance = max(atr_value * 0.65, abs(price) * 0.0001)
-    last_swing_high = float(market_structure["last_swing_high"])
-    last_swing_low = float(market_structure["last_swing_low"])
-    near_resistance = bool(
-        last_swing_high > 0
-        and -structure_tolerance <= last_swing_high - price <= structure_tolerance
-    )
-    near_support = bool(
-        last_swing_low > 0
-        and -structure_tolerance <= price - last_swing_low <= structure_tolerance
-    )
     reversal_put_conditions = {
         "kdj_j_pointing_down": kdj_reversal_put,
         "rsi_pointing_down": rsi_reversal_put,
@@ -2494,22 +2524,8 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
             direction = "NEUTRO"
             confirm_count = 0
 
-    # Nenhum candidato segue para entrada se RSI e J não apontarem juntos.
-    # Em zona extrema, a direção só pode ser a da reversão após a virada.
-    if direction == "CALL" and (
-        not entry_call_trigger or exhaustion_overbought
-    ):
-        direction = "NEUTRO"
-        signal_mode = "NONE"
-        confirm_count = 0
-    elif direction == "PUT" and (
-        not entry_put_trigger or exhaustion_oversold
-    ):
-        direction = "NEUTRO"
-        signal_mode = "NONE"
-        confirm_count = 0
-
-    diagnostics = _flow_diagnostics(df, atr_value)
+    # RSI e KDJ são evidências de apoio: divergências reduzem confiança,
+    # mas não anulam automaticamente uma leitura favorável do mercado.
     last_candle_direction = (
         "CALL"
         if last_close > last_open
@@ -2529,6 +2545,20 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     brain_score = 0
     if direction != "NEUTRO":
         brain_score = 30 + min(20, flow_strength // 3) + min(20, confirm_count * 4)
+        rsi_aligned = (
+            (direction == "CALL" and rsi_rising)
+            or (direction == "PUT" and rsi_falling)
+        )
+        kdj_aligned = (
+            (direction == "CALL" and (j_rising or kdj_call_trigger))
+            or (direction == "PUT" and (j_falling or kdj_put_trigger))
+        )
+        brain_score += 4 if rsi_aligned else -2
+        brain_score += 4 if kdj_aligned else -2
+        if (direction == "CALL" and exhaustion_overbought) or (
+            direction == "PUT" and exhaustion_oversold
+        ):
+            brain_score -= 5
 
         # ADX e volatilidade qualificam a confiança, sem anular a direção.
         brain_score += (
@@ -2578,10 +2608,18 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         brain_score = max(0, min(97, brain_score))
 
     entry_filter_reasons = []
-    if entry_conflict:
-        entry_filter_reasons.append("CONFLITO_ENTRE_FLUXO_E_REVERSAO")
     entry_context_warnings = []
+    if entry_conflict:
+        entry_context_warnings.append("CONFLITO_FLUXO_REVERSAO_PONTUADO")
     if direction != "NEUTRO":
+        if not rsi_aligned:
+            entry_context_warnings.append("RSI_DIVERGENTE_PONTUA_MENOS")
+        if not kdj_aligned:
+            entry_context_warnings.append("KDJ_DIVERGENTE_PONTUA_MENOS")
+        if (direction == "CALL" and exhaustion_overbought) or (
+            direction == "PUT" and exhaustion_oversold
+        ):
+            entry_context_warnings.append("REGIAO_EXTREMA_EXIGE_CAUTELA")
         if market_structure["direction"] not in ("NEUTRO", direction):
             entry_context_warnings.append("ESTRUTURA_CONTRARIA")
         if market_structure["direction"] == direction:
@@ -2680,13 +2718,13 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
                 )
                 final_confirmation_passed = True
             else:
-                final_confirmation_status = "WAIT"
+                final_confirmation_status = "CAUTION_OPPOSING_FORCE"
                 final_confirmation_reason = (
-                    "FORCA_CONTRARIA_AGUARDANDO_FECHAMENTO_E_RETOMADA"
+                    "FORCA_CONTRARIA_REDUZ_CONFIANCA_SEM_BLOQUEIO_AUTOMATICO"
                 )
-                final_confirmation_passed = False
-                entry_filter_reasons.append("CONFIRMACAO_FINAL_AGUARDANDO_VELA")
-                direction = "NEUTRO"
+                final_confirmation_passed = True
+                entry_context_warnings.append("FORCA_CONTRARIA_PONTUADA")
+                brain_score = max(0, brain_score - 8)
         elif direction != "NEUTRO":
             final_confirmation_status = "APPROVED"
             final_confirmation_reason = "SEM_CONFLITO_DE_FORCA_CONTRARIA"
@@ -3029,7 +3067,7 @@ def analyze_candles(candles: list[dict]) -> dict:
     active = [name for name, data in modules.items() if data.get("active")]
     indicators = dict(result.get("indicators") or {})
     indicators.update({
-        "strategy_version": "V8_ADVISORY_PARALLEL_FILTERS",
+        "strategy_version": "V9_FLEXIBLE_MARKET_CONTEXT",
         "primary_strategy": "PARALLEL_INDEPENDENT_STRATEGIES",
         "strategy_modules": modules,
         "strategy_modules_mode": "ADVISORY_FILTERS",
@@ -3042,7 +3080,7 @@ def analyze_candles(candles: list[dict]) -> dict:
         "rsi_exhaustion_upper": 92,
         "rsi_exhaustion_lower": 10,
         "kdj_direction_source": "J_SLOPE",
-        "entry_requires_rsi_j_alignment": True,
+        "entry_requires_rsi_j_alignment": False,
         "exhaustion_requires_directional_turn": True,
         "kdj_k_period": 21,
         "kdj_k_smoothing": 3,
