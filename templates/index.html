@@ -443,8 +443,8 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
         <div id="scanner-list" class="ps-scanner-list"><div class="skeleton text-sm">Aguardando dados reais do scanner…</div></div>
       </section>
       <section class="ps-card">
-        <div class="ps-section-head"><div><span class="ps-kicker">LEITURA TÉCNICA</span><h2>Indicadores</h2></div><span class="ps-chip">API / estratégia</span></div>
-        <div id="indicator-details" class="ps-indicator-grid"><div class="ps-indicator-empty">Os indicadores serão exibidos quando retornados pela API.</div></div>
+        <div class="ps-section-head"><div><span class="ps-kicker">LEITURA TÉCNICA</span><h2>Por que este sinal?</h2></div><span class="ps-chip">Justificativa técnica</span></div>
+        <div id="indicator-details" class="space-y-2"><div class="ps-indicator-empty">A justificativa será exibida para o sinal selecionado.</div></div>
       </section>
       <section class="ps-card ps-risk-side"><div class="ps-card-title"><i data-lucide="shield-check"></i><h2>Guardião de Banca</h2></div><div class="ps-risk-status"><span>PROTEÇÃO DA SESSÃO</span><strong id="risk-status-side">Normal</strong></div><div class="ps-risk-profit"><span>RESULTADO DIÁRIO</span><strong id="daily-profit-side">0.00</strong></div><p class="ps-help">Limites baseados somente em lucro e prejuízo realizados registrados no servidor.</p></section>
     </aside>
@@ -707,24 +707,57 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
     }));
     if(!selectedAsset||!items.some(x=>getAsset(x)===selectedAsset)){selectedSignal=items[0];selectedAsset=getAsset(items[0]);renderHero(items[0]);refreshChart()}
   }
-  function indicatorCard(label,value,status='Sem confirmação',tone='neutral'){
-    const toneClass=tone==='up'?'indicator-up':tone==='down'?'indicator-down':'indicator-neutral';
-    return `<div class="ps-indicator-card ${toneClass}"><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong><small>${escapeHtml(status)}</small></div>`;
+  function technicalReason(label,detail,tone='neutral'){
+    const color=tone==='up'?'#43e6bd':tone==='down'?'#fb7185':'#c4b5fd';
+    return `<div class="rounded-lg border border-violet-400/15 bg-slate-950/45 px-3 py-2">
+      <div class="text-[9px] font-extrabold tracking-widest text-cyan-200">${escapeHtml(label)}</div>
+      <div class="mt-1 text-xs leading-relaxed" style="color:${color}">${escapeHtml(detail)}</div>
+    </div>`;
   }
-  function renderIndicators(ind){
+  function renderIndicators(ind,signalDirection='NEUTRO'){
     const root=$('indicator-details');if(!root)return;
-    if(!ind||typeof ind!=='object'||!Object.keys(ind).length){root.innerHTML='<div class="ps-indicator-empty">A API ainda não retornou indicadores para este sinal. Nenhum valor será estimado no painel.</div>';return}
-    const n=(v,d=2)=>v===undefined||v===null||v===''?'—':fmt(Number(v),d);
-    const trend=String(ind.ma_status||'SEM DADO').toUpperCase();
-    const rsiStatus=String(ind.rsi_status||'SEM DADO').replaceAll('_',' ');
-    const flowDir=String(ind.flow_direction||ind.flow_status||'NÃO RETORNADO').replaceAll('_',' ');
-    const cards=[];
-    cards.push(indicatorCard('MA 9',n(ind.ma9,5),`MA21 ${n(ind.ma21,5)} · ${trend}`,Number(ind.ma9)>Number(ind.ma21)?'up':Number(ind.ma9)<Number(ind.ma21)?'down':'neutral'));
-    cards.push(indicatorCard('RSI 14',n(ind.rsi,2),rsiStatus,Number(ind.rsi)>50?'up':Number(ind.rsi)<50?'down':'neutral'));
-    cards.push(indicatorCard('DMI · DI+',n(ind.di_plus,2),`DI− ${n(ind.di_minus,2)} · ${String(ind.dmi_status||'SEM DADO').replaceAll('_',' ')}`,Number(ind.di_plus)>Number(ind.di_minus)?'up':Number(ind.di_plus)<Number(ind.di_minus)?'down':'neutral'));
-    const flowValue=ind.flow_strength!==undefined?n(ind.flow_strength,2):ind.flow_pressure!==undefined?n(ind.flow_pressure,2):'—';
-    cards.push(indicatorCard('FLUXO ESTIMADO',flowValue,flowDir,normalizeDirection(ind.flow_direction)==='CALL'?'up':normalizeDirection(ind.flow_direction)==='PUT'?'down':'neutral'));
-    root.innerHTML=cards.join('');
+    const dir=normalizeDirection(signalDirection);
+    if(!ind||typeof ind!=='object'||!Object.keys(ind).length){
+      root.innerHTML='<div class="ps-indicator-empty">Não há justificativa técnica retornada pela API para este sinal.</div>';return;
+    }
+    if(!['CALL','PUT'].includes(dir)){
+      root.innerHTML='<div class="ps-indicator-empty">O sinal selecionado está neutro. Não há entrada direcional para justificar.</div>';return;
+    }
+    const up=dir==='CALL',expected=up?'UP':'DOWN';
+    const rows=[];
+    const rsiDir=String(ind.rsi_direction||'').toUpperCase();
+    const rsiVal=ind.rsi;
+    if(rsiDir){
+      const rsiText=`RSI 14 ${rsiDir==='UP'?'em inclinação positiva':rsiDir==='DOWN'?'em inclinação negativa':'sem inclinação definida'}${rsiVal!=null?' · valor '+fmt(Number(rsiVal),2):''}.`;
+      rows.push(technicalReason('RSI · DIREÇÃO',rsiText,rsiDir===expected?(up?'up':'down'):'neutral'));
+    }
+    const k=ind.kdj_k,d=ind.kdj_d,j=ind.kdj_j;
+    const kdjTrigger=up?ind.rsi_kdj_call_trigger:ind.rsi_kdj_put_trigger;
+    const jDir=String(ind.kdj_j_direction||'').toUpperCase();
+    if(k!=null||d!=null||j!=null||kdjTrigger!==undefined){
+      let detail=up
+        ?(kdjTrigger?'RSI em alta e linha J cruzando acima de K: gatilho comprador identificado.':jDir==='UP'?'Linha J em movimento ascendente; cruzamento com K ainda não confirmado.':'Gatilho comprador RSI + KDJ não confirmado neste candle.')
+        :(kdjTrigger?'RSI em queda e linha J abaixo de K e D: gatilho vendedor identificado.':jDir==='DOWN'?'Linha J em movimento descendente; condição completa abaixo de K e D ainda não confirmada.':'Gatilho vendedor RSI + KDJ não confirmado neste candle.');
+      const vals=[j!=null?'J '+fmt(Number(j),2):null,k!=null?'K '+fmt(Number(k),2):null,d!=null?'D '+fmt(Number(d),2):null].filter(Boolean).join(' · ');
+      if(vals)detail+=' '+vals+'.';
+      rows.push(technicalReason('KDJ · GATILHO',detail,kdjTrigger?'up':'neutral'));
+    }
+    const emaDir=normalizeDirection(ind.ema_confirmation||ind.ema50_direction||ind.ema50_filter);
+    if(emaDir){
+      const detail=emaDir===dir?'Médias móveis alinhadas com a direção do sinal; confirmação auxiliar.':emaDir==='NEUTRO'?'Médias móveis neutras; não impedem o sinal.':'Médias móveis apontam para o lado oposto; divergência registrada como contexto, sem bloquear o sinal.';
+      rows.push(technicalReason('MÉDIAS MÓVEIS · CONTEXTO',detail,emaDir===dir?'up':'neutral'));
+    }
+    const candle=Number(up?ind.buyer_strength_score:ind.seller_strength_score);
+    if(Number.isFinite(candle)){
+      const opposite=Number(up?ind.seller_strength_score:ind.buyer_strength_score);
+      const detail=`${up?'Força compradora':'Força vendedora'}: ${candle.toFixed(0)}/100${Number.isFinite(opposite)?' · força oposta: '+opposite.toFixed(0)+'/100':''}.`;
+      rows.push(technicalReason('CANDLE · FORÇA',detail,candle>=50?'up':'neutral'));
+    }
+    if(ind.trigger_precision_score!=null){
+      const status=String(ind.trigger_precision_status||'').replaceAll('_',' ').toLowerCase();
+      rows.push(technicalReason('CONVERGÊNCIA AUXILIAR',`Pontuação ${fmt(Number(ind.trigger_precision_score),1)}/100${status?' · '+status:''}. Esta pontuação auxilia a leitura e não substitui nem bloqueia a estratégia principal.`,'neutral'));
+    }
+    root.innerHTML=rows.length?rows.join(''):'<div class="ps-indicator-empty">A API não retornou os detalhes técnicos necessários para explicar este sinal.</div>';
   }
   function renderHero(x){
     const asset=getAsset(x),dir=String(x.direction||x.action||x.signal||'').toUpperCase();
@@ -736,7 +769,7 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
     $('hero-price').textContent=x.price!=null?fmt(x.price,5):x.close!=null?fmt(x.close,5):'Aguardando candle';
     $('hero-timeframe').textContent=$('timeframe').value;
     const ind=x.indicators||x.analysis||null;
-    renderIndicators(ind);
+    renderIndicators(ind,dir);
     $('signal-direction-card').textContent=directionLabel(dir);$('signal-direction-card').className='ps-signal-direction '+directionClass(dir);
     $('signal-confidence-card').textContent=conf==null?'—':String(conf)+'%';$('signal-price-card').textContent=x.price!=null?fmt(x.price,5):x.close!=null?fmt(x.close,5):'—';
   }
