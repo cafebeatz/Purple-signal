@@ -114,6 +114,7 @@ class RegisterIn(BaseModel):
     email: EmailStr
     password: str = Field(min_length=6)
     name: str = Field(min_length=1, max_length=80)
+    affiliate_ref: Optional[str] = Field(default=None, max_length=160)
 
 
 class LoginIn(BaseModel):
@@ -2330,6 +2331,8 @@ async def register(payload: RegisterIn, response: Response):
         "name": payload.name,
         "password_hash": hash_password(payload.password),
         "role": "user",
+        "affiliate_ref": (payload.affiliate_ref or "").strip() or None,
+        "membership_status": "active",
         "created_at": iso_now(),
     }
     await db.users.insert_one(user)
@@ -2355,6 +2358,7 @@ async def login(payload: LoginIn, response: Response):
     if not user or not verify_password(payload.password, user["password_hash"]):
         raise HTTPException(status_code=401, detail="Credenciais inválidas")
 
+    await _member_record_today(user["id"])
     token = make_token(user["id"], user["email"])
     set_auth_cookie(response, token)
 
@@ -2377,6 +2381,7 @@ async def logout(response: Response):
 
 @api.get("/auth/me")
 async def me(user=Depends(get_current_user)):
+    await _member_record_today(user["id"])
     return {"user": user}
 
 
