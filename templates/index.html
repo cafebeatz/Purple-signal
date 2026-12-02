@@ -984,8 +984,11 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
     }catch(err){toast('Área de membros: '+err.message)}
   }
   $('member-affiliate-link')?.addEventListener('click',async e=>{
+    e.preventDefault();
+    const href=e.currentTarget.href;
+    window.open(href,'_blank','noopener,noreferrer');
     try{await api('/members/affiliate/click',{method:'POST',body:JSON.stringify({})});$('member-affiliate-status').textContent='Indicação registrada. Aguardando confirmação oficial da Affstore.';}
-    catch(err){toast('Não foi possível registrar o clique: '+err.message);e.preventDefault();}
+    catch(err){toast('Não foi possível registrar o clique: '+err.message);}
   });
   $('members-nav')?.addEventListener('click',e=>{e.preventDefault();loadMembersPanel()});
   $('members-back')?.addEventListener('click',()=>{$('members-panel').classList.add('hidden');$('ps-layout').classList.remove('hidden')});
