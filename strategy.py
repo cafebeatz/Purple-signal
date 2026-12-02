@@ -3162,8 +3162,22 @@ def analyze_candles(candles: list[dict]) -> dict:
         "trigger_precision_blocks_entry": False,
     })
     indicators["entry_context_warnings"] = [w for w in indicators["entry_context_warnings"] if w]
-    for key in ("di_plus", "di_minus", "plus_di", "minus_di", "adx_dmi"):
+    for key in ("di_plus", "di_minus", "plus_di", "minus_di", "adx_dmi", "ema21", "ma21"):
         indicators.pop(key, None)
+    indicators.update({
+        "ema_periods": [9, 20],
+        "ema_confirmation": ema_direction,
+        "ema_confirmation_passed": ema_direction == direction,
+        "rsi_overbought": 90,
+        "rsi_oversold": 10,
+        "rsi_overbought_range": [90, 100],
+        "rsi_oversold_range": [0, 10],
+        "strategy_modules_active": [name for name, item in modules.items() if item.get("active")],
+        "strategy_modules_active_count": sum(bool(item.get("active")) for item in modules.values()),
+        "strategy_modules_call_count": sum(item.get("direction") == "CALL" for item in modules.values()),
+        "strategy_modules_put_count": sum(item.get("direction") == "PUT" for item in modules.values()),
+        "entry_filter_reasons": [],
+    })
     base.update({
         "direction": direction, "candidate_direction": direction,
         "confidence": confidence, "price": float(close.iloc[i]),
