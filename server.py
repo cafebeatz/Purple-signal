@@ -29,6 +29,7 @@ import logging
 import os
 import re
 import uuid
+import secrets
 from contextlib import suppress
 from datetime import datetime, timedelta, timezone, time
 from typing import Optional
@@ -118,6 +119,20 @@ class RegisterIn(BaseModel):
 class LoginIn(BaseModel):
     email: EmailStr
     password: str
+
+
+class MemberSupportIn(BaseModel):
+    subject: str = Field(min_length=3, max_length=120)
+    message: str = Field(min_length=5, max_length=3000)
+
+
+class MemberReplyIn(BaseModel):
+    message: str = Field(min_length=1, max_length=3000)
+
+
+class MemberAutoGrantIn(BaseModel):
+    user_id: str = Field(min_length=1, max_length=80)
+    days: int = Field(default=30, ge=1, le=30)
 
 
 class BrokerConnectIn(BaseModel):
@@ -2166,6 +2181,143 @@ async def api_root():
     return {"service": "Purple Signal Analyst", "status": "ok"}
 
 
+
+# ---------------------------------------------------------------------------
+# Área de membros: ranking, suporte e liberação temporária do automático
+# ---------------------------------------------------------------------------
+
+def _member_admin(user: dict) -> bool:
+    return str(user.get("role", "")).lower() == "admin"
+
+
+def _member_auto_active(user: dict) -> bool:
+    access = user.get("member_auto_access") or {}
+    try:
+        return bool(access.get("password_hash")) and parse_iso(access.get("expires_at", "")) > utc_now()
+    except Exception:
+        return False
+
+
+async def _member_daily_points(user_id: str, start_day: str, end_day: str) -> int:
+    rows = await db.member_activity.find(
+        {"user_id": user_id, "day": {"$gte": start_day, "$lte": end_day}},
+        {"_id": 0, "points": 1},
+    ).to_list(60)
+    return sum(int(row.get("points", 1)) for row in rows)
+
+
+async def _member_record_today(user_id: str) -> None:
+    day = utc_now().date().isoformat()
+    await db.member_activity.update_one(
+        {"user_id": user_id, "day": day},
+        {"$setOnInsert": {"user_id": user_id, "day": day, "points": 1, "created_at": iso_now()}},
+        upsert=True,
+    )
+
+
+@api.get("/members/overview")
+async def members_overview(user=Depends(get_current_user)):
+    await _member_record_today(user["id"])
+    today = utc_now().date()
+    monday = today - timedelta(days=today.weekday())
+    start, end = monday.isoformat(), today.isoformat()
+    auto = user.get("member_auto_access") or {}
+    return {
+        "user": {"id": user["id"], "name": user.get("name"), "role": user.get("role", "user")},
+        "today": {"points": 1, "day": today.isoformat()},
+        "week_points": await _member_daily_points(user["id"], start, end),
+        "auto_access": {"active": _member_auto_active(user), "expires_at": auto.get("expires_at")},
+    }
+
+
+@api.get("/members/leaderboard")
+async def members_leaderboard(period: str = Query(default="weekly", pattern="^(daily|weekly)$"), user=Depends(get_current_user)):
+    today = utc_now().date()
+    start = today if period == "daily" else today - timedelta(days=today.weekday())
+    users = await db.users.find(
+        {"role": {"$ne": "admin"}},
+        {"_id": 0, "id": 1, "name": 1},
+    ).to_list(2000)
+    ranking = []
+    for member in users:
+        points = await _member_daily_points(member["id"], start.isoformat(), today.isoformat())
+        if points:
+            ranking.append({"name": member.get("name") or "Membro", "points": points})
+    ranking.sort(key=lambda row: (-row["points"], row["name"].lower()))
+    return {"period": period, "top3": ranking[:3], "total_active": len(ranking)}
+
+
+@api.post("/members/support")
+async def member_support_create(payload: MemberSupportIn, user=Depends(get_current_user)):
+    ticket = {
+        "id": str(uuid.uuid4()), "user_id": user["id"], "user_name": user.get("name"),
+        "subject": payload.subject.strip(), "status": "aberto",
+        "messages": [{"from": "member", "message": payload.message.strip(), "created_at": iso_now()}],
+        "created_at": iso_now(), "updated_at": iso_now(),
+    }
+    await db.member_support.insert_one(ticket)
+    return {"ok": True, "ticket_id": ticket["id"]}
+
+
+@api.get("/members/support")
+async def member_support_list(user=Depends(get_current_user)):
+    query = {} if _member_admin(user) else {"user_id": user["id"]}
+    items = await db.member_support.find(query, {"_id": 0}).sort("updated_at", DESCENDING).to_list(200)
+    return {"items": items}
+
+
+@api.post("/members/support/{ticket_id}/reply")
+async def member_support_reply(ticket_id: str, payload: MemberReplyIn, user=Depends(get_current_user)):
+    ticket = await db.member_support.find_one({"id": ticket_id})
+    if not ticket or (not _member_admin(user) and ticket.get("user_id") != user["id"]):
+        raise HTTPException(status_code=404, detail="Chamado não encontrado.")
+    sender = "admin" if _member_admin(user) else "member"
+    status = "aguardando_membro" if sender == "admin" else "aguardando_admin"
+    await db.member_support.update_one(
+        {"id": ticket_id},
+        {"$push": {"messages": {"from": sender, "message": payload.message.strip(), "created_at": iso_now()}},
+         "$set": {"updated_at": iso_now(), "status": status}},
+    )
+    return {"ok": True}
+
+
+@api.post("/members/auto/request")
+async def member_auto_request(user=Depends(get_current_user)):
+    if _member_admin(user):
+        raise HTTPException(status_code=400, detail="A conta administradora já possui acesso.")
+    doc = {"id": str(uuid.uuid4()), "user_id": user["id"], "user_name": user.get("name"),
+           "email": user.get("email"), "status": "aguardando_pagamento", "created_at": iso_now()}
+    await db.member_auto_requests.insert_one(doc)
+    return {"ok": True, "request_id": doc["id"], "status": doc["status"]}
+
+
+@api.get("/admin/members")
+async def admin_members(user=Depends(get_current_user)):
+    if not _member_admin(user):
+        raise HTTPException(status_code=403, detail="Acesso exclusivo do administrador.")
+    members = await db.users.find({"role": {"$ne": "admin"}}, {"_id": 0, "password_hash": 0}).to_list(2000)
+    requests = await db.member_auto_requests.find({}, {"_id": 0}).sort("created_at", DESCENDING).to_list(200)
+    tickets = await db.member_support.find({}, {"_id": 0}).sort("updated_at", DESCENDING).to_list(200)
+    return {"members": members, "auto_requests": requests, "support_tickets": tickets}
+
+
+@api.post("/admin/members/{user_id}/auto-grant")
+async def admin_grant_member_auto(user_id: str, payload: MemberAutoGrantIn, user=Depends(get_current_user)):
+    if not _member_admin(user):
+        raise HTTPException(status_code=403, detail="Acesso exclusivo do administrador.")
+    member = await db.users.find_one({"id": user_id, "role": {"$ne": "admin"}})
+    if not member:
+        raise HTTPException(status_code=404, detail="Membro não encontrado.")
+    code = "PS-" + secrets.token_urlsafe(12)
+    expires = (utc_now() + timedelta(days=payload.days)).isoformat()
+    await db.users.update_one({"id": user_id}, {"$set": {
+        "member_auto_access": {"password_hash": hash_password(code), "expires_at": expires, "issued_at": iso_now()}
+    }})
+    await db.member_auto_requests.update_many({"user_id": user_id}, {"$set": {"status": "liberado", "updated_at": iso_now()}})
+    return {"ok": True, "temporary_password": code, "expires_at": expires}
+
+
+
 @api.post("/auth/register")
 async def register(payload: RegisterIn, response: Response):
     email = payload.email.lower()
@@ -2538,10 +2690,17 @@ async def robot_start(
 ):
     user_id = user["id"]
     configured_password = os.environ.get("AUTO_TRADE_PASSWORD", "")
-    if not configured_password:
-        raise HTTPException(status_code=503, detail="Senha geral do modo automático não foi configurada no servidor.")
-    if not hmac.compare_digest(payload.password, configured_password):
-        raise HTTPException(status_code=401, detail="Senha geral do modo automático inválida.")
+    if _member_admin(user):
+        if not configured_password:
+            raise HTTPException(status_code=503, detail="Senha geral do modo automático não foi configurada no servidor.")
+        if not hmac.compare_digest(payload.password, configured_password):
+            raise HTTPException(status_code=401, detail="Senha geral do modo automático inválida.")
+    else:
+        access = user.get("member_auto_access") or {}
+        if not _member_auto_active(user):
+            raise HTTPException(status_code=403, detail="Modo automático bloqueado. É necessária uma liberação paga válida por até 30 dias.")
+        if not verify_password(payload.password, str(access.get("password_hash") or "")):
+            raise HTTPException(status_code=401, detail="Senha temporária do modo automático inválida.")
 
     state = _state(user_id)
     session = _BROKER_SESSIONS.get(user_id)
@@ -3352,6 +3511,9 @@ INDEXES: dict[str, list[IndexModel]] = {
             name="archive_filters",
         ),
     ],
+    "member_activity": [IndexModel([("user_id", ASCENDING), ("day", ASCENDING)], unique=True, name="member_daily_unique")],
+    "member_support": [IndexModel([("user_id", ASCENDING), ("updated_at", DESCENDING)], name="member_support_updated")],
+    "member_auto_requests": [IndexModel([("user_id", ASCENDING), ("created_at", DESCENDING)], name="member_auto_requests_created")],
     "strategy_brain_events": [
         IndexModel([("signal_id", ASCENDING)], unique=True, name="brain_signal_unique"),
         IndexModel([("user_id", ASCENDING), ("pattern_key", ASCENDING)], name="brain_user_pattern"),
