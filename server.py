@@ -429,9 +429,8 @@ def _select_parallel_strategy_candidate(analysis: dict) -> dict:
         "liquidity_sweep_rsi_kdj": 1.35,
         "order_block_fvg": 1.35,
         "bos": 1.35,
-        "ema_9_21": 1.0,
-        "adx_dmi": 0.9,
-        "macd": 0.8,
+        "ema_9_20": 1.0,
+        "adx_strength": 0.9,
     }
     votes = {}
     for name in weights:
@@ -451,7 +450,7 @@ def _select_parallel_strategy_candidate(analysis: dict) -> dict:
     # estrutural ativo pode descobrir o ativo e colocá-lo no radar do scanner.
     if base_direction in {"CALL", "PUT"}:
         selected, source = base_direction, "PRIMARY_STRATEGY"
-    elif max(call_score, put_score) >= 1.25 and abs(call_score - put_score) >= 0.5:
+    elif False:  # Módulos auxiliares não podem criar sinal sem RSI/KDJ alinhados.
         selected = "CALL" if call_score > put_score else "PUT"
         source = "PARALLEL_DISCOVERY"
     else:
@@ -482,7 +481,7 @@ def _select_parallel_strategy_candidate(analysis: dict) -> dict:
         "active_modules": active, "aligned_modules": aligned,
         "opposing_modules": opposing,
         "trigger_modules": [n for n in ("liquidity_sweep_rsi_kdj", "order_block_fvg", "bos") if votes[n] != "NEUTRO"],
-        "confirming_modules": [n for n in ("ema_9_21", "adx_dmi", "macd") if votes[n] == selected and selected in {"CALL", "PUT"}],
+        "confirming_modules": [n for n in ("ema_9_20", "adx_strength") if votes[n] == selected and selected in {"CALL", "PUT"}],
         "call_score": round(call_score, 2), "put_score": round(put_score, 2),
         "module_filter_score": net_score, "reason": reason,
     }
@@ -495,15 +494,13 @@ def _select_parallel_strategy_candidate(analysis: dict) -> dict:
         "module_filter_score": net_score,
         "module_filter_source": source,
     })
-    if base_direction == "NEUTRO" and selected in {"CALL", "PUT"}:
-        result["direction"] = selected
-        result["candidate_direction"] = selected
-        result["confidence"] = max(
-            float(result.get("confidence") or 0),
-            min(58, 42 + int(aligned_score * 4)),
-        )
+    if base_direction == "NEUTRO":
+        result["direction"] = "NEUTRO"
+        result["candidate_direction"] = "NEUTRO"
+        indicators["candidate_direction"] = "NEUTRO"
     else:
-        result["candidate_direction"] = indicators["candidate_direction"]
+        result["candidate_direction"] = base_direction
+        indicators["candidate_direction"] = base_direction
 
     # A confirmação de entrada e os filtros da estratégia principal são preservados.
     result["indicators"] = indicators
