@@ -2606,10 +2606,9 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     advanced_structure = _advanced_structure_v5(df, atr_value)
 
     candidate_direction = direction
-    final_confirmation_status = "NOT_REQUIRED"
-    final_confirmation_reason = "SEM_FORCA_CONTRARIA_RELEVANTE"
+    final_confirmation_status = "NO_CANDIDATE"
+    final_confirmation_reason = "SEM_DIRECAO_DE_ENTRADA"
     opposing_force_detected = False
-    final_confirmation_passed = direction != "NEUTRO"
 
     if direction in ("CALL", "PUT"):
         opposite_direction = "PUT" if direction == "CALL" else "CALL"
@@ -2632,6 +2631,26 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
             and opposing_strength >= aligned_strength + 10
             and candle_body_ratio >= 0.20
         )
+
+        final_confirmation_passed = not opposing_force_detected
+        final_confirmation_status = (
+            "APPROVED" if final_confirmation_passed else "PENDING_OPPOSING_FORCE"
+        )
+        final_confirmation_reason = (
+            "SEM_FORCA_CONTRARIA_RELEVANTE"
+            if final_confirmation_passed
+            else "FORCA_CONTRARIA_RELEVANTE_AGUARDANDO_CONFIRMACAO"
+        )
+        if opposing_force_detected:
+            entry_context_warnings.append("FORCA_CONTRARIA_RELEVANTE")
+    else:
+        final_confirmation_passed = False
+
+    final_entry_filter_passed = bool(
+        direction in ("CALL", "PUT")
+        and final_confirmation_passed
+        and not entry_filter_reasons
+    )
 
     indicators = {
         "strategy_version": "V6_SOFT_STRENGTH_SCORING",
