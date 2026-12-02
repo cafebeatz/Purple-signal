@@ -893,7 +893,7 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
 
 
   <section id="members-panel" class="ps-card hidden" style="grid-column:1/-1;margin:14px 0 24px">
-    <div class="ps-section-head"><div><span class="ps-kicker">COMUNIDADE PURPLE SIGNAL</span><h2>Área de Membros</h2><p>Ranking de atividade, acesso adicional ao automático e suporte direto ao administrador.</p></div><span class="ps-chip">MEMBERS</span></div>
+    <div class="ps-section-head"><div><span class="ps-kicker">COMUNIDADE PURPLE SIGNAL</span><h2>Área de Membros</h2><p>Ranking de atividade, acesso adicional ao automático e suporte direto ao administrador.</p></div><div class="flex items-center gap-2"><span class="ps-chip">MEMBERS</span><button id="members-back" class="btn btn-secondary text-xs" type="button">Voltar ao painel</button></div></div>
     <div class="grid grid-cols-1 md:grid-cols-3 gap-3 mb-4">
       <div class="ps-card"><div class="ps-kicker">PONTOS DE HOJE</div><div id="member-today-points" class="text-3xl font-black text-cyan-300">—</div><p class="ps-help">1 ponto por dia com acesso. Não soma por hora.</p></div>
       <div class="ps-card"><div class="ps-kicker">PONTOS NA SEMANA</div><div id="member-week-points" class="text-3xl font-black text-purple-300">—</div><p class="ps-help">Acumulado semanal de segunda a domingo.</p></div>
@@ -960,7 +960,7 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
       ]);
       $('member-today-points').textContent=overview.today.points;
       $('member-week-points').textContent=overview.week_points;
-      $('member-auto-status').textContent=overview.auto_access.active?'ATIVO':'BLOQUEADO — acesso adicional';
+      $('member-auto-status').textContent=overview.user.role==='admin'?'ADMINISTRADOR — acesso completo':(overview.auto_access.active?'ATIVO':'BLOQUEADO — acesso adicional');
       $('member-auto-expiry').textContent=overview.auto_access.expires_at?'Válido até '+dateFmt(overview.auto_access.expires_at):'Solicite a liberação após a confirmação do pagamento.';
       $('member-auto-request').classList.toggle('hidden',overview.user.role==='admin'||overview.auto_access.active);
       $('member-weekly-rank').innerHTML=rank.top3.length?rank.top3.map((x,i)=>'<div class="flex justify-between items-center p-3 rounded-lg border border-purple-500/20 bg-black/20"><span>'+(i===0?'🥇':i===1?'🥈':'🥉')+' '+escapeMemberHtml(x.name)+'</span><b class="text-cyan-300">'+x.points+' pts</b></div>').join(''):'<p class="ps-help">O ranking aparece conforme os membros acumulam dias ativos.</p>';
@@ -976,6 +976,7 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
     }catch(err){toast('Área de membros: '+err.message)}
   }
   $('members-nav')?.addEventListener('click',e=>{e.preventDefault();loadMembersPanel()});
+  $('members-back')?.addEventListener('click',()=>{$('members-panel').classList.add('hidden');$('ps-layout').classList.remove('hidden')});
   $('member-support-form')?.addEventListener('submit',async e=>{e.preventDefault();try{await api('/members/support',{method:'POST',body:JSON.stringify({subject:$('member-support-subject').value,message:$('member-support-message').value})});$('member-support-message').value='';toast('Mensagem enviada ao suporte.');await loadMembersPanel()}catch(err){toast(err.message)}});
   $('member-auto-request')?.addEventListener('click',async()=>{try{await api('/members/auto/request',{method:'POST'});toast('Solicitação enviada ao administrador.');await loadMembersPanel()}catch(err){toast(err.message)}});
   $('member-admin-content')?.addEventListener('click',async e=>{
