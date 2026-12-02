@@ -121,6 +121,7 @@
     }
 
   
+.ps-market-warning{display:flex;align-items:center;gap:10px;margin:10px 0;padding:11px 13px;border:1px solid rgba(251,191,36,.42);border-left:4px solid #fbbf24;border-radius:9px;background:linear-gradient(100deg,rgba(120,75,8,.22),rgba(30,22,12,.45));color:#fde68a;font-size:11px;font-weight:800;line-height:1.45}.ps-market-warning strong{color:#fff1b8}.ps-market-warning .warning-icon{flex:0 0 auto;font-size:16px}.ps-market-warning.is-no-signal{border-color:rgba(251,113,133,.48);border-left-color:#fb7185;background:linear-gradient(100deg,rgba(127,29,29,.24),rgba(30,12,20,.48));color:#fecdd3}
 /* ===== PURPLE SIGNAL | CENTRAL DE INTELIGENCIA v2 ===== */
 :root{--ps-violet:#a855f7;--ps-cyan:#22d3ee;--ps-magenta:#e879f9}
 #dashboard{background:radial-gradient(ellipse at 50% -12%,rgba(91,33,182,.22),transparent 42%),radial-gradient(ellipse at 92% 28%,rgba(8,145,178,.10),transparent 32%),linear-gradient(145deg,#070812,#0b0c1b 52%,#080713)}
@@ -753,6 +754,7 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
           <button id="robot-stop" class="btn btn-secondary" type="button" disabled><i data-lucide="power"></i> Desativar</button>
           <button id="robot-reset" class="btn btn-secondary" type="button" disabled><i data-lucide="refresh-ccw"></i> Nova sessão</button>
         </div>
+        <div id="market-warning" class="ps-market-warning" role="status" aria-live="polite"><span class="warning-icon" aria-hidden="true">⚠</span><span><strong>ATENÇÃO:</strong> Mercado muito volátil. Opere com cuidado e aguarde condições mais claras antes de entrar.</span></div>
         <p id="scan-message" class="ps-help" aria-live="polite">Conecte a corretora para iniciar o scanner.</p>
         <div class="ps-risk-grid"><div><span>Lucro diário</span><strong id="daily-profit">0.00</strong></div><div><span>Proteção</span><strong id="risk-status">Normal</strong></div></div>
         <p id="robot-status-note" class="ps-help">Ordens automáticas desativadas até você ativar o robô.</p>
@@ -1093,6 +1095,7 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
   }
   function renderRanking(items){
     $('rank-count').textContent=items.length;$('scanner-count').textContent=items.length+' ativos';
+    const warning=$('market-warning');if(warning){warning.classList.toggle('is-no-signal',!items.length);warning.innerHTML=items.length?'<span class="warning-icon" aria-hidden="true">⚠</span><span><strong>ATENÇÃO:</strong> Mercado muito volátil. Opere com cuidado e aguarde condições mais claras antes de entrar.</span>':'<span class="warning-icon" aria-hidden="true">⚠</span><span><strong>MERCADO SEM SINAL:</strong> Nenhuma oportunidade válida foi identificada pela estratégia. Aguarde uma nova leitura; não force entradas.</span>'}
     if(!items.length){$('scanner-list').innerHTML='<div class="skeleton text-sm">Sem oportunidades retornadas. O painel não cria ativos ou sinais artificiais.</div>';return}
     $('scanner-list').innerHTML=items.map((x,i)=>{
       const asset=getAsset(x),dir=String(x.direction||x.action||x.signal||'').toUpperCase();
