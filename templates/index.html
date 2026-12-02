@@ -765,15 +765,10 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
     <section class="ps-center-column" id="overview-panel">
       <section class="ps-hero ps-card">
         <div class="ps-hero-copy"><span class="ps-kicker"><i></i> CENTRAL DE INTELIGÊNCIA</span><h1>Leitura de mercado.<br><em>Execução com disciplina.</em></h1><p>O Sentinela acompanha os sinais emitidos pela estratégia e a proteção da banca. Os dados exibidos vêm da API do Purple Signal.</p><small id="hero-meta" class="ps-help">Nenhum sinal confirmado</small></div>
-        <div class="ps-robot-room" id="ps-robot-room" aria-label="Sala virtual de robôs do Purple Signal">
-          <div class="ps-room-topline"><span><i></i> SALA DE OPERAÇÕES</span><b id="ps-room-state">ROBÔS EM PATRULHA</b></div>
-          <div class="ps-room-grid"></div><div class="ps-room-track ps-track-a"></div><div class="ps-room-track ps-track-b"></div>
-          <div class="ps-robot robot-a" data-robot="0" data-role="RSI" style="left:12%;top:24%"><span class="ps-robot-carry"></span><span class="ps-avatar"><span class="ps-avatar-antenna"></span><span class="ps-avatar-head"><i></i><b></b></span><span class="ps-avatar-neck"></span><span class="ps-avatar-torso"><i></i><b></b></span><span class="ps-avatar-arm left"></span><span class="ps-avatar-arm right"></span><span class="ps-avatar-leg left"></span><span class="ps-avatar-leg right"></span></span><span class="ps-robot-tag">RSI</span></div>
-          <div class="ps-robot robot-b" data-robot="1" data-role="KDJ" style="left:76%;top:22%"><span class="ps-robot-carry"></span><span class="ps-avatar"><span class="ps-avatar-antenna"></span><span class="ps-avatar-head"><i></i><b></b></span><span class="ps-avatar-neck"></span><span class="ps-avatar-torso"><i></i><b></b></span><span class="ps-avatar-arm left"></span><span class="ps-avatar-arm right"></span><span class="ps-avatar-leg left"></span><span class="ps-avatar-leg right"></span></span><span class="ps-robot-tag">KDJ</span></div>
-          <div class="ps-robot robot-c" data-robot="2" data-role="TENDÊNCIA" style="left:18%;top:75%"><span class="ps-robot-carry"></span><span class="ps-avatar"><span class="ps-avatar-antenna"></span><span class="ps-avatar-head"><i></i><b></b></span><span class="ps-avatar-neck"></span><span class="ps-avatar-torso"><i></i><b></b></span><span class="ps-avatar-arm left"></span><span class="ps-avatar-arm right"></span><span class="ps-avatar-leg left"></span><span class="ps-avatar-leg right"></span></span><span class="ps-robot-tag">TENDÊNCIA</span></div>
-          <div class="ps-robot robot-d" data-robot="3" data-role="PRICE ACTION" style="left:83%;top:72%"><span class="ps-robot-carry"></span><span class="ps-avatar"><span class="ps-avatar-antenna"></span><span class="ps-avatar-head"><i></i><b></b></span><span class="ps-avatar-neck"></span><span class="ps-avatar-torso"><i></i><b></b></span><span class="ps-avatar-arm left"></span><span class="ps-avatar-arm right"></span><span class="ps-avatar-leg left"></span><span class="ps-avatar-leg right"></span></span><span class="ps-robot-tag">PRICE ACTION</span></div>
-          <div class="ps-command-table"><span class="ps-table-ring"></span><span class="ps-table-core">PS</span><small>MESA CENTRAL</small><b id="ps-table-signal">AGUARDANDO SINAL</b></div>
-          <div class="ps-room-footer"><span><i></i> MOVIMENTAÇÃO VIRTUAL ATIVA</span><span id="ps-room-deliveries">0 SINAIS ENTREGUES</span></div>
+        <div class="ps-robot-room ps-pixi-room" id="ps-robot-room" aria-label="Sala isométrica 2D animada do Purple Signal">
+          <div class="ps-room-topline"><span><i></i> SALA DE OPERAÇÕES</span><b id="ps-room-state">PIXEL ART · ANALISTAS EM ATIVIDADE</b></div>
+          <div id="ps-pixi-stage" class="ps-pixi-stage" aria-label="Cenário isométrico com dez analistas robóticos"></div>
+          <div class="ps-room-footer"><span><i></i> AMBIENTE ISOMÉTRICO 2D · PIXI.JS</span><span id="ps-room-deliveries">0 SINAIS ENTREGUES</span></div>
         </div>
         <div class="ps-hero-readouts"><div><span>ATIVO EM FOCO</span><strong id="hero-asset">Aguardando scanner</strong></div><div><span>DIREÇÃO</span><strong id="hero-direction">—</strong></div><div><span>CONFIANÇA</span><strong id="hero-confidence">Confiança: —</strong></div></div>
       </section>
@@ -1648,40 +1643,108 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
   }
   robots.forEach((robot,index)=>{setTimeout(()=>wander(robot,index),index*420);});
   async function mission(robot,index,asset,direction){
-    busy.add(index);robot.classList.add('on-mission','walking');
-    state.textContent='ANALISTA LEVANDO LEITURA';
-    const sign=direction==='CALL'?'COMPRA':'VENDA';
-    const carry=robot.querySelector('.ps-robot-carry');
-    carry.style.borderColor=direction==='CALL'?'#43e6bd':'#fb7185';
-    carry.style.boxShadow=direction==='CALL'?'0 0 12px #43e6bd':'0 0 12px #fb7185';
-    place(robot,50,52);
-    await sleep(1750);
-    robot.classList.remove('walking');
-    tableSignal.textContent=(asset||'ATIVO')+' · '+sign;
-    table.classList.add('delivered');room.classList.add('has-delivery');
-    delivered++;deliveries.textContent=delivered+' SINAIS ENTREGUES';
-    state.textContent='SENTINELA RECEBEU A LEITURA';
-    await sleep(2100);
-    robot.classList.add('walking');place(robot,homes[index].x,homes[index].y);
-    await sleep(1750);
-    robot.classList.remove('walking','on-mission');
-    busy.delete(index);room.classList.remove('has-delivery');patrolLabel();
-  }
-  window.PSRobotRoom={
-    dispatch(signal,direction){
-      const dir=String(direction||signal?.direction||signal?.action||'').toUpperCase();
-      if(!['CALL','PUT','BUY','SELL','COMPRA','VENDA'].includes(dir))return;
-      const key=String(signal?.id||signal?._id||signal?.signal_id||[signal?.asset||signal?.symbol||'',dir,signal?.timestamp||signal?.created_at||''].join('|'));
-      if(key===lastKey)return;lastKey=key;
-      const asset=String(signal?.asset||signal?.symbol||signal?.pair||'ATIVO').replace(/[^a-zA-Z0-9/_-]/g,'').slice(0,16);
-      const normalized=['CALL','BUY','COMPRA'].includes(dir)?'CALL':'PUT';
-      const index=robots.findIndex((_,i)=>!busy.has(i));
-      if(index<0){state.textContent='EQUIPE EM MISSÃO · AGUARDANDO';return;}
-      mission(robots[index],index,asset,normalized);
-    }
-  };
-  patrolLabel();
-})();</script>
-
+    busy.add(index);robo<script src="https://cdn.jsdelivr.net/npm/pixi.js@7.4.3/dist/pixi.min.js"></script>
+<style>
+.ps-pixi-room{height:620px!important;min-height:620px!important;background:radial-gradient(ellipse at 50% 55%,#172c50 0,#0c122b 58%,#080b1d 100%)!important;border:1px solid rgba(93,225,255,.48)!important}
+.ps-pixi-stage{position:absolute;inset:38px 8px 34px;overflow:hidden}
+.ps-pixi-stage canvas{display:block;width:100%;height:100%}
+.ps-pixi-room .ps-room-topline,.ps-pixi-room .ps-room-footer{z-index:5}
+@media(max-width:700px){.ps-pixi-room{height:470px!important;min-height:470px!important}.ps-pixi-stage{inset:34px 2px 30px}}
+</style>
+<script>
+/* Sala isométrica 2D renderizada em PixiJS. Eventos reais continuam chegando por PSRobotRoom.dispatch. */
+(function(){
+ const room=document.getElementById('ps-robot-room'),host=document.getElementById('ps-pixi-stage');
+ if(!room||!host||!window.PIXI){if(room){room.dataset.pixiStatus='indisponivel';}return;}
+ const app=new PIXI.Application({width:900,height:540,backgroundAlpha:0,antialias:false,resolution:Math.min(window.devicePixelRatio||1,2),autoDensity:true});
+ host.appendChild(app.view);
+ app.view.setAttribute('aria-label','Sala de operações isométrica Purple Signal');
+ const root=new PIXI.Container();app.stage.addChild(root);
+ const floor=new PIXI.Container(),furniture=new PIXI.Container(),actors=new PIXI.Container(),effects=new PIXI.Container();
+ root.addChild(floor,furniture,actors,effects);
+ const G=PIXI.Graphics;
+ const colors={floor:0x172748,tile:0x20365a,wall:0x101b38,wall2:0x1c2850,cyan:0x54e7f4,purple:0xa875ff,white:0xe5f4ff,dark:0x091226};
+ function poly(g,pts,fill,line=0,alpha=1){g.beginFill(fill,alpha);g.lineStyle(line?2:0,line,0.8);g.drawPolygon(pts.flat());g.endFill();}
+ function line(g,pts,color,width=2,alpha=1){g.lineStyle(width,color,alpha);g.moveTo(pts[0][0],pts[0][1]);pts.slice(1).forEach(p=>g.lineTo(p[0],p[1]));}
+ function iso(x,y,z=0){return [450+(x-y)*1.12,265+(x+y)*.53-z];}
+ function prism(container,x,y,w,d,h,top,sideA,sideB){
+   const p=[iso(x,y),iso(x+w,y),iso(x+w,y+d),iso(x,y+d)],up=p.map(([a,b])=>[a,b-h]),g=new G();
+   poly(g,[up[0],up[1],up[2],up[3]],top,colors.cyan,.9);
+   poly(g,[up[0],up[3],p[3],p[0]],sideA,0);
+   poly(g,[up[1],up[2],p[2],p[1]],sideB,0);container.addChild(g);return g;
+ }
+ // Piso em losangos e paredes baixas, com profundidade e contorno luminoso.
+ const corners=[[0,0],[100,0],[100,65],[0,65]].map(p=>iso(...p));
+ const back=iso(0,0),right=iso(100,0),front=iso(100,65),left=iso(0,65);
+ poly(floor,[back,right,front,left],colors.floor,colors.cyan,.45);
+ const wallTop=iso(0,0,95),wallRight=iso(100,0,95),wallLeft=iso(0,65,95);
+ poly(floor,[wallTop,wallRight,right,back],colors.wall2,colors.purple,.8);
+ poly(floor,[wallTop,wallLeft,left,back],colors.wall,colors.cyan,.8);
+ for(let x=0;x<=100;x+=10){const a=iso(x,0),b=iso(x,65);line(floor,[a,b],0x4d83b8,1,.19);}
+ for(let y=0;y<=65;y+=10){const a=iso(0,y),b=iso(100,y);line(floor,[a,b],0x4d83b8,1,.19);}
+ // Painéis de parede, luminárias e portas.
+ for(let i=0;i<5;i++){const x=12+i*18,p=iso(x,0,70),g=new G();g.beginFill(0x182b50,.95);g.lineStyle(2,0x416b9d,.8);g.drawRoundedRect(p[0]-28,p[1]-22,56,37,5);g.endFill();g.beginFill(i%2?0x9b70ff:0x4ce7ee,.75);g.drawRect(p[0]-19,p[1]-14,38,3);g.endFill();g.beginFill(0x6a8ab6,.55);g.drawRect(p[0]-19,p[1]-5,25,2);g.endFill();furniture.addChild(g);}
+ // Estações de trabalho individuais.
+ const roles=['RSI','KDJ','TENDÊNCIA','PRICE ACTION','VOLUME','PRECISÃO','CONFIANÇA','ESTRATÉGIA','RADAR','INTELIGÊNCIA'];
+ const spots=roles.map((_,i)=>({x:12+(i%5)*19,y:i<5?13:48}));
+ function desk(x,y,index){
+   prism(furniture,x-4,y-3,9,6,15,0x314b70,0x182947,0x223b61);
+   const q=iso(x,y,38),m=new G();m.beginFill(0x07152c);m.lineStyle(2,0x66e9f3,.9);m.drawRoundedRect(q[0]-11,q[1]-17,22,16,3);m.endFill();m.beginFill(index%2?0x9d76ff:0x44e5ee,.9);m.drawRect(q[0]-7,q[1]-13,14,2);m.endFill();m.beginFill(0x23466d);m.drawRect(q[0]-2,q[1]-1,4,8);m.endFill();furniture.addChild(m);
+ }
+ spots.forEach((p,i)=>desk(p.x,p.y,i));
+ // Mesa central elevada e núcleo do Sentinela.
+ prism(furniture,38,25,24,14,20,0x283d69,0x152647,0x1b3158);
+ const c=iso(50,32,36),core=new G();core.beginFill(0x102d50,.96);core.lineStyle(3,colors.cyan,.95);core.drawCircle(c[0],c[1],24);core.endFill();core.beginFill(0x9a73ff,.95);core.drawCircle(c[0],c[1],12);core.endFill();core.beginFill(0xd8ffff,.95);core.drawCircle(c[0],c[1],5);core.endFill();furniture.addChild(core);
+ const sent=new PIXI.Text('SENTINELA',{fontFamily:'Arial',fontSize:11,fontWeight:'bold',fill:0xcceeff,letterSpacing:2});sent.anchor.set(.5);sent.position.set(c[0],c[1]+34);furniture.addChild(sent);
+ // Robôs pixel-art desenhados em blocos, com corpo, visor, braços e pernas articulados.
+ const robots=[];
+ function makeRobot(index){
+   const wrap=new PIXI.Container(),shadow=new G(),body=new PIXI.Container();wrap.addChild(shadow,body);
+   const tint=[0x62e9ed,0xb58aff,0x8bd7ff,0x73f0d0,0xc28aff][index%5];
+   shadow.beginFill(0x020713,.45);shadow.drawEllipse(0,3,13,5);shadow.endFill();
+   const torso=new G();torso.beginFill(0x263b60);torso.lineStyle(2,tint,.95);torso.drawRoundedRect(-9,-20,18,17,3);torso.endFill();torso.beginFill(tint,.85);torso.drawRect(-4,-16,8,3);torso.endFill();body.addChild(torso);
+   const head=new G();head.beginFill(0xd7eaff);head.lineStyle(2,tint,1);head.drawRoundedRect(-8,-34,16,12,3);head.endFill();head.beginFill(0x10203b);head.drawRect(-5,-30,10,4);head.endFill();head.beginFill(0x7affff);head.drawRect(-3,-29,2,2);head.drawRect(2,-29,2,2);head.endFill();body.addChild(head);
+   const antenna=new G();antenna.lineStyle(2,tint);antenna.moveTo(0,-34);antenna.lineTo(0,-39);antenna.beginFill(tint);antenna.drawCircle(0,-41,2);antenna.endFill();body.addChild(antenna);
+   const armL=new G(),armR=new G();[armL,armR].forEach((a,j)=>{a.beginFill(0x7894b9);a.lineStyle(1,tint);a.drawRoundedRect(-3,-4,6,13,2);a.endFill();a.position.set(j?10:-10,-17);body.addChild(a);});
+   const legL=new G(),legR=new G();[legL,legR].forEach((a,j)=>{a.beginFill(0x8da8c8);a.drawRoundedRect(-3,-1,6,10,1);a.endFill();a.position.set(j?4:-4,-3);body.addChild(a);});
+   const label=new PIXI.Text(roles[index],{fontFamily:'Arial',fontSize:8,fontWeight:'bold',fill:0xe8f5ff,stroke:0x08152b,strokeThickness:3});label.anchor.set(.5,0);label.position.set(0,7);wrap.addChild(label);
+   actors.addChild(wrap);
+   return {wrap,body,armL,armR,legL,legR,index,spot:spots[index],phase:Math.random()*6.28,mission:null,home:null};
+ }
+ roles.forEach((_,i)=>robots.push(makeRobot(i)));
+ const state=document.getElementById('ps-room-state'),tableSignal=document.getElementById('ps-table-signal'),deliveries=document.getElementById('ps-room-deliveries');
+ let delivered=0,lastKey='';
+ function pos(robot,x,y){const p=iso(x,y,0);robot.wrap.position.set(p[0],p[1]);}
+ robots.forEach((r)=>pos(r,r.spot.x,r.spot.y));
+ let elapsed=0;
+ app.ticker.add(delta=>{
+   elapsed+=delta/60;
+   const ordered=robots.slice().sort((a,b)=>a.wrap.y-b.wrap.y);
+   ordered.forEach((r)=>{
+     const active=r.mission,walk=active?true:Math.sin(elapsed*.65+r.phase)>.88;
+     if(active){const t=Math.min(1,(elapsed-active.start)/1.7);const x=active.from.x+(50-active.from.x)*t,y=active.from.y+(32-active.from.y)*t;pos(r,x,y);if(t>=1&&!active.arrived){active.arrived=true;tableSignal.textContent=active.asset+' · '+active.direction;}}
+     else {const drift=Math.sin(elapsed*.35+r.phase)*1.4;pos(r,r.spot.x+drift,r.spot.y+Math.cos(elapsed*.3+r.phase)*1.1);}
+     r.body.y=Math.sin(elapsed*(walk?10:2)+r.phase)*(walk?2.2:0.8);
+     r.legL.rotation=walk?Math.sin(elapsed*12+r.phase)*.42:0;r.legR.rotation=walk?-Math.sin(elapsed*12+r.phase)*.42:0;
+     r.armL.rotation=walk?-Math.sin(elapsed*12+r.phase)*.28:Math.sin(elapsed*1.7+r.phase)*.06;
+     r.armR.rotation=walk?Math.sin(elapsed*12+r.phase)*.28:0;
+   });
+   actors.children.sort((a,b)=>a.y-b.y);
+   core.scale.set(1+Math.sin(elapsed*2.2)*.07);
+ });
+ function finishMission(r){const m=r.mission;if(!m)return;const key=m.key;setTimeout(()=>{if(r.mission&&r.mission.key===key){r.mission=null;pos(r,r.spot.x,r.spot.y);if(!robots.some(x=>x.mission)&&state)state.textContent='PIXEL ART · ANALISTAS EM ATIVIDADE';}},3900);}
+ window.PSRobotRoom={dispatch(signal,direction){
+   const dir=String(direction||signal?.direction||signal?.action||'').toUpperCase();if(!['CALL','PUT','BUY','SELL','COMPRA','VENDA'].includes(dir))return;
+   const key=String(signal?.id||signal?._id||signal?.signal_id||[signal?.asset||signal?.symbol||'',dir,signal?.timestamp||signal?.created_at||''].join('|'));if(key===lastKey)return;lastKey=key;
+   const r=robots.find(x=>!x.mission);if(!r){if(state)state.textContent='EQUIPE EM MISSÃO · AGUARDANDO';return;}
+   const normalized=['CALL','BUY','COMPRA'].includes(dir)?'COMPRA':'VENDA',asset=String(signal?.asset||signal?.symbol||signal?.pair||'ATIVO').replace(/[^a-zA-Z0-9/_-]/g,'').slice(0,16);
+   r.mission={key,from:{x:r.spot.x,y:r.spot.y},asset,direction:normalized,start:elapsed,arrived:false};if(state)state.textContent='ANALISTA ENTREGANDO LEITURA';
+   delivered++;if(deliveries)deliveries.textContent=delivered+' SINAIS ENTREGUES';finishMission(r);
+ }};
+ window.addEventListener('resize',()=>{const w=host.clientWidth,h=host.clientHeight;if(w&&h){const scale=Math.min(w/900,h/540);root.scale.set(scale);root.position.set((w-900*scale)/2,(h-540*scale)/2);app.renderer.resize(w,h);}});
+ const w=host.clientWidth||900,h=host.clientHeight||540,scale=Math.min(w/900,h/540);root.scale.set(scale);root.position.set((w-900*scale)/2,(h-540*scale)/2);app.renderer.resize(w,h);
+ room.dataset.pixiStatus='ativo';
+})();
+</script>
 </body>
 </html>
