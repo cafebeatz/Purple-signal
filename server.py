@@ -2241,6 +2241,9 @@ async def affstore_postback(
     clean_trader_id = trader_id.strip()
     if not clean_event_id or not clean_trader_id:
         raise HTTPException(status_code=422, detail="event_id e trader_id são obrigatórios.")
+    prior_event = await db.affstore_events.find_one({"event_id": clean_event_id}, {"_id": 0})
+    if prior_event and (prior_event.get("afftrack") != clean_afftrack or prior_event.get("trader_id") != clean_trader_id):
+        raise HTTPException(status_code=409, detail="event_id já utilizado em outro cadastro.")
 
     now = iso_now()
     event_doc = {
