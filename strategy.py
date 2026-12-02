@@ -1086,6 +1086,9 @@ def analyze_candles(candles: list[dict]) -> dict:
         "kdj_j_overbought": bool(kdj_overbought),
         "kdj_j_oversold": bool(kdj_oversold),
         "rsi_direction": "UP" if rsi_rising else "DOWN" if rsi_falling else "FLAT",
+        "rsi_kdj_call_trigger": bool(entry_call_trigger),
+        "rsi_kdj_put_trigger": bool(entry_put_trigger),
+        "rsi_kdj_trigger_authorized": bool(entry_call_trigger or entry_put_trigger),
         "rsi_overbought_active": bool(rsi_overbought),
         "rsi_oversold_active": bool(rsi_oversold),
         "exhaustion_overbought": bool(exhaustion_overbought),
@@ -2408,8 +2411,24 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     mean_reversion_direction = "NEUTRO"
     mean_reversion_confirmations = 0
     signal_mode = "NONE"
-    entry_conflict = bool((flow_call and reversal_put) or (flow_put and reversal_call))
-    if flow_call and not reversal_put:
+    entry_conflict = bool(
+        (flow_call and reversal_put)
+        or (flow_put and reversal_call)
+        or (entry_call_trigger and flow_put)
+        or (entry_put_trigger and flow_call)
+    )
+
+    # RSI + KDJ J são os gatilhos principais de entrada.
+    # Os demais módulos qualificam a confiança, mas não anulam o gatilho.
+    if entry_call_trigger:
+        direction = "CALL"
+        signal_mode = "RSI_KDJ_TRIGGER"
+        confirm_count = 2
+    elif entry_put_trigger:
+        direction = "PUT"
+        signal_mode = "RSI_KDJ_TRIGGER"
+        confirm_count = 2
+    elif flow_call and not reversal_put:
         direction = "CALL"
         signal_mode = "FLOW"
         confirm_count = flow_call_confirmations
