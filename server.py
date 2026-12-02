@@ -2484,6 +2484,33 @@ async def admin_set_member_status(user_id: str, payload: MemberStatusIn, user=De
     return {"ok": True, "user_id": user_id, "membership_status": status}
 
 
+@api.post("/admin/members/{user_id}/affiliate-release")
+async def admin_release_member_affiliate(user_id: str, user=Depends(get_current_user)):
+    """Liberação manual das áreas do robô após conferência administrativa do cadastro afiliado."""
+    if not _member_admin(user):
+        raise HTTPException(status_code=403, detail="Acesso exclusivo do administrador.")
+    member = await db.users.find_one({"id": user_id, "role": {"$ne": "admin"}})
+    if not member:
+        raise HTTPException(status_code=404, detail="Membro não encontrado.")
+    click = await db.affiliate_clicks.find_one({"user_id": user_id})
+    if not click:
+        raise HTTPException(status_code=409, detail="Este membro ainda não aparece na lista de cliques do link afiliado.")
+    now = iso_now()
+    await db.users.update_one({"id": user_id}, {"$set": {
+        "affiliate_verified": True,
+        "affiliate_verified_at": now,
+        "affiliate_verification_method": "admin_manual",
+        "affiliate_verified_by": user["id"],
+    }})
+    await db.affiliate_clicks.update_one({"user_id": user_id}, {"$set": {
+        "status": "manual_verified",
+        "verified_at": now,
+        "verified_by": user["id"],
+    }})
+    return {"ok": True, "user_id": user_id, "status": "manual_verified",
+            "message": "Áreas do Purple Signal liberadas manualmente pelo administrador."}
+
+
 @api.post("/admin/members/{user_id}/auto-grant")
 async def admin_grant_member_auto(user_id: str, payload: MemberAutoGrantIn, user=Depends(get_current_user)):
     if not _member_admin(user):
