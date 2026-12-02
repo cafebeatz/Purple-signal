@@ -358,6 +358,23 @@ async def _ensure_session_can_reset(user_id: str) -> None:
 
 
 
+def _m1_operable_modes(session: BrokerSession, asset: str) -> list[str]:
+    """Modalidades realmente enviáveis no M1 para esta corretora/sessão."""
+    available = {
+        str(mode).strip().lower()
+        for mode in (session.asset_modes.get(asset) or [])
+    }
+    if session.simulated:
+        supported = {"binary"}
+    elif str(session.broker).lower() == "iqoption":
+        # Na integração IQ Option, expiração M1 é roteada como Turbo.
+        supported = {"turbo", "digital"}
+    else:
+        # A integração Polarium envia operações M1 como Binary.
+        supported = {"binary"}
+    return [mode for mode in ("turbo", "digital", "binary") if mode in available and mode in supported]
+
+
 def _session_out(session: BrokerSession) -> dict:
     return {
         "broker": session.broker,
@@ -1747,14 +1764,11 @@ async def _scan_loop(user_id: str) -> None:
             tf = "M1"
             state["timeframe"] = "M1"
             tf_seconds = TIMEFRAME_SECONDS["M1"]
-            # Varre as modalidades confirmadas pela corretora.
-            # No scanner M1, Turbo e Digital são avaliados separadamente.
+            # Descobre todos os ativos com ao menos uma modalidade realmente
+            # enviável em M1 nesta corretora (sem descartar Binary da Polarium).
             assets = [
                 asset for asset in session.assets
-                if any(
-                    mode in {"turbo", "digital"}
-                    for mode in session.asset_modes.get(asset, [])
-                )
+                if _m1_operable_modes(session, asset)
             ]
             progress = {
                 "total": len(assets), "fetched": 0, "analyzed": 0,
@@ -1918,10 +1932,8 @@ async def _scan_loop(user_id: str) -> None:
                             # Um mesmo ativo pode estar disponível em Binary,
                             # Digital ou nas duas modalidades. Mantemos cada opção
                             # separada para o envio/validação usar o tipo correto.
-                            available_modes = session.asset_modes.get(asset, [])
-                            for option_type in ("turbo", "digital"):
-                                if option_type not in available_modes:
-                                    continue
+                            available_modes = _m1_operable_modes(session, asset)
+                            for option_type in available_modes:
                                 mode_item = {**item, "option_type": option_type}
                                 ranking_results.append(mode_item)
                                 if is_candidate:
@@ -2047,7 +2059,7 @@ async def _scan_loop(user_id: str) -> None:
                 )
             elif not signal_results:
                 state["message"] = (
-                    f"Scanner analisando {len(ranking_results)} oportunidade(s) da modalidade Digital; "
+                    f"Scanner analisando {len(ranking_results)} oportunidade(s) nas modalidades M1 disponíveis; "
                     "sem confluência CALL/PUT suficiente nesta rodada; a varredura continuará procurando condições."
                     if ranking_results else "Aguardando candles confirmados da corretora..."
                 )
@@ -2121,15 +2133,20 @@ async def _start_scan_with_config(
 
     supported_assets = [
         asset for asset in session.assets
-        if any(
-            mode in {"turbo", "digital"}
-            for mode in session.asset_modes.get(asset, [])
-        )
+        if _m1_operable_modes(session, asset)
     ]
     if not supported_assets:
+        expected_modes = (
+            "Binary (simulado)" if session.simulated else
+            "Turbo/Digital" if str(session.broker).lower() == "iqoption" else
+            "Binary"
+        )
         raise HTTPException(
             status_code=409,
-            detail="A corretora conectou, mas não confirmou ativos nas modalidades Turbo ou Digital para o scanner M1. Atualize a conexão e tente novamente.",
+            detail=(
+                f"A corretora conectou, mas não confirmou ativos operáveis em M1 "
+                f"na(s) modalidade(s) {expected_modes}. Atualize a lista de ativos e tente novamente."
+            ),
         )
 
     # Não bloquear conta real/demo com saldo em cache: a corretora é a
