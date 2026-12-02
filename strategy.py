@@ -2584,6 +2584,8 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
 
         brain_score = max(0, min(97, brain_score))
 
+    advanced_structure = _advanced_structure_v5(df, atr_value)
+
     candidate_direction = direction
     final_confirmation_status = "NOT_REQUIRED"
     final_confirmation_reason = "SEM_FORCA_CONTRARIA_RELEVANTE"
