@@ -2652,6 +2652,8 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         and not entry_filter_reasons
     )
 
+    confidence = int(brain_score) if direction != "NEUTRO" else 0
+
     indicators = {
         "strategy_version": "V6_SOFT_STRENGTH_SCORING",
         "price_action_pattern": advanced_structure["price_action_pattern"],
