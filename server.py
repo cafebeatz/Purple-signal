@@ -2322,7 +2322,31 @@ async def members_overview(user=Depends(get_current_user)):
         "today": {"points": 1, "day": today.isoformat()},
         "week_points": await _member_daily_points(user["id"], start, end),
         "auto_access": {"active": _member_auto_active(user), "expires_at": auto.get("expires_at")},
+        "affiliate": {
+            "affiliate_id": "844436",
+            "model": "revenue",
+            "link": "https://iqoption.net/lp/islamic-trading-account/?aff=844436&aff_model=revenue",
+            "status": (await db.affiliate_clicks.find_one({"user_id": user["id"]}, {"_id": 0, "status": 1}) or {}).get("status", "not_started"),
+        },
     }
+
+
+@api.post("/members/affiliate/click")
+async def member_affiliate_click(user=Depends(get_current_user)):
+    if _member_admin(user):
+        raise HTTPException(status_code=400, detail="A conta administradora não precisa de indicação.")
+    now = iso_now()
+    await db.affiliate_clicks.update_one(
+        {"user_id": user["id"]},
+        {"$set": {"user_id": user["id"], "user_name": user.get("name"),
+                  "email": user.get("email"), "affiliate_id": "844436",
+                  "aff_model": "revenue", "affiliate_link": "https://iqoption.net/lp/islamic-trading-account/?aff=844436&aff_model=revenue",
+                  "status": "awaiting_affstore_confirmation", "last_clicked_at": now},
+         "$setOnInsert": {"created_at": now}},
+        upsert=True,
+    )
+    return {"ok": True, "status": "awaiting_affstore_confirmation",
+            "message": "Indicação registrada. A confirmação do cadastro depende do evento válido da Affstore."}
 
 
 @api.get("/members/leaderboard")
@@ -2393,7 +2417,9 @@ async def admin_members(user=Depends(get_current_user)):
     members = await db.users.find({"role": {"$ne": "admin"}}, {"_id": 0, "password_hash": 0}).to_list(2000)
     requests = await db.member_auto_requests.find({}, {"_id": 0}).sort("created_at", DESCENDING).to_list(200)
     tickets = await db.member_support.find({}, {"_id": 0}).sort("updated_at", DESCENDING).to_list(200)
-    return {"members": members, "auto_requests": requests, "support_tickets": tickets}
+    affiliate_clicks = await db.affiliate_clicks.find({}, {"_id": 0}).sort("last_clicked_at", DESCENDING).to_list(500)
+    return {"members": members, "auto_requests": requests, "support_tickets": tickets,
+            "affiliate_clicks": affiliate_clicks}
 
 
 @api.post("/admin/members/{user_id}/status")
