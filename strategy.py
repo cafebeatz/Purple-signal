@@ -2612,8 +2612,6 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
             and candle_body_ratio >= 0.20
         )
 
-        if direction != "NEUTRO":
-        
     indicators = {
         "strategy_version": "V6_SOFT_STRENGTH_SCORING",
         "price_action_pattern": advanced_structure["price_action_pattern"],
