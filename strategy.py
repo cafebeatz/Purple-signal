@@ -2978,6 +2978,64 @@ def analyze_candles(candles: list[dict]) -> dict:
         "kdj_overbought": 90,
         "kdj_oversold": 10,
     })
+    # Camada auxiliar de precisão: apenas pontua convergências; não bloqueia nem
+    # altera direção, confiança ou critérios de entrada da estratégia principal.
+    candidate = result.get("candidate_direction") or result.get("direction") or "NEUTRO"
+    rsi_dir = indicators.get("rsi_direction", "FLAT")
+    j_dir = indicators.get("kdj_j_direction", "FLAT")
+    ema_dir = indicators.get("ema_confirmation", indicators.get("ema50_direction", "NEUTRO"))
+
+    if candidate in ("CALL", "PUT"):
+        expected_rsi = "UP" if candidate == "CALL" else "DOWN"
+        expected_j = expected_rsi
+        rsi_aux = 100.0 if rsi_dir == expected_rsi else 50.0 if rsi_dir == "FLAT" else 0.0
+
+        kdj_trigger_key = "rsi_kdj_call_trigger" if candidate == "CALL" else "rsi_kdj_put_trigger"
+        kdj_aux = (
+            100.0 if indicators.get(kdj_trigger_key, False)
+            else 75.0 if j_dir == expected_j
+            else 50.0 if j_dir == "FLAT"
+            else 0.0
+        )
+
+        ema_aux = 100.0 if ema_dir == candidate else 50.0 if ema_dir == "NEUTRO" else 0.0
+        candle_key = "buyer_strength_score" if candidate == "CALL" else "seller_strength_score"
+        candle_aux = float(np.clip(indicators.get(candle_key, 50), 0, 100))
+
+        precision_score = (
+            0.35 * rsi_aux
+            + 0.40 * kdj_aux
+            + 0.15 * ema_aux
+            + 0.10 * candle_aux
+        )
+        precision_status = (
+            "CONVERGENCIA_FORTE" if precision_score >= 75
+            else "CONVERGENCIA_MODERADA" if precision_score >= 55
+            else "CONVERGENCIA_FRACA"
+        )
+    else:
+        rsi_aux = kdj_aux = ema_aux = candle_aux = precision_score = 0.0
+        precision_status = "SEM_DIRECAO_CANDIDATA"
+
+    indicators.update({
+        "trigger_precision_enabled": True,
+        "trigger_precision_mode": "AUXILIAR_NAO_BLOQUEANTE",
+        "trigger_precision_score": round(float(precision_score), 1),
+        "trigger_precision_status": precision_status,
+        "trigger_precision_weights": {
+            "rsi": 0.35, "kdj": 0.40, "moving_averages": 0.15, "candle_strength": 0.10
+        },
+        "trigger_precision_components": {
+            "rsi": round(float(rsi_aux), 1),
+            "kdj": round(float(kdj_aux), 1),
+            "moving_averages": round(float(ema_aux), 1),
+            "candle_strength": round(float(candle_aux), 1),
+        },
+        "trigger_precision_affects_direction": False,
+        "trigger_precision_affects_confidence": False,
+        "trigger_precision_blocks_entry": False,
+    })
+
     result["indicators"] = indicators
     return result
 
