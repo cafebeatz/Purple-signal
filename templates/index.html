@@ -1699,31 +1699,47 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
  // Robôs pixel-art desenhados em blocos, com corpo, visor, braços e pernas articulados.
  const robots=[];
  function makeRobot(index){
-   const wrap=new PIXI.Container(),shadow=new G(),body=new PIXI.Container();wrap.addChild(shadow,body);
+   const wrap=new PIXI.Container(),shadow=new G(),frames=new PIXI.Container();wrap.addChild(shadow,frames);
    const tint=[0x62e9ed,0xb58aff,0x8bd7ff,0x73f0d0,0xc28aff][index%5];
-   shadow.beginFill(0x020713,.45);shadow.drawEllipse(0,3,13,5);shadow.endFill();
-   const torso=new G();torso.beginFill(0x263b60);torso.lineStyle(2,tint,.95);torso.drawRoundedRect(-9,-20,18,17,3);torso.endFill();torso.beginFill(tint,.85);torso.drawRect(-4,-16,8,3);torso.endFill();body.addChild(torso);
-   const head=new G();head.beginFill(0xd7eaff);head.lineStyle(2,tint,1);head.drawRoundedRect(-8,-34,16,12,3);head.endFill();head.beginFill(0x10203b);head.drawRect(-5,-30,10,4);head.endFill();head.beginFill(0x7affff);head.drawRect(-3,-29,2,2);head.drawRect(2,-29,2,2);head.endFill();body.addChild(head);
-   const antenna=new G();antenna.lineStyle(2,tint);antenna.moveTo(0,-34);antenna.lineTo(0,-39);antenna.beginFill(tint);antenna.drawCircle(0,-41,2);antenna.endFill();body.addChild(antenna);
-   const armL=new G(),armR=new G();[armL,armR].forEach((a,j)=>{a.beginFill(0x7894b9);a.lineStyle(1,tint);a.drawRoundedRect(-3,-4,6,13,2);a.endFill();a.position.set(j?10:-10,-17);body.addChild(a);});
-   const legL=new G(),legR=new G();[legL,legR].forEach((a,j)=>{a.beginFill(0x8da8c8);a.drawRoundedRect(-3,-1,6,10,1);a.endFill();a.position.set(j?4:-4,-3);body.addChild(a);});
-   const label=new PIXI.Text(roles[index],{fontFamily:'Arial',fontSize:8,fontWeight:'bold',fill:0xe8f5ff,stroke:0x08152b,strokeThickness:3});label.anchor.set(.5,0);label.position.set(0,7);wrap.addChild(label);
-   actors.addChild(wrap);
-   return {wrap,body,armL,armR,legL,legR,index,spot:spots[index],phase:Math.random()*6.28,mission:null,home:null};
- }
- roles.forEach((_,i)=>robots.push(makeRobot(i)));
- const state=document.getElementById('ps-room-state'),tableSignal=document.getElementById('ps-table-signal'),deliveries=document.getElementById('ps-room-deliveries');
- let delivered=0,lastKey='';
- function pos(robot,x,y){const p=iso(x,y,0);robot.wrap.position.set(p[0],p[1]);}
- robots.forEach((r)=>pos(r,r.spot.x,r.spot.y));
- let elapsed=0;
- app.ticker.add(delta=>{
+   shadow.beginFill(0x020713,.48);shadow.drawEllipse(0,3,13,5);shadow.endFill();
+   function buildFrame(pose){
+     const frame=new PIXI.Container(),torso=new G(),head=new G(),antenna=new G(),armL=new G(),armR=new G(),legL=new G(),legR=new G();
+     const swing=pose==='walk1'?1:pose==='walk3'?-1:0,step=pose==='walk2'?1:pose==='walk0'?-1:0;
+     torso.beginFill(0x263b60);torso.lineStyle(2,tint,.98);torso.drawRect(-8,-20,16,16);torso.endFill();
+     torso.beginFill(tint,.9);torso.drawRect(-4,-16,8,3);torso.endFill();torso.beginFill(0x101d38);torso.drawRect(-3,-10,6,3);torso.endFill();
+     head.beginFill(0xd7eaff);head.lineStyle(2,tint,1);head.drawRect(-7,-34,14,12);head.endFill();
+     head.beginFill(0x10203b);head.drawRect(-5,-30,10,4);head.endFill();head.beginFill(0x7affff);head.drawRect(-3,-29,2,2);head.drawRect(2,-29,2,2);head.endFill();
+     antenna.lineStyle(2,tint);antenna.moveTo(0,-34);antenna.lineTo(0,-39);antenna.beginFill(tint);antenna.drawRect(-2,-43,4,4);antenna.endFill();
+     function limb(g,x,y,angle,len,color){g.beginFill(color);g.lineStyle(1,tint,.9);g.drawRect(-2,-1,4,len);g.endFill();g.position.set(x,y);g.rotation=angle;}
+     limb(armL,-10,-18,-swing*.48,12,0x7894b9);limb(armR,10,-18,swing*.48,12,0x7894b9);
+     limb(legL,-4,-4,step*.48,10,0x8da8c8);limb(legR,4,-4,-step*.48,10,0x8da8c8);
+     frame.addChild(legL,legR,torso,armL,armR,head,antenna);
+     return frame;
+   }
+   const frameNames=['idle0','idle1','walk0','walk1','walk2','walk3','work0','work1'];
+   const poses=['idle','idle','walk0','walk1','walk2','walk3','work','work'];
+   const frameNodes=frameNames.map((name,i)=>{const node=buildFrame(poses[i]);node.visible=i===0;frames.addChild(node);return node;});
+   const label=new PIXI.Text(roles[index],{fontFamily:'Arial',fontSize:8,fontWeight:'bold',fill:0xe8f5ff,stroke:0x08152b,strokeThickness:3});label.anchor.set(.5,0);label.position.set(0,7);wrap.addC app.ticker.add(delta=>{
    elapsed+=delta/60;
-   const ordered=robots.slice().sort((a,b)=>a.wrap.y-b.wrap.y);
-   ordered.forEach((r)=>{
-     const active=r.mission,walk=active?true:Math.sin(elapsed*.65+r.phase)>.88;
-     if(active){const t=Math.min(1,(elapsed-active.start)/1.7);const x=active.from.x+(50-active.from.x)*t,y=active.from.y+(32-active.from.y)*t;pos(r,x,y);if(t>=1&&!active.arrived){active.arrived=true;tableSignal.textContent=active.asset+' · '+active.direction;}}
-     else {const drift=Math.sin(elapsed*.35+r.phase)*1.4;pos(r,r.spot.x+drift,r.spot.y+Math.cos(elapsed*.3+r.phase)*1.1);}
+   robots.forEach(r=>{
+     const active=r.mission,walking=!!active||Math.sin(elapsed*.65+r.phase)>.88;
+     if(active){
+       const t=Math.min(1,(elapsed-active.start)/1.7),x=active.from.x+(50-active.from.x)*t,y=active.from.y+(32-active.from.y)*t;
+       pos(r,x,y);
+       if(t>=1&&!active.arrived){active.arrived=true;tableSignal.textContent=active.asset+' · '+active.direction;}
+     }else{
+       const drift=Math.sin(elapsed*.35+r.phase)*1.4;
+       pos(r,r.spot.x+drift,r.spot.y+Math.cos(elapsed*.3+r.phase)*1.1);
+     }
+     const mode=active?'walk':(Math.sin(elapsed*.65+r.phase)>.88?'walk':(Math.sin(elapsed*.4+r.phase)>.94?'work':'idle'));
+     const frameIndex=mode==='walk'?2+(Math.floor(elapsed*7+r.phase)%4):mode==='work'?6+(Math.floor(elapsed*2+r.phase)%2):(Math.floor(elapsed*1.2+r.phase)%2);
+     if(frameIndex!==r.frameIndex){r.frameNodes[r.frameIndex].visible=false;r.frameNodes[frameIndex].visible=true;r.frameIndex=frameIndex;}
+     r.frames.y=mode==='walk'?Math.abs(Math.sin(elapsed*14+r.phase))*1.5:Math.sin(elapsed*2+r.phase)*.35;
+   });
+   actors.children.sort((a,b)=>a.y-b.y);
+   core.scale.set(1+Math.sin(elapsed*2.2)*.07);
+ });
+ drift=Math.sin(elapsed*.35+r.phase)*1.4;pos(r,r.spot.x+drift,r.spot.y+Math.cos(elapsed*.3+r.phase)*1.1);}
      r.body.y=Math.sin(elapsed*(walk?10:2)+r.phase)*(walk?2.2:0.8);
      r.legL.rotation=walk?Math.sin(elapsed*12+r.phase)*.42:0;r.legR.rotation=walk?-Math.sin(elapsed*12+r.phase)*.42:0;
      r.armL.rotation=walk?-Math.sin(elapsed*12+r.phase)*.28:Math.sin(elapsed*1.7+r.phase)*.06;
