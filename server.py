@@ -261,6 +261,7 @@ def _state(user_id: str) -> dict:
             "soros_steps": 1,
             "progression_level": 0,
             "progression_profit_pool": 0.0,
+            "gale_asset": None,
             "risk_halted": False,
             "risk_reason": "",
             "daily_profit": 0.0,
@@ -1108,6 +1109,15 @@ async def _auto_trade_locked(
         _mark_order_blocked(doc, "MERCADO_INCONSISTENTE", state["message"])
         return False
 
+    if str(state.get("progression_mode") or "none").lower() == "gale" and int(state.get("progression_level") or 0) == 1:
+        required_asset = state.get("gale_asset")
+        if not required_asset or doc.get("asset") != required_asset:
+            state["message"] = (
+                f"Martingale aguardando novo sinal válido no mesmo ativo do LOSS: {required_asset or 'não identificado'}."
+            )
+            _mark_order_blocked(doc, "GALE_ATIVO_DIFERENTE", state["message"])
+            return False
+
     amount = float(doc.get("trade_amount") or _next_progression_amount(state))
     if amount < 1 or amount > 10000:
         state["message"] = "Ordem bloqueada: valor fora do limite permitido."
@@ -1454,11 +1464,16 @@ def _next_progression_amount(state: dict) -> float:
     return round(base, 2)
 
 
-def _advance_progression(state: dict, result: str, profit: float) -> None:
+def _advance_progression(state: dict, result: str, profit: float, asset: str | None = None) -> None:
     mode = str(state.get("progression_mode") or "none").lower()
     level = int(state.get("progression_level") or 0)
     if mode == "gale":
-        state["progression_level"] = 1 if result == "LOSS" and level == 0 else 0
+        if result == "LOSS" and level == 0:
+            state["progression_level"] = 1
+            state["gale_asset"] = str(asset or "").strip() or None
+        else:
+            state["progression_level"] = 0
+            state["gale_asset"] = None
         state["progression_profit_pool"] = 0.0
     elif mode == "soros":
         steps = max(1, min(3, int(state.get("soros_steps") or 1)))
@@ -1662,7 +1677,7 @@ async def _settle_pending(user_id: str, session: BrokerSession) -> None:
         if saved.modified_count == 1:
             state = _state(user_id)
             confirmed_profit = float(update.get("trade.profit") or update.get("profit") or 0)
-            _advance_progression(state, result, confirmed_profit)
+            _advance_progression(state, result, confirmed_profit, sig.get("asset"))
             state["message"] = f"Ordem finalizada: {result}."
             try:
                 await _record_quantum_brain_outcome(sig, result)
@@ -1959,6 +1974,21 @@ async def _scan_loop(user_id: str) -> None:
                 ),
                 reverse=True,
             )
+            # Durante o Martingale, só o ativo que originou o LOSS pode gerar
+            # a próxima entrada. Os demais continuam visíveis no ranking,
+            # mas não podem receber a ordem de recuperação.
+            if (
+                str(state.get("progression_mode") or "none").lower() == "gale"
+                and int(state.get("progression_level") or 0) == 1
+            ):
+                gale_asset = state.get("gale_asset")
+                signal_results = [item for item in signal_results if item.get("asset") == gale_asset]
+                if not signal_results:
+                    state["message"] = (
+                        f"Martingale aguardando novo sinal válido em {gale_asset or 'ativo do LOSS'}; "
+                        "nenhum outro ativo será usado para recuperar a perda."
+                    )
+
             # Todos os ativos analisados ficam disponíveis no ranking.
             state["ranking"] = sorted(
                 ranking_results,
@@ -2137,6 +2167,7 @@ async def _start_scan_with_config(
             "soros_steps": soros_steps,
             "progression_level": 0,
             "progression_profit_pool": 0.0,
+            "gale_asset": None,
             "message": "Iniciando varredura do mercado...",
         }
     )
@@ -2378,6 +2409,7 @@ async def scan_config(payload: ScanConfigIn, user=Depends(get_current_user)):
     })
     state["progression_level"] = 0
     state["progression_profit_pool"] = 0.0
+    state["gale_asset"] = None
     await _refresh_risk_state(user["id"])
     return {"ok": True, "message": "Configurações salvas no servidor."}
 
@@ -2505,6 +2537,7 @@ async def scan_state(user=Depends(get_current_user)):
         "progression_mode": state.get("progression_mode", "none"),
         "soros_steps": state.get("soros_steps", 1),
         "progression_level": state.get("progression_level", 0),
+        "gale_asset": state.get("gale_asset"),
         "progression_next_amount": _next_progression_amount(state),
         "last_scan_ts": state["last_scan_ts"],
         "candle_close_ts": candle_close_ts,
