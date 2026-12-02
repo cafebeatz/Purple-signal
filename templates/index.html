@@ -446,6 +446,30 @@ body:after{opacity:.18;background-image:linear-gradient(90deg,transparent 0 47px
 /* ===== END SALA ROBÓTICA VIRTUAL ===== */
 
 </style>
+<style>
+/* PURPLE SIGNAL — painel completo com navegação lateral e três áreas operacionais */
+.ps-app{max-width:2048px;padding:18px 20px 30px;background:radial-gradient(ellipse at 48% 0%,rgba(103,45,180,.12),transparent 48%)}
+.ps-topbar{min-height:72px;flex-direction:row!important;align-items:center!important;padding:14px 20px!important;border-color:rgba(168,85,247,.34)!important;background:linear-gradient(105deg,rgba(24,13,52,.97),rgba(7,15,34,.97) 58%,rgba(18,10,40,.97))!important;box-shadow:0 12px 38px rgba(0,0,0,.32),0 0 28px rgba(168,85,247,.08)!important}
+.ps-top-status{width:auto!important;justify-content:flex-end}
+.ps-layout{display:grid!important;grid-template-columns:62px minmax(235px,270px) minmax(390px,1fr) minmax(260px,305px)!important;gap:15px!important;align-items:start!important}
+.ps-rail{grid-column:1;grid-row:1 / span 8;position:sticky!important;top:14px!important;min-height:calc(100vh - 110px)!important;width:auto!important;flex-direction:column!important;flex-wrap:nowrap!important;justify-content:flex-start!important;align-items:center!important;padding:11px 7px!important;border-radius:17px!important;background:linear-gradient(180deg,rgba(25,14,53,.97),rgba(6,13,29,.97))!important}
+.ps-rail-link{width:46px!important;min-width:46px!important;height:46px!important;min-height:46px!important;padding:0!important;display:grid!important;place-items:center!important;border-radius:13px!important}
+.ps-rail-link span{display:none!important;position:absolute!important;left:54px!important;background:#17102d!important;border:1px solid rgba(168,85,247,.4)!important;padding:7px 10px!important;font-size:10px!important;z-index:30!important}
+.ps-rail-link:hover span{display:block!important}
+.ps-rail-spacer{display:block!important;flex:1!important}.ps-rail-core{display:flex!important}
+.ps-left-column,.ps-center-column,.ps-right-column{display:flex!important;min-width:0!important;flex-direction:column!important;gap:15px!important}
+.ps-left-column{grid-column:2;grid-row:1 / span 8}.ps-center-column{grid-column:3;grid-row:1 / span 8}.ps-right-column{grid-column:4;grid-row:1 / span 8}
+.ps-left-column>.ps-card,.ps-center-column>section,.ps-right-column>.ps-card{width:100%;min-width:0;align-self:stretch}
+.ps-card,.panel.ps-card{border-color:rgba(139,92,246,.25)!important;border-radius:16px!important;background:linear-gradient(145deg,rgba(19,15,43,.97),rgba(7,13,29,.97))!important;box-shadow:0 14px 34px rgba(0,0,0,.25),inset 0 1px rgba(255,255,255,.035)!important}
+.ps-hero{border-color:rgba(168,85,247,.42)!important;background:radial-gradient(ellipse at 50% 50%,rgba(168,85,247,.13),transparent 43%),linear-gradient(110deg,rgba(28,14,58,.98),rgba(7,17,36,.98) 62%,rgba(20,10,43,.98))!important}
+.ps-robot-room{height:230px!important;border-color:rgba(168,85,247,.46)!important;box-shadow:inset 0 0 42px rgba(34,211,238,.08),0 0 26px rgba(168,85,247,.14)!important}
+.ps-layout.news-mode{grid-template-columns:62px minmax(0,1fr)!important}.ps-layout.news-mode>.ps-rail{grid-column:1;grid-row:1}.ps-layout.news-mode>.ps-left-column,.ps-layout.news-mode>.ps-right-column{display:none!important}.ps-layout.news-mode>.ps-center-column{display:contents!important}.ps-layout.news-mode>.ps-center-column>#market-news-panel{grid-column:2;grid-row:1}
+.ps-layout.broker-mode{grid-template-columns:62px minmax(0,1fr)!important}.ps-layout.broker-mode>#broker-view{grid-column:2;grid-row:1}.ps-layout.broker-mode>.ps-rail{grid-column:1;grid-row:1}
+@media(max-width:1450px){.ps-layout{grid-template-columns:56px minmax(215px,245px) minmax(340px,1fr)!important}.ps-right-column{grid-column:3;grid-row:auto;display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important}.ps-right-column>.ps-card:nth-child(3){grid-column:1/-1}.ps-left-column{grid-column:2;grid-row:1/span 8}.ps-center-column{grid-column:3;grid-row:1/span 8}.ps-rail{grid-row:1/span 12}}
+@media(max-width:1050px){.ps-layout{grid-template-columns:54px minmax(0,1fr)!important}.ps-left-column,.ps-center-column,.ps-right-column{grid-column:2!important;grid-row:auto!important;display:flex!important}.ps-left-column{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important}.ps-left-column>.ps-card:nth-child(2){grid-row:span 2}.ps-right-column{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important}.ps-rail{grid-column:1;grid-row:1/span 20}}
+@media(max-width:700px){.ps-app{padding:9px}.ps-topbar{align-items:flex-start!important;flex-direction:column!important}.ps-top-status{width:100%!important;justify-content:flex-start}.ps-layout{grid-template-columns:minmax(0,1fr)!important;gap:10px!important}.ps-rail{grid-column:1!important;grid-row:auto!important;position:relative!important;top:auto!important;min-height:0!important;width:100%!important;flex-direction:row!important;flex-wrap:wrap!important;justify-content:space-around!important;padding:7px!important}.ps-rail-link{width:38px!important;min-width:38px!important;height:38px!important;min-height:38px!important}.ps-rail-link span,.ps-rail-spacer,.ps-rail-core{display:none!important}.ps-left-column,.ps-center-column,.ps-right-column{grid-column:1!important;grid-row:auto!important;display:flex!important}.ps-left-column,.ps-right-column{display:grid!important;grid-template-columns:minmax(0,1fr)!important}.ps-left-column>.ps-card:nth-child(2){grid-row:auto}.ps-right-column>.ps-card:nth-child(n){grid-column:1!important;grid-row:auto!important}.ps-hero{grid-template-columns:1fr!important}.ps-robot-room{height:205px!important}}
+@media(prefers-reduced-motion:reduce){.ps-app *{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
+</style>
 </head>
 <body>
   <section id="auth-panel" class="min-h-screen flex items-center justify-center p-4">
