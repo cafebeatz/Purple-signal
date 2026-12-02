@@ -1750,8 +1750,13 @@ async def _scan_loop(user_id: str) -> None:
             fetch_times = state.setdefault("candle_fetch_ts", {})
             brain_profile = await _load_quantum_brain_profile(user_id)
 
-            # Worker isolado: comandos por lote, mantendo as chamadas IQ sequenciais.
-            batch_size = 10
+            # Prioriza ativos que já forneceram candles válidos em rodadas anteriores.
+            # Isso faz oportunidades recorrentes aparecerem antes, sem excluir nenhum ativo.
+            assets.sort(key=lambda asset: 0 if candle_cache.get(asset) else 1)
+
+            # Lotes menores permitem publicar o ranking progressivamente, sem
+            # criar um processo isolado por ativo nem alterar a sequência da corretora.
+            batch_size = 5
             for batch_start in range(0, len(assets), batch_size):
                 batch = assets[batch_start:batch_start + batch_size]
                 counts = {
@@ -1918,6 +1923,36 @@ async def _scan_loop(user_id: str) -> None:
                     progress["analyzed"] += 1
                     progress["remaining"] = max(0, progress["total"] - progress["analyzed"])
                     state["scan_progress"] = dict(progress)
+
+                # Publica os resultados deste lote imediatamente. Antes, o
+                # painel só recebia o ranking depois que TODOS os ativos terminavam.
+                state["ranking"] = sorted(
+                    ranking_results,
+                    key=lambda item: (
+                        bool(item.get("entry_confirmed")),
+                        bool(item.get("signal_ready")),
+                        float((item.get("indicators") or {}).get("module_filter_score") or 0),
+                        float(item.get("scanner_score") or 0),
+                        float(item.get("learning_score", item.get("confidence") or 0)),
+                        float(item.get("confidence") or 0),
+                        int(item.get("candle_ts") or 0),
+                    ),
+                    reverse=True,
+                )
+                partial_signals = sorted(
+                    signal_results,
+                    key=lambda item: (
+                        bool(item.get("entry_confirmed")),
+                        float(item.get("confidence") or 0) >= float(state.get("min_confidence") or 0),
+                        float((item.get("indicators") or {}).get("module_filter_score") or 0),
+                        float(item.get("scanner_score") or 0),
+                        float(item.get("learning_score", item.get("confidence") or 0)),
+                        float(item.get("confidence") or 0),
+                    ),
+                    reverse=True,
+                )
+                state["best"] = partial_signals[0] if partial_signals else None
+                state["candles"] = candle_cache
 
             state["candles"] = candle_cache
             # A memória é única para DEMO e REAL. A origem é anotada, mas
