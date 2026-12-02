@@ -2353,7 +2353,7 @@ async def members_overview(user=Depends(get_current_user)):
     start, end = monday.isoformat(), today.isoformat()
     auto = user.get("member_auto_access") or {}
     return {
-        "user": {"id": user["id"], "name": user.get("name"), "role": user.get("role", "user")},
+        "user": {"id": user["id"], "name": user.get("name"), "role": user.get("role", "user"), "affiliate_verified": bool(user.get("affiliate_verified"))},
         "today": {"points": 1, "day": today.isoformat()},
         "week_points": await _member_daily_points(user["id"], start, end),
         "auto_access": {"active": _member_auto_active(user), "expires_at": auto.get("expires_at")},
