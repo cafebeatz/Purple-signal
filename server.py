@@ -242,6 +242,12 @@ async def get_current_user(request: Request) -> dict:
         raise HTTPException(status_code=401, detail="Usuário não encontrado")
     if str(user.get("membership_status", "active")).lower() in {"blocked", "suspended", "banned"} and str(user.get("role", "")).lower() != "admin":
         raise HTTPException(status_code=403, detail="Conta bloqueada. Entre em contato com o suporte.")
+    # Contas comuns só acessam a Área do Cliente até a Affstore confirmar
+    # um evento Registration associado ao token individual deste membro.
+    if str(user.get("role", "")).lower() != "admin" and not user.get("affiliate_verified"):
+        allowed_prefixes = ("/api/auth/", "/api/members/", "/api/admin/")
+        if not request.url.path.startswith(allowed_prefixes):
+            raise HTTPException(status_code=403, detail="Acesso pendente: conclua o cadastro IQ Option pelo link da Área do Cliente e aguarde a confirmação da Affstore.")
     return user
 
 
@@ -2221,9 +2227,15 @@ async def affstore_postback(
     if aff_model.strip().lower() != "revenue":
         raise HTTPException(status_code=400, detail="Modelo de afiliado diferente de Revenue.")
 
-    expected_afftrack = os.environ.get("AFFSTORE_EXPECTED_AFFTRACK", "").strip()
-    if expected_afftrack and (afftrack or "").strip() != expected_afftrack:
-        raise HTTPException(status_code=403, detail="Identificador afftrack não corresponde ao configurado.")
+    # O afftrack deve ser o token individual emitido para um membro Purple Signal.
+    # Não aceitamos um sub-ID genérico: ele não identifica qual conta deve ser liberada.
+    clean_afftrack = (afftrack or "").strip()
+    if not clean_afftrack:
+        raise HTTPException(status_code=422, detail="Afftrack individual ausente no postback.")
+
+    member = await db.users.find_one({"affiliate_tracking_token": clean_afftrack, "role": {"$ne": "admin"}})
+    if not member:
+        raise HTTPException(status_code=404, detail="Afftrack não corresponde a uma conta Purple Signal pendente.")
 
     clean_event_id = event_id.strip()
     clean_trader_id = trader_id.strip()
@@ -2256,11 +2268,31 @@ async def affstore_postback(
         logger.warning("Falha ao gravar evento Affstore %s: %s", clean_event_id, exc)
         raise HTTPException(status_code=503, detail="Não foi possível registrar o evento.")
 
+    # Só uma Registration Revenue com token pessoal válido libera o painel.
+    # A unicidade do event_id evita reaplicar o mesmo evento.
+    await db.users.update_one(
+        {"id": member["id"], "affiliate_tracking_token": clean_afftrack},
+        {"$set": {"affiliate_verified": True, "affiliate_verified_at": now,
+                  "affiliate_trader_id": clean_trader_id, "affiliate_event_id": clean_event_id}},
+    )
+    await db.affiliate_clicks.update_one(
+        {"user_id": member["id"]},
+        {"$set": {"user_id": member["id"], "user_name": member.get("name"),
+                  "email": member.get("email"), "affiliate_id": "844436",
+                  "aff_model": "revenue", "status": "verified",
+                  "verified_at": now, "trader_id": clean_trader_id}},
+        upsert=True,
+    )
+    await db.affstore_events.update_one(
+        {"event_id": clean_event_id},
+        {"$set": {"status": "matched_member_verified", "purple_signal_user_id": member["id"],
+                  "purple_signal_email": member.get("email")}},
+    )
     stored = await db.affstore_events.find_one({"event_id": clean_event_id}, {"_id": 0})
     return {
         "ok": True,
         "duplicate": bool(stored and stored.get("received_at") != now),
-        "status": (stored or {}).get("status", "received_pending_review"),
+        "status": (stored or {}).get("status", "matched_member_verified"),
     }
 
 
@@ -2325,8 +2357,9 @@ async def members_overview(user=Depends(get_current_user)):
         "affiliate": {
             "affiliate_id": "844436",
             "model": "revenue",
-            "link": "https://iqoption.net/lp/islamic-trading-account/?aff=844436&aff_model=revenue",
-            "status": (await db.affiliate_clicks.find_one({"user_id": user["id"]}, {"_id": 0, "status": 1}) or {}).get("status", "not_started"),
+            "link": "https://iqoption.net/lp/islamic-trading-account/?aff=844436&aff_model=revenue&afftrack=" + str(user.get("affiliate_tracking_token") or ""),
+            "status": "verified" if user.get("affiliate_verified") else (await db.affiliate_clicks.find_one({"user_id": user["id"]}, {"_id": 0, "status": 1}) or {}).get("status", "not_started"),
+            "verified": bool(user.get("affiliate_verified")),
         },
     }
 
@@ -2472,6 +2505,8 @@ async def register(payload: RegisterIn, response: Response):
         "password_hash": hash_password(payload.password),
         "role": "user",
         "affiliate_ref": (payload.affiliate_ref or "").strip() or None,
+        "affiliate_tracking_token": secrets.token_urlsafe(24),
+        "affiliate_verified": False,
         "membership_status": "active",
         "created_at": iso_now(),
     }
