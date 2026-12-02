@@ -2934,7 +2934,7 @@ def _independent_strategy_modules(df: pd.DataFrame) -> dict:
     return modules
 
 
-def analyze_candles(candles: list[dict]) -> dict:
+def _analyze_candles_legacy(candles: list[dict]) -> dict:
     """Motor legado preservado + cinco estratégias independentes em observação."""
     result = _analyze_legacy_filters(candles)
     if not result.get("ready"):
@@ -3039,3 +3039,134 @@ def analyze_candles(candles: list[dict]) -> dict:
     result["indicators"] = indicators
     return result
 
+
+
+def analyze_candles(candles: list[dict]) -> dict:
+    """Estratégia unificada: RSI(14) + inclinação K do KDJ; EMA 9/20 é contexto."""
+    if not isinstance(candles, (list, tuple)) or len(candles) < 100:
+        return {
+            "ready": False,
+            "reason": "Histórico insuficiente: são necessárias pelo menos 100 velas fechadas.",
+            "direction": "NEUTRO",
+            "candidate_direction": "NEUTRO",
+            "confidence": 0,
+            "price": 0.0,
+            "indicators": {},
+        }
+
+    base = _analyze_candles_legacy(candles)
+    if not base.get("ready"):
+        return base
+
+    frame = pd.DataFrame(candles).copy()
+    for column in ("open", "high", "low", "close"):
+        frame[column] = pd.to_numeric(frame[column], errors="coerce")
+    frame = frame.dropna(subset=["open", "high", "low", "close"]).reset_index(drop=True)
+    valid = (
+        (frame.high >= frame[["open", "close", "low"]].max(axis=1))
+        & (frame.low <= frame[["open", "close", "high"]].min(axis=1))
+    )
+    frame = frame.loc[valid].reset_index(drop=True)
+    if len(frame) < 100:
+        base.update({
+            "ready": False, "reason": "Histórico válido insuficiente: mínimo de 100 velas.",
+            "direction": "NEUTRO", "candidate_direction": "NEUTRO", "confidence": 0,
+        })
+        return base
+
+    close, high, low = frame.close, frame.high, frame.low
+    rsi_values = rsi(close, 14)
+    k_values, d_values, j_values = kdj_custom(high, low, close, period=21, d_period=9)
+    ema9_values, ema20_values = ema(close, 9), ema(close, 20)
+    i, previous = len(frame) - 1, len(frame) - 2
+
+    rsi_now, rsi_prev = float(rsi_values.iloc[i]), float(rsi_values.iloc[previous])
+    k_now, k_prev = float(k_values.iloc[i]), float(k_values.iloc[previous])
+    d_now, j_now = float(d_values.iloc[i]), float(j_values.iloc[i])
+    e9_now, e20_now = float(ema9_values.iloc[i]), float(ema20_values.iloc[i])
+    e9_prev, e20_prev = float(ema9_values.iloc[previous]), float(ema20_values.iloc[previous])
+
+    rsi_up, rsi_down = rsi_now > rsi_prev, rsi_now < rsi_prev
+    k_up, k_down = k_now > k_prev, k_now < k_prev
+    call_trigger = bool(rsi_now <= 50 and rsi_up and k_up)
+    put_trigger = bool(rsi_now >= 50 and rsi_down and k_down)
+
+    ema_call = bool(e9_now > e20_now and e9_now >= e9_prev and e20_now >= e20_prev)
+    ema_put = bool(e9_now < e20_now and e9_now <= e9_prev and e20_now <= e20_prev)
+    ema_direction = "CALL" if ema_call else "PUT" if ema_put else "NEUTRO"
+
+    direction = "CALL" if call_trigger else "PUT" if put_trigger else "NEUTRO"
+    indicators = dict(base.get("indicators") or {})
+    modules = dict(indicators.get("strategy_modules") or {})
+    modules.pop("adx_dmi", None)
+    modules.pop("ema_9_21", None)
+    modules["ema_9_20"] = {
+        "direction": ema_direction, "active": ema_direction != "NEUTRO",
+        "ema9": round(e9_now, 8), "ema20": round(e20_now, 8),
+        "alignment": "9>20" if ema_direction == "CALL" else "9<20" if ema_direction == "PUT" else "MIXED",
+    }
+    adx_value = float(indicators.get("adx", 0) or 0)
+    modules["adx_strength"] = {
+        "direction": "NEUTRO", "active": adx_value >= 20,
+        "adx": round(adx_value, 2), "role": "FORCA_SEM_DIRECAO",
+    }
+
+    confidence = 0
+    if direction != "NEUTRO":
+        confidence = 60
+        confidence += 12 if ema_direction == direction else -8 if ema_direction not in ("NEUTRO", direction) else 0
+        flow_direction = str(indicators.get("flow_direction") or "NEUTRO").upper()
+        confidence += 8 if flow_direction == direction else -5 if flow_direction not in ("NEUTRO", direction) else 0
+        candle_key = "buyer_strength_score" if direction == "CALL" else "seller_strength_score"
+        confidence += int(max(0, min(10, float(indicators.get(candle_key, 0) or 0) / 10)))
+        confidence = max(0, min(90, confidence))
+
+    overbought_j = bool(104 <= j_now <= 134)
+    oversold_j = bool(j_now <= 2)
+    indicators.update({
+        "strategy_version": "V10_UNIFIED_RSI_KDJ_EMA920",
+        "primary_strategy": "RSI14_KDJ_K_SLOPE_EMA9_20_CONTEXT",
+        "strategy_modules": modules,
+        "strategy_modules_mode": "ADVISORY_SCORING",
+        "strategy_modules_auto_connected": True,
+        "strategy_modules_active": [name for name, item in modules.items() if item.get("active")],
+        "rsi": round(rsi_now, 2), "rsi_period": 14,
+        "rsi_direction": "UP" if rsi_up else "DOWN" if rsi_down else "FLAT",
+        "rsi_status": "COMPRA" if rsi_now <= 50 and rsi_up else "VENDA" if rsi_now >= 50 and rsi_down else "NEUTRO",
+        "rsi_buy_reversal_zone": bool(20 <= rsi_now <= 28 and rsi_up),
+        "rsi_sell_direction_zone": bool(rsi_now >= 50 and rsi_down),
+        "kdj_k": round(k_now, 2), "kdj_d": round(d_now, 2), "kdj_j": round(j_now, 2),
+        "kdj_k_period": 21, "kdj_k_smoothing": 3, "kdj_d_period": 9,
+        "kdj_direction_source": "K_SLOPE",
+        "kdj_direction": "CALL" if k_up else "PUT" if k_down else "NEUTRO",
+        "kdj_k_direction": "UP" if k_up else "DOWN" if k_down else "FLAT",
+        "kdj_j_overbought": overbought_j, "kdj_j_oversold": oversold_j,
+        "kdj_overbought_range": [104, 134], "kdj_oversold_level": 2,
+        "rsi_kdj_call_trigger": call_trigger, "rsi_kdj_put_trigger": put_trigger,
+        "rsi_kdj_trigger_authorized": bool(call_trigger or put_trigger),
+        "ema9": round(e9_now, 8), "ema20": round(e20_now, 8),
+        "ema_confirmation": ema_direction, "ema_confirmation_passed": ema_direction == direction,
+        "adx": round(adx_value, 2), "adx_role": "FORCA_SEM_DIRECAO",
+        "entry_filter_passed": direction in ("CALL", "PUT"),
+        "candidate_direction": direction,
+        "final_entry_confirmation": "APPROVED" if direction != "NEUTRO" else "NO_CANDIDATE",
+        "final_entry_confirmation_passed": direction != "NEUTRO",
+        "final_entry_confirmation_reason": "RSI_KDJ_ALINHADOS" if direction != "NEUTRO" else "RSI_KDJ_SEM_ALINHAMENTO",
+        "entry_filter_reasons": [],
+        "entry_context_warnings": [
+            "EMA_DIVERGENTE_PENALIZADA" if direction != "NEUTRO" and ema_direction not in ("NEUTRO", direction) else ""
+        ],
+        "strength_inputs_are_soft_scores": True,
+        "trigger_precision_affects_direction": False,
+        "trigger_precision_affects_confidence": False,
+        "trigger_precision_blocks_entry": False,
+    })
+    indicators["entry_context_warnings"] = [w for w in indicators["entry_context_warnings"] if w]
+    for key in ("di_plus", "di_minus", "plus_di", "minus_di", "adx_dmi"):
+        indicators.pop(key, None)
+    base.update({
+        "direction": direction, "candidate_direction": direction,
+        "confidence": confidence, "price": float(close.iloc[i]),
+        "indicators": indicators,
+    })
+    return base
