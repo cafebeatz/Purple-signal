@@ -1643,123 +1643,88 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
   }
   robots.forEach((robot,index)=>{setTimeout(()=>wander(robot,index),index*420);});
   async function mission(robot,index,asset,direction){
-    busy.add(index);robo<script src="https://cdn.jsdelivr.net/npm/pixi.js@7.4.3/dist/pixi.min.js"></script>
-<style>
-.ps-pixi-room{height:620px!important;min-height:620px!important;background:radial-gradient(ellipse at 50% 55%,#172c50 0,#0c122b 58%,#080b1d 100%)!important;border:1px solid rgba(93,225,255,.48)!important}
+    busy.add(index);robo<style>
+/* Sala 2D clássica: leitura limpa, personagens separados e sem cenário 3D pesado. */
+.ps-pixi-room{height:500px!important;min-height:500px!important;background:#111326!important;border:1px solid rgba(168,85,247,.35)!important}
 .ps-pixi-stage{position:absolute;inset:38px 8px 34px;overflow:hidden}
-.ps-pixi-stage canvas{display:block;width:100%;height:100%}
+.ps-pixi-stage canvas{display:block;width:100%;height:100%;image-rendering:pixelated}
 .ps-pixi-room .ps-room-topline,.ps-pixi-room .ps-room-footer{z-index:5}
-@media(max-width:700px){.ps-pixi-room{height:470px!important;min-height:470px!important}.ps-pixi-stage{inset:34px 2px 30px}}
+@media(max-width:700px){.ps-pixi-room{height:420px!important;min-height:420px!important}.ps-pixi-stage{inset:34px 2px 30px}}
 </style>
 <script>
-/* Sala isométrica 2D renderizada em PixiJS. Eventos reais continuam chegando por PSRobotRoom.dispatch. */
+/* Sala 2D estilo RPG clássico. Movimento decorativo independente; despacho só reage a sinais reais. */
 (function(){
  const room=document.getElementById('ps-robot-room'),host=document.getElementById('ps-pixi-stage');
- if(!room||!host||!window.PIXI){if(room){room.dataset.pixiStatus='indisponivel';}return;}
- const app=new PIXI.Application({width:900,height:540,backgroundAlpha:0,antialias:false,resolution:Math.min(window.devicePixelRatio||1,2),autoDensity:true});
- host.appendChild(app.view);
- app.view.setAttribute('aria-label','Sala de operações isométrica Purple Signal');
- const root=new PIXI.Container();app.stage.addChild(root);
- const floor=new PIXI.Container(),furniture=new PIXI.Container(),actors=new PIXI.Container(),effects=new PIXI.Container();
- root.addChild(floor,furniture,actors,effects);
- const G=PIXI.Graphics;
- const colors={floor:0x172748,tile:0x20365a,wall:0x101b38,wall2:0x1c2850,cyan:0x54e7f4,purple:0xa875ff,white:0xe5f4ff,dark:0x091226};
- function poly(g,pts,fill,line=0,alpha=1){g.beginFill(fill,alpha);g.lineStyle(line?2:0,line,0.8);g.drawPolygon(pts.flat());g.endFill();}
- function line(g,pts,color,width=2,alpha=1){g.lineStyle(width,color,alpha);g.moveTo(pts[0][0],pts[0][1]);pts.slice(1).forEach(p=>g.lineTo(p[0],p[1]));}
- function iso(x,y,z=0){return [450+(x-y)*1.12,265+(x+y)*.53-z];}
- function prism(container,x,y,w,d,h,top,sideA,sideB){
-   const p=[iso(x,y),iso(x+w,y),iso(x+w,y+d),iso(x,y+d)],up=p.map(([a,b])=>[a,b-h]),g=new G();
-   poly(g,[up[0],up[1],up[2],up[3]],top,colors.cyan,.9);
-   poly(g,[up[0],up[3],p[3],p[0]],sideA,0);
-   poly(g,[up[1],up[2],p[2],p[1]],sideB,0);container.addChild(g);return g;
- }
- // Piso em losangos e paredes baixas, com profundidade e contorno luminoso.
- const corners=[[0,0],[100,0],[100,65],[0,65]].map(p=>iso(...p));
- const back=iso(0,0),right=iso(100,0),front=iso(100,65),left=iso(0,65);
- poly(floor,[back,right,front,left],colors.floor,colors.cyan,.45);
- const wallTop=iso(0,0,95),wallRight=iso(100,0,95),wallLeft=iso(0,65,95);
- poly(floor,[wallTop,wallRight,right,back],colors.wall2,colors.purple,.8);
- poly(floor,[wallTop,wallLeft,left,back],colors.wall,colors.cyan,.8);
- for(let x=0;x<=100;x+=10){const a=iso(x,0),b=iso(x,65);line(floor,[a,b],0x4d83b8,1,.19);}
- for(let y=0;y<=65;y+=10){const a=iso(0,y),b=iso(100,y);line(floor,[a,b],0x4d83b8,1,.19);}
- // Painéis de parede, luminárias e portas.
- for(let i=0;i<5;i++){const x=12+i*18,p=iso(x,0,70),g=new G();g.beginFill(0x182b50,.95);g.lineStyle(2,0x416b9d,.8);g.drawRoundedRect(p[0]-28,p[1]-22,56,37,5);g.endFill();g.beginFill(i%2?0x9b70ff:0x4ce7ee,.75);g.drawRect(p[0]-19,p[1]-14,38,3);g.endFill();g.beginFill(0x6a8ab6,.55);g.drawRect(p[0]-19,p[1]-5,25,2);g.endFill();furniture.addChild(g);}
- // Estações de trabalho individuais.
+ if(!room||!host)return;
+ const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d');
+ host.replaceChildren(canvas);canvas.setAttribute('aria-label','Sala 2D com dez analistas robóticos e mesa do Sentinela');
  const roles=['RSI','KDJ','TENDÊNCIA','PRICE ACTION','VOLUME','PRECISÃO','CONFIANÇA','ESTRATÉGIA','RADAR','INTELIGÊNCIA'];
- const spots=roles.map((_,i)=>({x:12+(i%5)*19,y:i<5?13:48}));
- function desk(x,y,index){
-   prism(furniture,x-4,y-3,9,6,15,0x314b70,0x182947,0x223b61);
-   const q=iso(x,y,38),m=new G();m.beginFill(0x07152c);m.lineStyle(2,0x66e9f3,.9);m.drawRoundedRect(q[0]-11,q[1]-17,22,16,3);m.endFill();m.beginFill(index%2?0x9d76ff:0x44e5ee,.9);m.drawRect(q[0]-7,q[1]-13,14,2);m.endFill();m.beginFill(0x23466d);m.drawRect(q[0]-2,q[1]-1,4,8);m.endFill();furniture.addChild(m);
+ const colors=['#62dce8','#b18af5','#7cb8ef','#75d9b5','#d49bea','#e6b76d','#82c7d8','#c18bdf','#83d5a4','#9ba9f5'];
+ const robots=roles.map((role,i)=>({role,color:colors[i],x:0,y:0,tx:0,ty:0,phase:i*.83,walk:0,mission:null,home:{x:0,y:0}}));
+ const state=document.getElementById('ps-room-state'),deliveries=document.getElementById('ps-room-deliveries');
+ let W=900,H=520,last=performance.now(),elapsed=0,delivered=0,lastKey='';
+ const rand=(a,b)=>a+Math.random()*(b-a);
+ function resize(){const dpr=Math.min(devicePixelRatio||1,2),r=host.getBoundingClientRect();W=Math.max(320,r.width);H=Math.max(300,r.height);canvas.width=Math.round(W*dpr);canvas.height=Math.round(H*dpr);canvas.style.width=W+'px';canvas.style.height=H+'px';ctx.setTransform(dpr,0,0,dpr,0,0);layout();}
+ function layout(){
+   const sx=W/900,sy=H/520;
+   robots.forEach((r,i)=>{const col=i%5,row=Math.floor(i/5);r.home={x:(115+col*168)*sx,y:(165+row*205)*sy};if(!r.x){r.x=r.home.x;r.y=r.home.y;r.tx=r.x;r.ty=r.y;}});
  }
- spots.forEach((p,i)=>desk(p.x,p.y,i));
- // Mesa central elevada e núcleo do Sentinela.
- prism(furniture,38,25,24,14,20,0x283d69,0x152647,0x1b3158);
- const c=iso(50,32,36),core=new G();core.beginFill(0x102d50,.96);core.lineStyle(3,colors.cyan,.95);core.drawCircle(c[0],c[1],24);core.endFill();core.beginFill(0x9a73ff,.95);core.drawCircle(c[0],c[1],12);core.endFill();core.beginFill(0xd8ffff,.95);core.drawCircle(c[0],c[1],5);core.endFill();furniture.addChild(core);
- const sent=new PIXI.Text('SENTINELA',{fontFamily:'Arial',fontSize:11,fontWeight:'bold',fill:0xcceeff,letterSpacing:2});sent.anchor.set(.5);sent.position.set(c[0],c[1]+34);furniture.addChild(sent);
- // Robôs pixel-art desenhados em blocos, com corpo, visor, braços e pernas articulados.
- const robots=[];
- function makeRobot(index){
-   const wrap=new PIXI.Container(),shadow=new G(),frames=new PIXI.Container();wrap.addChild(shadow,frames);
-   const tint=[0x62e9ed,0xb58aff,0x8bd7ff,0x73f0d0,0xc28aff][index%5];
-   shadow.beginFill(0x020713,.48);shadow.drawEllipse(0,3,13,5);shadow.endFill();
-   function buildFrame(pose){
-     const frame=new PIXI.Container(),torso=new G(),head=new G(),antenna=new G(),armL=new G(),armR=new G(),legL=new G(),legR=new G();
-     const swing=pose==='walk1'?1:pose==='walk3'?-1:0,step=pose==='walk2'?1:pose==='walk0'?-1:0;
-     torso.beginFill(0x263b60);torso.lineStyle(2,tint,.98);torso.drawRect(-8,-20,16,16);torso.endFill();
-     torso.beginFill(tint,.9);torso.drawRect(-4,-16,8,3);torso.endFill();torso.beginFill(0x101d38);torso.drawRect(-3,-10,6,3);torso.endFill();
-     head.beginFill(0xd7eaff);head.lineStyle(2,tint,1);head.drawRect(-7,-34,14,12);head.endFill();
-     head.beginFill(0x10203b);head.drawRect(-5,-30,10,4);head.endFill();head.beginFill(0x7affff);head.drawRect(-3,-29,2,2);head.drawRect(2,-29,2,2);head.endFill();
-     antenna.lineStyle(2,tint);antenna.moveTo(0,-34);antenna.lineTo(0,-39);antenna.beginFill(tint);antenna.drawRect(-2,-43,4,4);antenna.endFill();
-     function limb(g,x,y,angle,len,color){g.beginFill(color);g.lineStyle(1,tint,.9);g.drawRect(-2,-1,4,len);g.endFill();g.position.set(x,y);g.rotation=angle;}
-     limb(armL,-10,-18,-swing*.48,12,0x7894b9);limb(armR,10,-18,swing*.48,12,0x7894b9);
-     limb(legL,-4,-4,step*.48,10,0x8da8c8);limb(legR,4,-4,-step*.48,10,0x8da8c8);
-     frame.addChild(legL,legR,torso,armL,armR,head,antenna);
-     return frame;
-   }
-   const frameNames=['idle0','idle1','walk0','walk1','walk2','walk3','work0','work1'];
-   const poses=['idle','idle','walk0','walk1','walk2','walk3','work','work'];
-   const frameNodes=frameNames.map((name,i)=>{const node=buildFrame(poses[i]);node.visible=i===0;frames.addChild(node);return node;});
-   const label=new PIXI.Text(roles[index],{fontFamily:'Arial',fontSize:8,fontWeight:'bold',fill:0xe8f5ff,stroke:0x08152b,strokeThickness:3});label.anchor.set(.5,0);label.position.set(0,7);wrap.addC app.ticker.add(delta=>{
-   elapsed+=delta/60;
-   robots.forEach(r=>{
-     const active=r.mission,walking=!!active||Math.sin(elapsed*.65+r.phase)>.88;
-     if(active){
-       const t=Math.min(1,(elapsed-active.start)/1.7),x=active.from.x+(50-active.from.x)*t,y=active.from.y+(32-active.from.y)*t;
-       pos(r,x,y);
-       if(t>=1&&!active.arrived){active.arrived=true;tableSignal.textContent=active.asset+' · '+active.direction;}
-     }else{
-       const drift=Math.sin(elapsed*.35+r.phase)*1.4;
-       pos(r,r.spot.x+drift,r.spot.y+Math.cos(elapsed*.3+r.phase)*1.1);
-     }
-     const mode=active?'walk':(Math.sin(elapsed*.65+r.phase)>.88?'walk':(Math.sin(elapsed*.4+r.phase)>.94?'work':'idle'));
-     const frameIndex=mode==='walk'?2+(Math.floor(elapsed*7+r.phase)%4):mode==='work'?6+(Math.floor(elapsed*2+r.phase)%2):(Math.floor(elapsed*1.2+r.phase)%2);
-     if(frameIndex!==r.frameIndex){r.frameNodes[r.frameIndex].visible=false;r.frameNodes[frameIndex].visible=true;r.frameIndex=frameIndex;}
-     r.frames.y=mode==='walk'?Math.abs(Math.sin(elapsed*14+r.phase))*1.5:Math.sin(elapsed*2+r.phase)*.35;
+ function roundRect(x,y,w,h,r,fill,stroke){ctx.beginPath();ctx.roundRect(x,y,w,h,r);ctx.fillStyle=fill;ctx.fill();if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=1;ctx.stroke();}}
+ function drawRoom(){
+   ctx.fillStyle='#12172b';ctx.fillRect(0,0,W,H);
+   // Piso em ladrilhos planos, com perspectiva discreta (sem sala 3D).
+   const tile=42;for(let y=65;y<H-12;y+=tile){for(let x=0;x<W;x+=tile){ctx.fillStyle=((Math.floor(x/tile)+Math.floor(y/tile))%2)?'#1a2038':'#202640';ctx.fillRect(x,y,tile-1,tile-1);}}
+   ctx.fillStyle='#292347';ctx.fillRect(0,0,W,54);ctx.fillStyle='#8d75c7';ctx.fillRect(0,53,W,2);
+   // Estações fixas, grandes e espaçadas.
+   robots.forEach((r,i)=>{const p=r.home;roundRect(p.x-31,p.y-22,62,34,5,'#303653','#59658a');roundRect(p.x-24,p.y-17,48,20,3,i%2?'#183a50':'#34264e',r.color);ctx.fillStyle=r.color;ctx.fillRect(p.x-17,p.y-11,34,2);ctx.fillStyle='#8492b4';ctx.fillRect(p.x-5,p.y+12,10,8);});
+   // Mesa central do Sentinela.
+   roundRect(W/2-86,H/2-42,172,82,12,'#34304f','#a78bfa');roundRect(W/2-70,H/2-29,140,48,8,'#171d35','#59658a');
+   ctx.fillStyle='#bda6ff';ctx.font='bold 12px system-ui';ctx.textAlign='center';ctx.fillText('SENTINELA',W/2,H/2-8);
+   ctx.fillStyle='#8ba7d5';ctx.font='10px system-ui';ctx.fillText('CENTRAL DE ANÁLISE',W/2,H/2+10);
+   // Divisórias e pequenos painéis, sem poluição visual.
+   ctx.strokeStyle='#5d527e';ctx.globalAlpha=.55;ctx.lineWidth=3;ctx.strokeRect(12,62,W-24,H-76);ctx.globalAlpha=1;
+ }
+ function drawRobot(r){
+   const bob=Math.sin(elapsed*3+r.phase)*1.3,walking=Math.hypot(r.tx-r.x,r.ty-r.y)>2||!!r.mission;
+   ctx.save();ctx.translate(r.x,r.y+bob);
+   ctx.fillStyle='#090d1a';ctx.beginPath();ctx.ellipse(0,19,13,4,0,0,Math.PI*2);ctx.fill();
+   // Pernas articuladas, tronco, braços e cabeça: pixel-art legível em tamanho maior.
+   const swing=walking?Math.sin(elapsed*11+r.phase)*3:Math.sin(elapsed*1.5+r.phase)*.7;
+   ctx.strokeStyle='#aebbd3';ctx.lineWidth=4;ctx.lineCap='square';
+   ctx.beginPath();ctx.moveTo(-4,10);ctx.lineTo(-5+swing,18);ctx.moveTo(4,10);ctx.lineTo(5-swing,18);ctx.stroke();
+   ctx.strokeStyle=r.color;ctx.lineWidth=4;ctx.beginPath();ctx.moveTo(-8,-2);ctx.lineTo(-13,-2+swing);ctx.moveTo(8,-2);ctx.lineTo(13,-2-swing);ctx.stroke();
+   roundRect(-9,-10,18,21,4,'#384663',r.color);roundRect(-5,-6,10,4,r.color,r.color);
+   roundRect(-9,-27,18,15,4,'#d1d9e8',r.color);roundRect(-6,-22,12,5,'#17243c',null);
+   ctx.fillStyle=r.color;ctx.fillRect(-4,-21,3,3);ctx.fillRect(2,-21,3,3);
+   ctx.fillStyle='#d8d5e8';ctx.fillRect(-1,-31,2,4);ctx.fillStyle=r.color;ctx.fillRect(-3,-33,6,3);
+   ctx.restore();
+   ctx.font='bold 9px system-ui';ctx.textAlign='center';ctx.fillStyle='#f0edff';ctx.fillText(r.role,r.x,r.y+34);
+ }
+ function chooseTarget(r){const margin=45;r.tx=rand(margin,W-margin);r.ty=rand(105,H-45);r.walk=rand(2.2,5.5);}
+ function draw(now){
+   const dt=Math.min(.05,(now-last)/1000);last=now;elapsed+=dt;drawRoom();
+   robots.forEach((r,i)=>{
+     if(!r.mission&&Math.hypot(r.tx-r.x,r.ty-r.y)<4){if(Math.random()<.018)chooseTarget(r);}
+     const dx=r.tx-r.x,dy=r.ty-r.y,dist=Math.hypot(dx,dy);
+     if(dist>1){const step=Math.min(dist,(r.mission?95:r.walk)*dt);r.x+=dx/dist*step;r.y+=dy/dist*step;}
+     if(r.mission&&dist<8){r.mission=null;r.tx=r.home.x;r.ty=r.home.y;if(state)state.textContent='ANALISTAS EM ATIVIDADE';}
+     drawRobot(r);
    });
-   actors.children.sort((a,b)=>a.y-b.y);
-   core.scale.set(1+Math.sin(elapsed*2.2)*.07);
- });
- drift=Math.sin(elapsed*.35+r.phase)*1.4;pos(r,r.spot.x+drift,r.spot.y+Math.cos(elapsed*.3+r.phase)*1.1);}
-     r.body.y=Math.sin(elapsed*(walk?10:2)+r.phase)*(walk?2.2:0.8);
-     r.legL.rotation=walk?Math.sin(elapsed*12+r.phase)*.42:0;r.legR.rotation=walk?-Math.sin(elapsed*12+r.phase)*.42:0;
-     r.armL.rotation=walk?-Math.sin(elapsed*12+r.phase)*.28:Math.sin(elapsed*1.7+r.phase)*.06;
-     r.armR.rotation=walk?Math.sin(elapsed*12+r.phase)*.28:0;
-   });
-   actors.children.sort((a,b)=>a.y-b.y);
-   core.scale.set(1+Math.sin(elapsed*2.2)*.07);
- });
- function finishMission(r){const m=r.mission;if(!m)return;const key=m.key;setTimeout(()=>{if(r.mission&&r.mission.key===key){r.mission=null;pos(r,r.spot.x,r.spot.y);if(!robots.some(x=>x.mission)&&state)state.textContent='PIXEL ART · ANALISTAS EM ATIVIDADE';}},3900);}
+   requestAnimationFrame(draw);
+ }
+ robots.forEach((r,i)=>{r.x=r.home.x;r.y=r.home.y;r.tx=r.x;r.ty=r.y;setTimeout(()=>chooseTarget(r),i*260);});
  window.PSRobotRoom={dispatch(signal,direction){
-   const dir=String(direction||signal?.direction||signal?.action||'').toUpperCase();if(!['CALL','PUT','BUY','SELL','COMPRA','VENDA'].includes(dir))return;
-   const key=String(signal?.id||signal?._id||signal?.signal_id||[signal?.asset||signal?.symbol||'',dir,signal?.timestamp||signal?.created_at||''].join('|'));if(key===lastKey)return;lastKey=key;
-   const r=robots.find(x=>!x.mission);if(!r){if(state)state.textContent='EQUIPE EM MISSÃO · AGUARDANDO';return;}
-   const normalized=['CALL','BUY','COMPRA'].includes(dir)?'COMPRA':'VENDA',asset=String(signal?.asset||signal?.symbol||signal?.pair||'ATIVO').replace(/[^a-zA-Z0-9/_-]/g,'').slice(0,16);
-   r.mission={key,from:{x:r.spot.x,y:r.spot.y},asset,direction:normalized,start:elapsed,arrived:false};if(state)state.textContent='ANALISTA ENTREGANDO LEITURA';
-   delivered++;if(deliveries)deliveries.textContent=delivered+' SINAIS ENTREGUES';finishMission(r);
+   const dir=String(direction||signal?.direction||signal?.action||'').toUpperCase();
+   if(!['CALL','PUT','BUY','SELL','COMPRA','VENDA'].includes(dir))return;
+   const key=String(signal?.id||signal?._id||signal?.signal_id||[signal?.asset||signal?.symbol||'',dir,signal?.timestamp||signal?.created_at||''].join('|'));
+   if(key===lastKey)return;lastKey=key;
+   const r=robots.find(x=>!x.mission);if(!r){if(state)state.textContent='ANALISTAS OCUPADOS';return;}
+   r.mission=true;r.tx=W/2;r.ty=H/2+48;const side=['CALL','BUY','COMPRA'].includes(dir)?'COMPRA':'VENDA';
+   if(state)state.textContent=r.role+' · '+side+' → SENTINELA';
+   delivered++;if(deliveries)deliveries.textContent=delivered+' SINAIS RECEBIDOS';
  }};
- window.addEventListener('resize',()=>{const w=host.clientWidth,h=host.clientHeight;if(w&&h){const scale=Math.min(w/900,h/540);root.scale.set(scale);root.position.set((w-900*scale)/2,(h-540*scale)/2);app.renderer.resize(w,h);}});
- const w=host.clientWidth||900,h=host.clientHeight||540,scale=Math.min(w/900,h/540);root.scale.set(scale);root.position.set((w-900*scale)/2,(h-540*scale)/2);app.renderer.resize(w,h);
- room.dataset.pixiStatus='ativo';
+ if('ResizeObserver' in window)new ResizeObserver(resize).observe(host);else window.addEventListener('resize',resize);
+ resize();requestAnimationFrame(draw);room.dataset.pixiStatus='ativo';
 })();
 </script>
 </body>
