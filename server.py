@@ -593,6 +593,29 @@ def _analyze_last_three_closed(candles: list[dict]) -> dict:
 
 
 
+def _evaluate_asset_once(candles: list[dict]) -> tuple[dict, dict]:
+    """Executa uma única avaliação integrada do ativo.
+
+    Mantém todos os critérios originais do scanner e da estratégia:
+    o score de mercado continua disponível para ranking, mas não funciona
+    como pré-filtro independente nem elimina uma direção aprovada pela estratégia.
+    """
+    scan_quality = score_asset(candles)
+    analysis = _analyze_last_three_closed(candles)
+    indicators = dict(analysis.get("indicators") or {})
+    indicators["scanner_snapshot"] = {
+        "qualified": bool(scan_quality.get("qualified")),
+        "score": float(scan_quality.get("score") or 0),
+        "direction_bias": str(scan_quality.get("direction_bias") or "NEUTRO"),
+        "criteria": scan_quality.get("criteria") or {},
+        "reason": str(scan_quality.get("reason") or ""),
+        "source": "OHLCV_ESTIMADO",
+        "role": "AVALIACAO_INTEGRADA_E_RANKING_SEM_PRE_FILTRO",
+    }
+    analysis["indicators"] = indicators
+    return scan_quality, analysis
+
+
 def _signal_doc(
     user_id: str,
     best: dict,
@@ -1754,18 +1777,18 @@ async def _scan_loop(user_id: str) -> None:
 
                     closed = candle_cache.get(asset, [])
                     if closed:
-                        # O scanner independente valida OHLCV e pontua contexto de mercado.
-                        # A nota de fluxo/tendência ordena oportunidades, mas não veta sinais.
-                        scan_quality = score_asset(closed)
-                        if not scan_quality.get("qualified"):
+                        # Uma única avaliação integrada aplica os critérios do scanner
+                        # e da estratégia ao mesmo histórico M1 fechado. A nota do scanner
+                        # só contribui para o ranking; não elimina candidato aprovado.
+                        scan_quality, analysis = _evaluate_asset_once(closed)
+                        if not scan_quality.get("qualified") and not analysis.get("ready"):
                             logger.debug(
-                                "Ativo ignorado pelo scanner: broker=%s ativo=%s motivo=%s",
+                                "Ativo sem dados válidos para avaliação: broker=%s ativo=%s motivo=%s",
                                 session.broker, asset, scan_quality.get("reason", "DADOS_INVALIDOS"),
                             )
                         else:
-                            # A estratégia faz uma única leitura do histórico de candles M1 fechados.
-                            # Vela em formação fica só para exibição.
-                            analysis = _analyze_last_three_closed(closed)
+                            # A avaliação estratégica e os critérios de mercado já foram
+                            # calculados juntos; vela em formação fica só para exibição.
                             signal_candle_ts = int(closed[-1].get("ts", 0))
                             live_for_asset = state.get("live_candles", {}).get(asset) or []
                             active_candle_ts = int((live_for_asset[-1] if live_for_asset else {}).get("ts", 0) or 0)
