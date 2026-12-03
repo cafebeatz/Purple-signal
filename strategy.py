@@ -2980,7 +2980,7 @@ def _analyze_candles_legacy(candles: list[dict]) -> dict:
         "rsi_exhaustion_upper": 81,
         "rsi_exhaustion_lower": 9,
         "kdj_direction_source": "J_SLOPE",
-        "entry_requires_rsi_j_alignment": False,
+        "entry_requires_rsi_j_alignment": True,
         "exhaustion_requires_directional_turn": True,
         "kdj_k_period": 9,
         "kdj_k_smoothing": 3,
@@ -3244,10 +3244,17 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     k = float(indicators.get("kdj_k", 50.0) or 50.0)
     d = float(indicators.get("kdj_d", 50.0) or 50.0)
     j = float(indicators.get("kdj_j", 50.0) or 50.0)
-    rsi_momentum = "CALL" if rsi_direction == "UP" else "PUT" if rsi_direction == "DOWN" else "NEUTRO"
+    # Gatilho primário: configuração operacional RSI(14) + KDJ(9,3,3).
+    # RSI acima de 41 favorece CALL; abaixo de 41 favorece PUT.
+    # KDJ confirma CALL com J e K acima de D; PUT com D e K acima de J.
+    rsi_momentum = "CALL" if rsi_value > 41.0 else "PUT" if rsi_value < 41.0 else "NEUTRO"
     kdj_momentum = (
-        "CALL" if (j > d and k > d) or kdj_j_direction == "UP"
-        else "PUT" if (d > j and k > j) or kdj_j_direction == "DOWN"
+        "CALL" if j > d and k > d
+        else "PUT" if d > j and k > j
+        else "NEUTRO"
+    )
+    rsi_kdj_candidate = (
+        rsi_momentum if rsi_momentum == kdj_momentum and rsi_momentum in {"CALL", "PUT"}
         else "NEUTRO"
     )
 
@@ -3382,7 +3389,9 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     call = side_details["CALL"]
     put = side_details["PUT"]
     score_margin = abs(call["score"] - put["score"])
-    selected = "CALL" if call["score"] > put["score"] else "PUT" if put["score"] > call["score"] else "NEUTRO"
+    # A direção é definida primeiro pelo alinhamento RSI+KDJ; os demais
+    # grupos apenas qualificam/confirmam esse candidato, não escolhem o lado.
+    selected = rsi_kdj_candidate
     selected_data = side_details.get(selected, {})
     context_count = (
         sum(
@@ -3441,7 +3450,7 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         "direction": direction,
         "candidate_direction": direction if direction != "NEUTRO" else selected,
         "reason": reason,
-        "primary_basis": "RSI_KDJ_PRIORITY_THEN_PRICE_ACTION_FLOW_CANDLE_CONTEXT",
+        "primary_basis": "RSI14_KDJ933_PRIMARY_TRIGGER_WITH_SECONDARY_CONTEXT_CONFIRMATION",
         "trend_direction": trend,
         "flow_direction": flow_direction,
         "flow_passed": flow_passed,
@@ -3478,7 +3487,7 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         "context_count": context_count,
         "minimum_score": 2.75,
         "minimum_confirmations": 2,
-        "indicator_priority": ["RSI", "KDJ", "PRICE_ACTION", "FLOW", "CANDLES", "MARKET_STRUCTURE"],
+        "indicator_priority": ["RSI14", "KDJ933", "PRICE_ACTION", "FLOW", "CANDLES", "MARKET_STRUCTURE"],
     }
 
 
@@ -3677,8 +3686,8 @@ def analyze_candles(candles: list[dict]) -> dict:
     fusion = _simultaneous_fusion(indicators)
     direction = fusion["direction"]
     indicators.update({
-        "strategy_version": "V15_KDJ_9_3_3_EXHAUSTION_131_4_RSI_81_9",
-        "primary_strategy": "PRICE_ACTION_FLOW_CANDLE_VOLUME_SUPPORT_RESISTANCE",
+        "strategy_version": "V16_RSI14_KDJ933_PRIMARY_TRIGGER",
+        "primary_strategy": "RSI14_KDJ933_PRIMARY_TRIGGER",
         "fusion_model": "CONTINUOUS_NORMALIZED_MULTI_GROUP",
         "fusion_mode": "SIMULTANEOUS_NO_VOTING_NO_FIXED_GATE",
         "fusion_score": fusion["score"],
@@ -3688,23 +3697,23 @@ def analyze_candles(candles: list[dict]) -> dict:
         "fusion_active_modules": fusion["active_modules"],
         "fusion_adx_reliability": fusion["adx_reliability"],
         "fusion_reason": fusion["reason"],
-        "price_action_primary_gate": fusion["trigger_gate"],
+        "rsi_kdj_primary_trigger": fusion["trigger_gate"],
         "rsi_exhaustion_priority": fusion["trigger_gate"].get("exhaustion_priority", "NORMAL"),
         "rsi_exhaustion_reversal_confirmed": bool(fusion["trigger_gate"].get("exhaustion_reversal_confirmed")),
         "rsi_exhaustion_priority_bonus": 12 if fusion["trigger_gate"].get("exhaustion_reversal_confirmed") else 0,
-        "price_action_primary_gate_passed": bool(fusion["trigger_gate"].get("passed")),
-        "price_action_primary_gate_reason": fusion["trigger_gate"].get("reason"),
+        "rsi_kdj_primary_trigger_passed": bool(fusion["trigger_gate"].get("passed")),
+        "rsi_kdj_primary_trigger_reason": fusion["trigger_gate"].get("reason"),
         # Campos antigos preservados para compatibilidade com a interface.
         "rsi_kdj_flow_gate": fusion["trigger_gate"],
         "rsi_kdj_flow_gate_passed": bool(fusion["trigger_gate"].get("passed")),
         "rsi_kdj_flow_gate_reason": fusion["trigger_gate"].get("reason"),
-        "entry_requires_rsi_direction_confirmation": False,
-        "entry_requires_kdj_j_position": False,
+        "entry_requires_rsi_direction_confirmation": True,
+        "entry_requires_kdj_j_position": True,
         "entry_requires_candle_strength": True,
         "entry_requires_directional_volume": True,
         "entry_flow_fallback": "OHLC_ESTIMATED_WHEN_FEED_VOLUME_UNAVAILABLE",
         "entry_requires_rsi_j_alignment": False,
-        "trigger_precision_mode": "SECONDARY_CONFIRMATION_ONLY",
+        "trigger_precision_mode": "RSI_KDJ_PRIMARY_TRIGGER",
         "trigger_precision_blocks_entry": False,
         "fusion_direction_before_trigger_gate": fusion["fusion_direction"],
         "fusion_confidence_is_probability": False,
@@ -3716,7 +3725,7 @@ def analyze_candles(candles: list[dict]) -> dict:
         "strategy_modules_active": fusion["active_modules"],
         "entry_filter_passed": direction in ("CALL", "PUT"),
         "candidate_direction": direction,
-        "final_entry_confirmation": "PRICE_ACTION_APPROVED" if direction != "NEUTRO" else "WAIT_PRICE_ACTION_FLOW_CANDLE_VOLUME",
+        "final_entry_confirmation": "RSI_KDJ_TRIGGER_CONFIRMED" if direction != "NEUTRO" else "WAIT_RSI_KDJ_ALIGNMENT_AND_CONTEXT",
         "final_entry_confirmation_passed": direction != "NEUTRO",
         "final_entry_confirmation_reason": (
             fusion["reason"] if direction != "NEUTRO"
