@@ -1078,6 +1078,9 @@ def analyze_candles(candles: list[dict]) -> dict:
         "kdj_k": round(k_now, 2),
         "kdj_d": round(d_now, 2),
         "kdj_j": round(j_now, 2),
+        "kdj_j_previous": round(float(j.iloc[ip]), 2),
+        "kdj_k_previous": round(float(k.iloc[ip]), 2),
+        "kdj_d_previous": round(float(d.iloc[ip]), 2),
         "kdj_direction": kdj_direction,
         "kdj_j_direction": "UP" if j_rising else "DOWN" if j_falling else "FLAT",
         "kdj_call_cross_above_k": bool(kdj_call_trigger),
@@ -2703,6 +2706,9 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         "kdj_k": round(k_now, 2),
         "kdj_d": round(d_now, 2),
         "kdj_j": round(j_now, 2),
+        "kdj_j_previous": round(float(j.iloc[ip]), 2),
+        "kdj_k_previous": round(float(k.iloc[ip]), 2),
+        "kdj_d_previous": round(float(d.iloc[ip]), 2),
         "kdj_direction": kdj_direction,
         "kdj_j_direction": "UP" if j_rising else "DOWN" if j_falling else "FLAT",
         "kdj_j_overbought": bool(kdj_overbought),
@@ -2841,6 +2847,9 @@ def _independent_strategy_modules(df: pd.DataFrame) -> dict:
         "rsi_exhaustion_call": bool(call_exhaustion),
         "rsi_exhaustion_put": bool(put_exhaustion),
         "kdj_j": round(j_now, 2),
+        "kdj_j_previous": round(float(j.iloc[ip]), 2),
+        "kdj_k_previous": round(float(k.iloc[ip]), 2),
+        "kdj_d_previous": round(float(d.iloc[ip]), 2),
         "j_direction": "UP" if j_up else "DOWN" if j_down else "FLAT",
         "call_cross_above_k": bool(call_trigger),
         "put_below_k_and_d": bool(put_trigger),
@@ -3014,27 +3023,51 @@ def _analyze_candles_legacy(candles: list[dict]) -> dict:
 
 
 def _rsi_kdj_flow_gate(indicators: dict) -> dict:
-    """RSI confirma a direção; J do KDJ posiciona; vela e volume validam."""
-    rsi_direction = str(indicators.get("rsi_direction", "FLAT")).upper()
+    """RSI por faixa (41/51); J abaixo/acima de K e D ou cruzando na direção."""
+    rsi_value = float(indicators.get("rsi", 50.0) or 50.0)
     j = float(indicators.get("kdj_j", 50.0) or 50.0)
     k = float(indicators.get("kdj_k", 50.0) or 50.0)
     d = float(indicators.get("kdj_d", 50.0) or 50.0)
+    j_prev = float(indicators.get("kdj_j_previous", j) or j)
+    k_prev = float(indicators.get("kdj_k_previous", k) or k)
+    d_prev = float(indicators.get("kdj_d_previous", d) or d)
 
-    call_kdj = j > k and j > d
-    put_kdj = j < k and j < d
+    rsi_call = rsi_value > 51.0
+    rsi_put = rsi_value < 41.0
+    j_below_both = j < k and j < d
+    j_above_both = j > k and j > d
+    j_crossed_down = (j_prev >= k_prev and j < k) or (j_prev >= d_prev and j < d)
+    j_crossed_up = (j_prev <= k_prev and j > k) or (j_prev <= d_prev and j > d)
+    kdj_put = j_below_both or j_crossed_down
+    kdj_call = j_above_both or j_crossed_up
+
     candidate = (
-        "CALL" if rsi_direction == "UP" and call_kdj else
-        "PUT" if rsi_direction == "DOWN" and put_kdj else
+        "CALL" if rsi_call and kdj_call else
+        "PUT" if rsi_put and kdj_put else
         "NEUTRO"
     )
 
     if candidate == "NEUTRO":
+        if 41.0 <= rsi_value <= 51.0:
+            reason = "AGUARDANDO_RSI_SAIR_DA_FAIXA_41_51"
+        elif rsi_put and not kdj_put:
+            reason = "AGUARDANDO_KDJ_CONFIRMAR_VENDA"
+        elif rsi_call and not kdj_call:
+            reason = "AGUARDANDO_KDJ_CONFIRMAR_COMPRA"
+        else:
+            reason = "AGUARDANDO_ALINHAMENTO_RSI_KDJ"
         return {
             "passed": False, "direction": "NEUTRO",
-            "reason": "AGUARDANDO_RSI_E_KDJ_ALINHADOS",
-            "rsi_direction": rsi_direction,
-            "kdj_j_above_k_d": bool(call_kdj),
-            "kdj_j_below_k_d": bool(put_kdj),
+            "reason": reason,
+            "rsi": round(rsi_value, 2),
+            "rsi_call_threshold": 51.0,
+            "rsi_put_threshold": 41.0,
+            "rsi_confirmed_call": rsi_call,
+            "rsi_confirmed_put": rsi_put,
+            "kdj_j_above_k_d": bool(j_above_both),
+            "kdj_j_below_k_d": bool(j_below_both),
+            "kdj_j_crossed_up": bool(j_crossed_up),
+            "kdj_j_crossed_down": bool(j_crossed_down),
             "candle_strength_passed": False,
             "volume_passed": False,
         }
@@ -3070,9 +3103,15 @@ def _rsi_kdj_flow_gate(indicators: dict) -> dict:
         "direction": candidate if passed else "NEUTRO",
         "candidate_direction": candidate,
         "reason": reason,
-        "rsi_direction": rsi_direction,
-        "kdj_j_above_k_d": bool(call_kdj),
-        "kdj_j_below_k_d": bool(put_kdj),
+        "rsi": round(rsi_value, 2),
+        "rsi_call_threshold": 51.0,
+        "rsi_put_threshold": 41.0,
+        "rsi_confirmed_call": rsi_call,
+        "rsi_confirmed_put": rsi_put,
+        "kdj_j_above_k_d": bool(j_above_both),
+        "kdj_j_below_k_d": bool(j_below_both),
+        "kdj_j_crossed_up": bool(j_crossed_up),
+        "kdj_j_crossed_down": bool(j_crossed_down),
         "candle_strength_passed": candle_passed,
         "candle_strength_direction": candle_direction,
         "aligned_candle_strength": round(aligned_strength, 1),
