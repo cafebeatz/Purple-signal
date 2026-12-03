@@ -387,16 +387,22 @@ async def _ensure_session_can_reset(user_id: str) -> None:
 
 
 
-def _m1_operable_modes(session: BrokerSession, asset: str) -> list[str]:
-    """Modalidades realmente enviáveis no M1 para esta corretora/sessão."""
+def _m1_confirmed_modes(session: BrokerSession, asset: str) -> list[str]:
+    """Modalidades confirmadas pela corretora; usadas para incluir o ativo na varredura."""
     available = {
         str(mode).strip().lower()
         for mode in (session.asset_modes.get(asset) or [])
     }
+    return [mode for mode in ("turbo", "binary") if mode in available]
+
+
+def _m1_operable_modes(session: BrokerSession, asset: str) -> list[str]:
+    """Modalidades realmente enviáveis no M1; não limita a análise do ativo."""
+    available = set(_m1_confirmed_modes(session, asset))
     if session.simulated:
         supported = {"binary"}
     elif str(session.broker).lower() == "iqoption":
-        # Na integração IQ Option, expiração M1 é roteada como Turbo.
+        # A ordem M1 da IQ Option é enviada como Turbo.
         supported = {"turbo"}
     else:
         # A integração Polarium envia operações M1 como Binary.
@@ -1751,11 +1757,11 @@ async def _scan_loop(user_id: str) -> None:
             tf = "M1"
             state["timeframe"] = "M1"
             tf_seconds = TIMEFRAME_SECONDS["M1"]
-            # Descobre todos os ativos com ao menos uma modalidade realmente
-            # enviável em M1 nesta corretora (sem descartar Binary da Polarium).
+            # Varre TODO ativo confirmado em Binary e/ou Turbo. A compatibilidade
+            # de execução M1 é validada separadamente, apenas na hora de enviar ordem.
             assets = [
                 asset for asset in session.assets
-                if _m1_operable_modes(session, asset)
+                if _m1_confirmed_modes(session, asset)
             ]
             progress = {
                 "total": len(assets), "fetched": 0, "analyzed": 0,
@@ -1961,12 +1967,28 @@ async def _scan_loop(user_id: str) -> None:
                                 },
                                 **analysis,
                             }
-                            # Mantém separadas apenas as modalidades operáveis Binary/Turbo.
-                            available_modes = _m1_operable_modes(session, asset)
-                            for option_type in available_modes:
-                                mode_item = {**item, "option_type": option_type}
+                            # Todo ativo analisado aparece no ranking, mesmo quando sua
+                            # modalidade não permite enviar ordem M1 nesta corretora.
+                            executable_modes = _m1_operable_modes(session, asset)
+                            display_modes = executable_modes or _m1_confirmed_modes(session, asset)
+                            for option_type in display_modes:
+                                can_execute_m1 = option_type in executable_modes
+                                mode_item = {
+                                    **item,
+                                    "option_type": option_type,
+                                    "execution_available": can_execute_m1,
+                                    "execution_block_reason": (
+                                        "" if can_execute_m1 else
+                                        "Ativo analisado, mas sem modalidade compatível para execução M1."
+                                    ),
+                                    "entry_confirmed": bool(is_confirmed and can_execute_m1),
+                                    "status": (
+                                        item.get("status") if can_execute_m1
+                                        else "ANALISE_SEM_EXECUCAO_M1"
+                                    ),
+                                }
                                 ranking_results.append(mode_item)
-                                if is_candidate:
+                                if is_candidate and can_execute_m1:
                                     signal_results.append(mode_item)
 
 
