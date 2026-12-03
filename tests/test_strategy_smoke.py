@@ -1,6 +1,6 @@
 import math
 
-from strategy import analyze_candles
+from strategy import _rsi_kdj_flow_gate, analyze_candles
 
 
 def sample_candles(count: int = 120) -> list[dict]:
@@ -31,8 +31,8 @@ def test_strategy_smoke_with_valid_ohlcv():
     assert result["direction"] in {"CALL", "PUT", "NEUTRO"}
     assert isinstance(result["confidence"], int)
     indicators = result["indicators"]
-    # O contrato atual é o motor V11 de fusão simultânea.
-    assert indicators["strategy_version"] == "V11_SIMULTANEOUS_MULTI_STRATEGY_FUSION"
+    # O contrato atual mantém a fusão simultânea com gatilho RSI/KDJ obrigatório.
+    assert indicators["strategy_version"] == "V12_RSI_KDJ_CANDLE_VOLUME_GATE"
     assert indicators["primary_strategy"] == "SIMULTANEOUS_FEATURE_FUSION"
     assert indicators["fusion_mode"] == "SIMULTANEOUS_NO_VOTING_NO_FIXED_GATE"
     assert indicators["ema_confirmation_role"] == "NON_BLOCKING_CONFIDENCE_ONLY"
@@ -59,3 +59,62 @@ def test_strategy_rejects_history_below_50_closed_candles():
 
     assert result["ready"] is False
     assert result["direction"] == "NEUTRO"
+
+
+
+def test_gate_uses_ohlc_estimate_when_real_volume_is_missing():
+    gate = _rsi_kdj_flow_gate({
+        "rsi": 60,
+        "kdj_j": 80, "kdj_k": 70, "kdj_d": 60,
+        "kdj_j_previous": 60, "kdj_k_previous": 65, "kdj_d_previous": 62,
+        "buyer_strength_score": 30, "seller_strength_score": 20,
+        "flow_volume_available": False,
+        "market_flow": 0.12, "candle_flow": 0.09,
+    })
+
+    assert gate["passed"] is True
+    assert gate["direction"] == "CALL"
+    assert gate["flow_source"] == "OHLC_ESTIMATED"
+    assert gate["estimated_flow_passed"] is True
+    assert gate["volume_available"] is False
+
+
+def test_gate_keeps_real_volume_as_preferred_source():
+    gate = _rsi_kdj_flow_gate({
+        "rsi": 40,
+        "kdj_j": 20, "kdj_k": 30, "kdj_d": 35,
+        "kdj_j_previous": 40, "kdj_k_previous": 35, "kdj_d_previous": 38,
+        "buyer_strength_score": 20, "seller_strength_score": 30,
+        "flow_volume_available": True,
+        "market_volume_flow": -0.12, "candle_volume_flow": -0.08,
+    })
+
+    assert gate["passed"] is True
+    assert gate["direction"] == "PUT"
+    assert gate["flow_source"] == "REAL_VOLUME"
+    assert gate["estimated_flow_passed"] is False
+
+
+def test_gate_does_not_pass_when_ohlc_estimates_disagree():
+    gate = _rsi_kdj_flow_gate({
+        "rsi": 60,
+        "kdj_j": 80, "kdj_k": 70, "kdj_d": 60,
+        "kdj_j_previous": 60, "kdj_k_previous": 65, "kdj_d_previous": 62,
+        "buyer_strength_score": 30, "seller_strength_score": 20,
+        "flow_volume_available": False,
+        "market_flow": 0.12, "candle_flow": -0.02,
+    })
+
+    assert gate["passed"] is False
+    assert gate["reason"] == "AGUARDANDO_FLUXO_OHLC_DIRECIONAL"
+
+
+def test_gate_keeps_rsi_middle_band_neutral():
+    gate = _rsi_kdj_flow_gate({
+        "rsi": 46,
+        "kdj_j": 80, "kdj_k": 70, "kdj_d": 60,
+    })
+
+    assert gate["passed"] is False
+    assert gate["direction"] == "NEUTRO"
+    assert gate["reason"] == "AGUARDANDO_RSI_SAIR_DA_FAIXA_41_51"
