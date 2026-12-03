@@ -1774,9 +1774,9 @@ async def _scan_loop(user_id: str) -> None:
             # Isso faz oportunidades recorrentes aparecerem antes, sem excluir nenhum ativo.
             assets.sort(key=lambda asset: 0 if candle_cache.get(asset) else 1)
 
-            # Lotes menores permitem publicar o ranking progressivamente, sem
-            # criar um processo isolado por ativo nem alterar a sequência da corretora.
-            batch_size = 5
+            # Lotes de dez ativos equilibram velocidade de varredura e carga na corretora.
+            # O ranking continua sendo atualizado a cada lote, sem limitar o total de ativos.
+            batch_size = 10
             for batch_start in range(0, len(assets), batch_size):
                 batch = assets[batch_start:batch_start + batch_size]
                 counts = {
