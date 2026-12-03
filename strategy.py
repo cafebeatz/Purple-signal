@@ -3066,7 +3066,13 @@ def _simultaneous_fusion(indicators: dict) -> dict:
         kdj_component = -1.0
     else:
         kdj_component = sign_direction(kdj_direction)
-    momentum = float(np.clip(0.55 * rsi_component + 0.45 * kdj_component, -1.0, 1.0))
+    fast_stoch = float(indicators.get("fast_stochastic", 50.0) or 50.0)
+    slow_stoch = float(indicators.get("slow_stochastic", 50.0) or 50.0)
+    stochastic_component = float(np.clip((50.0 - (fast_stoch + slow_stoch) / 2.0) / 50.0, -1.0, 1.0))
+    momentum = float(np.clip(
+        0.50 * rsi_component + 0.35 * kdj_component + 0.15 * stochastic_component,
+        -1.0, 1.0
+    ))
 
     adx = float(indicators.get("adx", 0.0) or 0.0)
     plus_di = float(indicators.get("di_plus", indicators.get("plus_di", 0.0)) or 0.0)
@@ -3121,7 +3127,7 @@ def _simultaneous_fusion(indicators: dict) -> dict:
 
     weights = {
         "momentum_rsi_kdj": 0.24,
-        "trend_ema_dmi": 0.17,
+        "trend_ema_slope": 0.17,
         "market_structure_bos_smc": 0.18,
         "liquidity_sweep_ob_fvg": 0.13,
         "flow_and_candle_pressure": 0.14,
@@ -3130,7 +3136,7 @@ def _simultaneous_fusion(indicators: dict) -> dict:
     }
     groups = {
         "momentum_rsi_kdj": momentum,
-        "trend_ema_dmi": trend,
+        "trend_ema_slope": trend,
         "market_structure_bos_smc": structure,
         "liquidity_sweep_ob_fvg": liquidity,
         "flow_and_candle_pressure": flow,
