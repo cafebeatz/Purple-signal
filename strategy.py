@@ -634,7 +634,7 @@ def analyze_candles(candles: list[dict]) -> dict:
     volatility_spike = bool(atr_median > 0 and atr_ratio > 2.50)
 
     rsi_bull = rsi_value <= 23 or (rsi_value < 45 and cog_value > 0)
-    rsi_bear = rsi_value >= 70 or (rsi_value > 55 and cog_value < 0)
+    rsi_bear = rsi_value >= 80 or (rsi_value > 55 and cog_value < 0)
 
     ma_bull = (
         ma9_value > ma21_value
@@ -1076,14 +1076,14 @@ def analyze_candles(candles: list[dict]) -> dict:
         "exhaustion_oversold": bool(exhaustion_oversold),
         "rsi": round(rsi_value, 2),
         "rsi_status": (
-            "SOBRECOMPRA" if rsi_value >= 70 else
+            "SOBRECOMPRA" if rsi_value >= 80 else
             "SOBREVENDA" if rsi_value <= 23 else
             "COMPRA" if rsi_bull else
             "VENDA" if rsi_bear else
             "NEUTRO"
         ),
         "rsi_period": 14,
-        "rsi_overbought": 70,
+        "rsi_overbought": 80,
         "rsi_oversold": 23,
         "entry_confirmations": int(confirm_count),
         "brain_score": int(brain_score),
@@ -1160,15 +1160,16 @@ def kdj_custom(
     high: pd.Series,
     low: pd.Series,
     close: pd.Series,
-    period: int = 9,
+    period: int = 14,
+    k_period: int = 9,
     d_period: int = 3,
 ):
-    """KDJ 9,3,3: janela 9, suavização K=3, D=3 e J=3K-2D."""
+    """KDJ 14,9,3: janela RSV=14, suavização K=9, D=3 e J=3K-2D."""
     lowest = low.rolling(period, min_periods=period).min()
     highest = high.rolling(period, min_periods=period).max()
     spread = (highest - lowest).replace(0, np.nan)
     rsv = (100 * (close - lowest) / spread).fillna(50)
-    k = rsv.ewm(alpha=1 / 3, adjust=False).mean()
+    k = rsv.ewm(alpha=1 / k_period, adjust=False).mean()
     d = k.ewm(span=d_period, adjust=False, min_periods=d_period).mean()
     j = 3 * k - 2 * d
     return k, d, j
@@ -2043,7 +2044,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     recent_rsi_extremes = rsi14.tail(6)
     recent_j_extremes = j.tail(6)
     exhaustion_overbought = bool(
-        recent_rsi_extremes.max() >= 70 or recent_j_extremes.max() >= 131
+        recent_rsi_extremes.max() >= 80 or recent_j_extremes.max() >= 131
     )
     exhaustion_oversold = bool(
         recent_rsi_extremes.min() <= 23 and recent_j_extremes.min() <= -13
@@ -2660,7 +2661,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         "rsi_period": 14,
         "rsi_overbought": 70,
         "rsi_oversold": 23,
-        "rsi_overbought_range": [70, 100],
+        "rsi_overbought_range": [80, 100],
         "rsi_oversold_range": [0, 23],
         "entry_confirmations": int(confirm_count),
         "brain_score": int(brain_score),
@@ -2724,7 +2725,7 @@ def _independent_strategy_modules(df: pd.DataFrame) -> dict:
 
     close, high, low, opn = df.close, df.high, df.low, df.open
     rsi_series = rsi(close, 14)
-    k_series, d_series, j_series = kdj_custom(high, low, close, 9, d_period=3)
+    k_series, d_series, j_series = kdj_custom(high, low, close, period=14, k_period=9, d_period=3)
     ema9_series, ema21_series = ema(close, 9), ema(close, 21)
     atr_series = wilder_atr(high, low, close, 14)
     atr_value = float(atr_series.iloc[-1]) if pd.notna(atr_series.iloc[-1]) else 0.0
@@ -2744,7 +2745,7 @@ def _independent_strategy_modules(df: pd.DataFrame) -> dict:
         float(recent_rsi.min()) <= 10.0 or float(recent_j.min()) <= 4.0
     )
     put_exhaustion = bool(
-        float(recent_rsi.max()) >= 90.0 or float(recent_j.max()) >= 131.0
+        float(recent_rsi.max()) >= 80.0 or float(recent_j.max()) >= 131.0
     )
     sweep_side = structure["liquidity_sweep_direction"]
     reversal_side = "NEUTRO"
@@ -2848,13 +2849,13 @@ def _analyze_candles_legacy(candles: list[dict]) -> dict:
         "strategy_modules_active_count": len(active),
         "strategy_modules_call_count": sum(modules[name]["direction"] == "CALL" for name in active),
         "strategy_modules_put_count": sum(modules[name]["direction"] == "PUT" for name in active),
-        "rsi_exhaustion_upper": 70,
+        "rsi_exhaustion_upper": 80,
         "rsi_exhaustion_lower": 9,
         "kdj_direction_source": "J_SLOPE",
         "entry_requires_rsi_j_alignment": True,
         "exhaustion_requires_directional_turn": True,
         "kdj_k_period": 9,
-        "kdj_k_smoothing": 3,
+        "kdj_k_smoothing": 9,
         "kdj_d_period": 3,
         "kdj_j_multiplier": 3,
         "kdj_overbought": 131,
@@ -3086,7 +3087,7 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     rsi_direction = str(indicators.get("rsi_direction", "FLAT")).upper()
     kdj_j_direction = str(indicators.get("kdj_j_direction", "FLAT")).upper()
 
-    overbought_exhaustion = rsi_value >= 70.0
+    overbought_exhaustion = rsi_value >= 80.0
     exhaustion_reversal_put = bool(
         overbought_exhaustion and rsi_direction == "DOWN" and kdj_j_direction == "DOWN"
     )
