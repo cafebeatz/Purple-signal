@@ -206,7 +206,7 @@ async def connect_broker(broker: str, email: str, password: str, account_type: s
         ))
         supplied_modes = res.get("asset_modes") or {}
         session.asset_modes = {
-            str(asset): sorted(set(str(mode).lower() for mode in modes if str(mode).lower() in {"binary", "turbo", "digital"}))
+            str(asset): sorted(set(str(mode).lower() for mode in modes if str(mode).lower() in {"binary", "turbo"}))
             for asset, modes in supplied_modes.items()
             if isinstance(modes, (list, tuple))
         }
@@ -374,7 +374,7 @@ async def refresh_market_assets(session: BrokerSession) -> dict:
         grouped = split_assets_by_market(list(response.get("assets") or []))
         supplied_modes = response.get("asset_modes") or {}
         session.asset_modes = {
-            str(asset): sorted(set(str(mode).lower() for mode in modes if str(mode).lower() in {"binary", "turbo", "digital"}))
+            str(asset): sorted(set(str(mode).lower() for mode in modes if str(mode).lower() in {"binary", "turbo"}))
             for asset, modes in supplied_modes.items()
             if isinstance(modes, (list, tuple))
         }
@@ -403,13 +403,13 @@ async def place_trade(
     session: BrokerSession, asset: str, direction: str, amount: float,
     timeframe: str, option_type: str = "binary",
 ) -> str:
-    """Valida e envia Binary/Turbo/Digital sem repetir em caso ambíguo."""
+    """Valida e envia somente Binary/Turbo sem repetir em caso ambíguo."""
     if not session.connected:
         raise ConnectionError("Sessão da corretora não está conectada. Reconecte antes de enviar.")
     if asset not in session.assets:
         raise ValueError(f"Ativo {asset} não foi confirmado na lista atual da corretora.")
     option_type = str(option_type or "binary").strip().lower()
-    if option_type not in {"binary", "turbo", "digital"}:
+    if option_type not in {"binary", "turbo"}:
         raise ValueError(f"Modalidade não suportada: {option_type!r}.")
     if option_type not in session.asset_modes.get(asset, ["binary"]):
         raise ValueError(f"Ativo {asset} não está confirmado na modalidade {option_type.upper()}.")
