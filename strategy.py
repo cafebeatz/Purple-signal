@@ -3266,9 +3266,6 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     call = side_details["CALL"]
     put = side_details["PUT"]
 
-    call = side_details["CALL"]
-    put = side_details["PUT"]
-
     # Não existe rota alternativa direcional: sem RSI definido e KDJ J alinhado,
     # o scanner aguarda. Tendência, fluxo e estrutura nunca escolhem CALL/PUT.
     primary_trigger = rsi_kdj_candidate in {"CALL", "PUT"}
@@ -3342,7 +3339,7 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         "candidate_direction": direction if direction != "NEUTRO" else selected,
         "trigger_mode": mode,
         "primary_rsi_kdj_aligned": primary_trigger,
-        "fallback_used": mode == "DISABLED_NO_RSI_DIRECTION",
+        "fallback_used": False,
         "fallback_score": round(selected_score, 2),
         "fallback_confirmations": selected_confirms,
         "fallback_context_count": context_count if mode == "MULTI_STRATEGY_FALLBACK" else 0,
@@ -3570,8 +3567,8 @@ def analyze_candles(candles: list[dict]) -> dict:
     fusion = _simultaneous_fusion(indicators)
     direction = fusion["direction"]
     indicators.update({
-        "strategy_version": "V16_RSI14_KDJ933_PRIMARY_TRIGGER",
-        "primary_strategy": "RSI14_KDJ933_PRIMARY_WITH_MULTI_STRATEGY_FALLBACK",
+        "strategy_version": "V17_RSI14_DIRECTION_KDJ933_CONFIRMATION",
+        "primary_strategy": "RSI14_DIRECTION_KDJ933_CONFIRMATION_ONLY",
         "fusion_model": "CONTINUOUS_NORMALIZED_MULTI_GROUP",
         "fusion_mode": "SIMULTANEOUS_NO_VOTING_NO_FIXED_GATE",
         "fusion_score": fusion["score"],
@@ -3586,7 +3583,7 @@ def analyze_candles(candles: list[dict]) -> dict:
         "rsi_exhaustion_priority_bonus": 12 if fusion["trigger_gate"].get("exhaustion_reversal_confirmed") else 0,
         "rsi_kdj_primary_trigger_passed": bool(fusion["trigger_gate"].get("primary_rsi_kdj_aligned")),
         "rsi_kdj_primary_trigger_reason": fusion["trigger_gate"].get("reason"),
-        "multi_strategy_fallback_used": bool(fusion["trigger_gate"].get("fallback_used")),
+        "multi_strategy_fallback_used": False,
         "entry_trigger_mode": fusion["trigger_gate"].get("trigger_mode", "RSI_KDJ_PRIMARY"),
         # Campos antigos preservados para compatibilidade com a interface.
         "rsi_kdj_flow_gate": fusion["trigger_gate"],
@@ -3597,7 +3594,7 @@ def analyze_candles(candles: list[dict]) -> dict:
         "entry_requires_candle_strength": True,
         "entry_requires_directional_volume": True,
         "entry_flow_fallback": "OHLC_ESTIMATED_WHEN_FEED_VOLUME_UNAVAILABLE",
-        "entry_requires_rsi_j_alignment": False,
+        "entry_requires_rsi_j_alignment": True,
         "trigger_precision_mode": "RSI_KDJ_PRIMARY_TRIGGER",
         "trigger_precision_blocks_entry": False,
         "fusion_direction_before_trigger_gate": fusion["fusion_direction"],
