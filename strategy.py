@@ -3265,7 +3265,7 @@ def _price_action_primary_gate(indicators: dict) -> dict:
             context_points += 1.45
             evidence.append("ESTRUTURA")
         if price_action == side:
-            context_points += 1.75
+            context_points += 1.10
             evidence.append("PRICE_ACTION")
 
         if flow_direction == side:
@@ -3332,14 +3332,19 @@ def _price_action_primary_gate(indicators: dict) -> dict:
             context_points += 0.55
             evidence.append("ZONA_DE_NIVEL")
 
+        # RSI e KDJ lideram a hierarquia direcional, acima do Price Action.
         if rsi_momentum == side:
-            context_points += 0.45
-            evidence.append("RSI_DIRECIONAL")
-        if kdj_momentum == side:
-            context_points += 0.55
-            evidence.append("KDJ_DIRECIONAL")
-        if rsi_momentum == side and kdj_momentum == side:
+            context_points += 1.65
             confirmations += 1
+            evidence.append("RSI_PRIORITARIO")
+        if kdj_momentum == side:
+            context_points += 1.85
+            confirmations += 1
+            evidence.append("KDJ_PRIORITARIO")
+        if rsi_momentum == side and kdj_momentum == side:
+            context_points += 0.45
+            confirmations += 1
+            evidence.append("RSI_KDJ_ALINHADOS")
 
         exhaustion_reversal = (
             (side == "PUT" and exhaustion_reversal_put)
@@ -3379,9 +3384,13 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     score_margin = abs(call["score"] - put["score"])
     selected = "CALL" if call["score"] > put["score"] else "PUT" if put["score"] > call["score"] else "NEUTRO"
     selected_data = side_details.get(selected, {})
-    context_count = sum(
-        1 for key in ("trend_direction", "market_structure_direction", "price_action_direction")
-        if str(indicators.get(key, "NEUTRO")).upper() == selected
+    context_count = (
+        sum(
+            1 for key in ("trend_direction", "market_structure_direction", "price_action_direction")
+            if str(indicators.get(key, "NEUTRO")).upper() == selected
+        )
+        + int(rsi_momentum == selected)
+        + int(kdj_momentum == selected)
     ) if selected in {"CALL", "PUT"} else 0
 
     # Para sair do neutro, precisa de contexto direcional e pelo menos duas
@@ -3390,7 +3399,7 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         selected in {"CALL", "PUT"}
         and selected_data["score"] >= 2.75
         and score_margin >= 0.65
-        and context_count >= 1
+        and context_count >= 2
         and selected_data["confirmations"] >= 2
         and not selected_data["strong_opposing_flow"]
         and not ((overbought_exhaustion and selected == "CALL") or (oversold_exhaustion and selected == "PUT"))
@@ -3432,7 +3441,7 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         "direction": direction,
         "candidate_direction": direction if direction != "NEUTRO" else selected,
         "reason": reason,
-        "primary_basis": "WEIGHTED_PRICE_ACTION_FLOW_CANDLE_MOMENTUM_CONTEXT",
+        "primary_basis": "RSI_KDJ_PRIORITY_THEN_PRICE_ACTION_FLOW_CANDLE_CONTEXT",
         "trend_direction": trend,
         "flow_direction": flow_direction,
         "flow_passed": flow_passed,
@@ -3469,6 +3478,7 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         "context_count": context_count,
         "minimum_score": 2.75,
         "minimum_confirmations": 2,
+        "indicator_priority": ["RSI", "KDJ", "PRICE_ACTION", "FLOW", "CANDLES", "MARKET_STRUCTURE"],
     }
 
 
