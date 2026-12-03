@@ -2447,7 +2447,7 @@ async def members_overview(user=Depends(get_current_user)):
         "affiliate": {
             "affiliate_id": "844436",
             "model": "revenue",
-            "link": "https://iqoption.net/lp/islamic-trading-account/?aff=844436&aff_model=revenue&afftrack=" + str(user.get("affiliate_tracking_token") or ""),
+            "link": "https://iqoption.net/lp/mobile-partner-pwa/pt/?aff=844436&aff_model=revenue&afftrack=" + str(user.get("affiliate_tracking_token") or ""),
             "status": "verified" if user.get("affiliate_verified") else (await db.affiliate_clicks.find_one({"user_id": user["id"]}, {"_id": 0, "status": 1}) or {}).get("status", "not_started"),
             "verified": bool(user.get("affiliate_verified")),
         },
@@ -2463,7 +2463,7 @@ async def member_affiliate_click(user=Depends(get_current_user)):
         {"user_id": user["id"]},
         {"$set": {"user_id": user["id"], "user_name": user.get("name"),
                   "email": user.get("email"), "affiliate_id": "844436",
-                  "aff_model": "revenue", "affiliate_link": "https://iqoption.net/lp/islamic-trading-account/?aff=844436&aff_model=revenue",
+                  "aff_model": "revenue", "affiliate_link": "https://iqoption.net/lp/mobile-partner-pwa/pt/?aff=844436&aff_model=revenue",
                   "status": "awaiting_affstore_confirmation", "last_clicked_at": now},
          "$setOnInsert": {"created_at": now}},
         upsert=True,
