@@ -33,10 +33,10 @@ def kdj_custom(
     high: pd.Series,
     low: pd.Series,
     close: pd.Series,
-    period: int = 21,
-    d_period: int = 9,
+    period: int = 9,
+    d_period: int = 3,
 ):
-    """KDJ: janela K=21, suavização K=3, D=9 e J=3K-2D."""
+    """KDJ 9,3,3: janela 9, suavização K=3, D=3 e J=3K-2D."""
     lowest = low.rolling(period, min_periods=period).min()
     highest = high.rolling(period, min_periods=period).max()
     spread = (highest - lowest).replace(0, np.nan)
@@ -587,7 +587,7 @@ def analyze_candles(candles: list[dict]) -> dict:
     
     rsi14 = rsi(close, 14)
     cog_series = center_of_gravity(close, period=10)
-    k, d, j = kdj_custom(high, low, close, period=21)
+    k, d, j = kdj_custom(high, low, close, period=9, d_period=3)
     fast_stoch, slow_stoch = dual_stochastic(df, fast_p=5, slow_p=21)
     
     _, plus_di_series, minus_di_series, _ = _adx(high, low, close, period=14)
@@ -671,7 +671,7 @@ def analyze_candles(candles: list[dict]) -> dict:
     )
     
     rsi_bull = rsi_value <= 10 or (rsi_value < 45 and cog_value > 0)
-    rsi_bear = rsi_value >= 92 or (rsi_value > 55 and cog_value < 0)
+    rsi_bear = rsi_value >= 90 or (rsi_value > 55 and cog_value < 0)
     adx_confirms = adx_value >= 16
 
     ma_bull = (
@@ -686,8 +686,8 @@ def analyze_candles(candles: list[dict]) -> dict:
     )
     ema_direction = "CALL" if ma_bull else ("PUT" if ma_bear else "NEUTRO")
 
-    kdj_bull = (j_now <= 10 or (d_now > 20 and j_now > d_now)) and slow_stoch_val > 20
-    kdj_bear = (j_now >= 90 or (d_now < 80 and j_now < d_now)) and slow_stoch_val < 80
+    kdj_bull = (j_now <= 4 or (d_now > 20 and j_now > d_now)) and slow_stoch_val > 20
+    kdj_bear = (j_now >= 131 or (d_now < 80 and j_now < d_now)) and slow_stoch_val < 80
     kdj_direction = "CALL" if kdj_bull else ("PUT" if kdj_bear else "NEUTRO")
 
     confirms_for = {
@@ -1097,14 +1097,14 @@ def analyze_candles(candles: list[dict]) -> dict:
         "exhaustion_oversold": bool(exhaustion_oversold),
         "rsi": round(rsi_value, 2),
         "rsi_status": (
-            "SOBRECOMPRA" if rsi_value >= 92 else
+            "SOBRECOMPRA" if rsi_value >= 90 else
             "SOBREVENDA" if rsi_value <= 10 else
             "COMPRA" if rsi_bull else
             "VENDA" if rsi_bear else
             "NEUTRO"
         ),
         "rsi_period": 14,
-        "rsi_overbought": 92,
+        "rsi_overbought": 90,
         "rsi_oversold": 10,
         "adx": round(adx_value, 2),
         "adx_status": (
@@ -1189,10 +1189,10 @@ def kdj_custom(
     high: pd.Series,
     low: pd.Series,
     close: pd.Series,
-    period: int = 21,
-    d_period: int = 9,
+    period: int = 9,
+    d_period: int = 3,
 ):
-    """KDJ: janela K=21, suavização K=3, D=9 e J=3K-2D."""
+    """KDJ 9,3,3: janela 9, suavização K=3, D=3 e J=3K-2D."""
     lowest = low.rolling(period, min_periods=period).min()
     highest = high.rolling(period, min_periods=period).max()
     spread = (highest - lowest).replace(0, np.nan)
@@ -2058,7 +2058,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
 
     rsi14 = rsi(close, 14)
     cog_series = center_of_gravity(close, period=10)
-    k, d, j = kdj_custom(high, low, close, period=21)
+    k, d, j = kdj_custom(high, low, close, period=9, d_period=3)
     fast_stoch, slow_stoch = dual_stochastic(df, fast_p=5, slow_p=21)
 
     adx_series, plus_di_series, minus_di_series, atr_series = _adx(
@@ -2091,17 +2091,17 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     kdj_put_trigger = bool(j_now < k_now and j_now < d_now)
     entry_call_trigger = bool(rsi_rising and kdj_call_trigger)
     entry_put_trigger = bool(rsi_falling and kdj_put_trigger)
-    rsi_overbought = rsi_value >= 92
+    rsi_overbought = rsi_value >= 90
     rsi_oversold = rsi_value <= 10
-    kdj_overbought = j_now >= 90
-    kdj_oversold = j_now <= 10
+    kdj_overbought = j_now >= 131
+    kdj_oversold = j_now <= 4
     recent_rsi_extremes = rsi14.tail(6)
     recent_j_extremes = j.tail(6)
     exhaustion_overbought = bool(
-        recent_rsi_extremes.max() >= 92 or recent_j_extremes.max() >= 90
+        recent_rsi_extremes.max() >= 90 or recent_j_extremes.max() >= 131
     )
     exhaustion_oversold = bool(
-        recent_rsi_extremes.min() <= 10 or recent_j_extremes.min() <= 10
+        recent_rsi_extremes.min() <= 10 or recent_j_extremes.min() <= 4
     )
     fast_stoch_val, slow_stoch_val = float(fast_stoch.iloc[i]), float(
         slow_stoch.iloc[i]
@@ -2724,7 +2724,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         "rsi": round(rsi_value, 2),
         "rsi_status": (
             "SOBRECOMPRA"
-            if rsi_value >= 92
+            if rsi_value >= 90
             else "SOBREVENDA"
             if rsi_value <= 10
             else "COMPRA"
@@ -2734,9 +2734,9 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
             else "NEUTRO"
         ),
         "rsi_period": 14,
-        "rsi_overbought": 92,
+        "rsi_overbought": 90,
         "rsi_oversold": 10,
-        "rsi_overbought_range": [92, 100],
+        "rsi_overbought_range": [90, 100],
         "rsi_oversold_range": [0, 10],
         "adx": round(adx_value, 2),
         "adx_status": (
@@ -2811,7 +2811,7 @@ def _independent_strategy_modules(df: pd.DataFrame) -> dict:
 
     close, high, low, opn = df.close, df.high, df.low, df.open
     rsi_series = rsi(close, 14)
-    k_series, d_series, j_series = kdj_custom(high, low, close, 21)
+    k_series, d_series, j_series = kdj_custom(high, low, close, 9, d_period=3)
     ema9_series, ema21_series = ema(close, 9), ema(close, 21)
     adx_series, plus_di, minus_di, atr_series = _adx(high, low, close, 14)
     atr_value = float(atr_series.iloc[-1]) if pd.notna(atr_series.iloc[-1]) else 0.0
@@ -2828,10 +2828,10 @@ def _independent_strategy_modules(df: pd.DataFrame) -> dict:
     recent_rsi = rsi_series.tail(6)
     recent_j = j_series.tail(6)
     call_exhaustion = bool(
-        float(recent_rsi.min()) <= 10.0 or float(recent_j.min()) <= 10.0
+        float(recent_rsi.min()) <= 10.0 or float(recent_j.min()) <= 4.0
     )
     put_exhaustion = bool(
-        float(recent_rsi.max()) >= 92.0 or float(recent_j.max()) >= 90.0
+        float(recent_rsi.max()) >= 90.0 or float(recent_j.max()) >= 131.0
     )
     sweep_side = structure["liquidity_sweep_direction"]
     reversal_side = "NEUTRO"
@@ -2947,17 +2947,17 @@ def _analyze_candles_legacy(candles: list[dict]) -> dict:
         "strategy_modules_call_count": sum(modules[name]["direction"] == "CALL" for name in active),
         "strategy_modules_put_count": sum(modules[name]["direction"] == "PUT" for name in active),
         "adx_dmi_is_global_gate": False,
-        "rsi_exhaustion_upper": 92,
+        "rsi_exhaustion_upper": 90,
         "rsi_exhaustion_lower": 10,
         "kdj_direction_source": "J_SLOPE",
         "entry_requires_rsi_j_alignment": False,
         "exhaustion_requires_directional_turn": True,
-        "kdj_k_period": 21,
+        "kdj_k_period": 9,
         "kdj_k_smoothing": 3,
-        "kdj_d_period": 9,
+        "kdj_d_period": 3,
         "kdj_j_multiplier": 3,
-        "kdj_overbought": 90,
-        "kdj_oversold": 10,
+        "kdj_overbought": 131,
+        "kdj_oversold": 4,
     })
     # Camada auxiliar de precisão: apenas pontua convergências; não bloqueia nem
     # altera direção, confiança ou critérios de entrada da estratégia principal.
@@ -3347,7 +3347,7 @@ def analyze_candles(candles: list[dict]) -> dict:
     fusion = _simultaneous_fusion(indicators)
     direction = fusion["direction"]
     indicators.update({
-        "strategy_version": "V13_RSI_KDJ_CANDLE_ESTIMATED_FLOW_GATE",
+        "strategy_version": "V14_KDJ_9_3_3_EXHAUSTION_131_4_RSI_90_10",
         "primary_strategy": "RSI_KDJ_DIRECTION_WITH_FLOW_CONFIRMATION",
         "fusion_model": "CONTINUOUS_NORMALIZED_MULTI_GROUP",
         "fusion_mode": "SIMULTANEOUS_NO_VOTING_NO_FIXED_GATE",
