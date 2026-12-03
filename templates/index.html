@@ -1180,6 +1180,8 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
       const conf=x.confidence??x.confidence_pct??x.score;
       const price=x.price??x.close;
       const stage=String(x.candidate_stage||x.status||'SEM_CONFLUENCIA').replaceAll('_',' ');
+      const gateReason=String(x.indicators?.rsi_kdj_flow_gate_reason||x.indicators?.rsi_kdj_flow_gate?.reason||x.entry_gate_reason||'').replaceAll('_',' ');
+      const flowSource=String(x.indicators?.rsi_kdj_flow_gate?.flow_source||'').replaceAll('_',' ');
       const callScore=x.candidate_score_call??x.indicators?.candidate_score_call??0;
       const putScore=x.candidate_score_put??x.indicators?.candidate_score_put??0;
       const scoreText=dir==='CALL'?('Condições CALL: '+callScore):dir==='PUT'?('Condições PUT: '+putScore):('CALL '+callScore+' · PUT '+putScore);
@@ -1189,6 +1191,7 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
           <div class="flex justify-between gap-2"><strong class="text-sm">${escapeHtml(asset)}</strong><span class="text-xs ${directionClass(dir)}">${escapeHtml(directionLabel(dir))}</span></div>
           <div class="flex justify-between mt-2 text-xs muted"><span>Confiança: ${conf==null?'—':escapeHtml(conf)+'%'}</span><span>${price==null?'':escapeHtml(fmt(price,5))}</span></div>
           <div class="flex justify-between mt-1 text-[9px] muted"><span>${escapeHtml(stage)}</span><span>${escapeHtml(scoreText)}</span></div>
+          ${dir!=='CALL'&&dir!=='PUT'&&gateReason?`<div class="mt-2 text-[10px] leading-relaxed text-amber-200/90">Motivo: ${escapeHtml(gateReason)}${flowSource?' · Fluxo: '+escapeHtml(flowSource):''}</div>`:''}
         </button>
         ${canManualSelect?`<button type="button" data-send-index="${i}" class="btn btn-primary w-full mt-3">Selecionar sinal · enviar para corretora</button>`:''}
       </div>`;
