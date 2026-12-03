@@ -670,7 +670,7 @@ def analyze_candles(candles: list[dict]) -> dict:
         "LATERAL"
     )
     
-    rsi_bull = rsi_value <= 9 or (rsi_value < 45 and cog_value > 0)
+    rsi_bull = rsi_value <= 23 or (rsi_value < 45 and cog_value > 0)
     rsi_bear = rsi_value >= 81 or (rsi_value > 55 and cog_value < 0)
     adx_confirms = adx_value >= 16
 
@@ -686,7 +686,7 @@ def analyze_candles(candles: list[dict]) -> dict:
     )
     ema_direction = "CALL" if ma_bull else ("PUT" if ma_bear else "NEUTRO")
 
-    kdj_bull = (j_now <= 4 or (d_now > 20 and j_now > d_now)) and slow_stoch_val > 20
+    kdj_bull = (j_now <= -13 or (d_now > 20 and j_now > d_now)) and slow_stoch_val > 20
     kdj_bear = (j_now >= 131 or (d_now < 80 and j_now < d_now)) and slow_stoch_val < 80
     kdj_direction = "CALL" if kdj_bull else ("PUT" if kdj_bear else "NEUTRO")
 
@@ -1109,9 +1109,15 @@ def analyze_candles(candles: list[dict]) -> dict:
         "kdj_d": round(d_now, 2),
         "kdj_j": round(j_now, 2),
         "kdj_j_previous": round(float(j.iloc[ip]), 2),
+        "kdj_j_previous_previous": round(float(j.iloc[i - 2]), 2),
         "kdj_k_previous": round(float(k.iloc[ip]), 2),
         "kdj_d_previous": round(float(d.iloc[ip]), 2),
         "kdj_direction": kdj_direction,
+        "kdj_call_alignment": bool(kdj_call_alignment),
+        "kdj_put_alignment": bool(kdj_put_alignment),
+        "kdj_call_exhaustion": bool(kdj_call_exhaustion),
+        "kdj_j_turning_up": bool(j_turning_up),
+        "kdj_j_turning_down": bool(j_turning_down),
         "kdj_j_direction": "UP" if j_rising else "DOWN" if j_falling else "FLAT",
         "kdj_call_cross_above_k": bool(kdj_call_trigger),
         "kdj_put_below_k_and_d": bool(kdj_put_trigger),
@@ -1128,14 +1134,14 @@ def analyze_candles(candles: list[dict]) -> dict:
         "rsi": round(rsi_value, 2),
         "rsi_status": (
             "SOBRECOMPRA" if rsi_value >= 81 else
-            "SOBREVENDA" if rsi_value <= 9 else
+            "SOBREVENDA" if rsi_value <= 23 else
             "COMPRA" if rsi_bull else
             "VENDA" if rsi_bear else
             "NEUTRO"
         ),
         "rsi_period": 14,
         "rsi_overbought": 81,
-        "rsi_oversold": 9,
+        "rsi_oversold": 23,
         "adx": round(adx_value, 2),
         "adx_status": (
             "FORTE" if adx_value >= 25 else
@@ -2116,22 +2122,27 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     rsi_falling = rsi_value < rsi_previous
     j_rising = j_now > j_previous
     j_falling = j_now < j_previous
-    # CALL: RSI sobe e J cruza acima de K. PUT: RSI cai e J fica abaixo de K e D.
-    kdj_call_trigger = bool(j_previous <= k_previous and j_now > k_now)
-    kdj_put_trigger = bool(j_now < k_now and j_now < d_now)
-    entry_call_trigger = bool(rsi_rising and kdj_call_trigger)
-    entry_put_trigger = bool(rsi_falling and kdj_put_trigger)
+    j_before_previous = float(j.iloc[i - 2])
+    j_turning_up = bool(j_now > j_previous and j_previous <= j_before_previous)
+    j_turning_down = bool(j_now < j_previous and j_previous >= j_before_previous)
+    kdj_call_alignment = bool(j_now > k_now > d_now)
+    kdj_put_alignment = bool(d_now > k_now > j_now)
+    rsi_oversold = rsi_value <= 23
+    kdj_oversold = j_now <= -13
+    kdj_call_exhaustion = bool(rsi_oversold and kdj_oversold)
+    kdj_call_trigger = bool(kdj_call_exhaustion or kdj_call_alignment or (j_turning_up and rsi_value > 31))
+    kdj_put_trigger = bool(kdj_put_alignment or (j_turning_down and rsi_value < 41))
+    entry_call_trigger = kdj_call_trigger
+    entry_put_trigger = kdj_put_trigger
     rsi_overbought = rsi_value >= 81
-    rsi_oversold = rsi_value <= 9
     kdj_overbought = j_now >= 131
-    kdj_oversold = j_now <= 4
     recent_rsi_extremes = rsi14.tail(6)
     recent_j_extremes = j.tail(6)
     exhaustion_overbought = bool(
         recent_rsi_extremes.max() >= 81 or recent_j_extremes.max() >= 131
     )
     exhaustion_oversold = bool(
-        recent_rsi_extremes.min() <= 9 or recent_j_extremes.min() <= 4
+        recent_rsi_extremes.min() <= 23 and recent_j_extremes.min() <= -13
     )
     fast_stoch_val, slow_stoch_val = float(fast_stoch.iloc[i]), float(
         slow_stoch.iloc[i]
@@ -2737,9 +2748,15 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         "kdj_d": round(d_now, 2),
         "kdj_j": round(j_now, 2),
         "kdj_j_previous": round(float(j.iloc[ip]), 2),
+        "kdj_j_previous_previous": round(float(j.iloc[i - 2]), 2),
         "kdj_k_previous": round(float(k.iloc[ip]), 2),
         "kdj_d_previous": round(float(d.iloc[ip]), 2),
         "kdj_direction": kdj_direction,
+        "kdj_call_alignment": bool(kdj_call_alignment),
+        "kdj_put_alignment": bool(kdj_put_alignment),
+        "kdj_call_exhaustion": bool(kdj_call_exhaustion),
+        "kdj_j_turning_up": bool(j_turning_up),
+        "kdj_j_turning_down": bool(j_turning_down),
         "kdj_j_direction": "UP" if j_rising else "DOWN" if j_falling else "FLAT",
         "kdj_j_overbought": bool(kdj_overbought),
         "kdj_j_oversold": bool(kdj_oversold),
@@ -2756,7 +2773,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
             "SOBRECOMPRA"
             if rsi_value >= 81
             else "SOBREVENDA"
-            if rsi_value <= 9
+            if rsi_value <= 23
             else "COMPRA"
             if rsi_bull
             else "VENDA"
@@ -2765,9 +2782,9 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         ),
         "rsi_period": 14,
         "rsi_overbought": 81,
-        "rsi_oversold": 9,
+        "rsi_oversold": 23,
         "rsi_overbought_range": [81, 100],
-        "rsi_oversold_range": [0, 9],
+        "rsi_oversold_range": [0, 23],
         "adx": round(adx_value, 2),
         "adx_status": (
             "FORTE"
@@ -3216,12 +3233,8 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     kdj_j_direction = str(indicators.get("kdj_j_direction", "FLAT")).upper()
 
     overbought_exhaustion = rsi_value >= 81.0
-    oversold_exhaustion = rsi_value <= 9.0
     exhaustion_reversal_put = bool(
         overbought_exhaustion and rsi_direction == "DOWN" and kdj_j_direction == "DOWN"
-    )
-    exhaustion_reversal_call = bool(
-        oversold_exhaustion and rsi_direction == "UP" and kdj_j_direction == "UP"
     )
 
     price = float(indicators.get("current_price", 0.0) or 0.0)
@@ -3244,15 +3257,22 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     k = float(indicators.get("kdj_k", 50.0) or 50.0)
     d = float(indicators.get("kdj_d", 50.0) or 50.0)
     j = float(indicators.get("kdj_j", 50.0) or 50.0)
-    # Gatilho primário: configuração operacional RSI(14) + KDJ(9,3,3).
-    # RSI acima de 41 favorece CALL; abaixo de 41 favorece PUT.
-    # KDJ confirma CALL com J e K acima de D; PUT com D e K acima de J.
-    rsi_momentum = "CALL" if rsi_value > 41.0 else "PUT" if rsi_value < 41.0 else "NEUTRO"
-    kdj_momentum = (
-        "CALL" if j > d and k > d
-        else "PUT" if d > j and k > j
-        else "NEUTRO"
-    )
+    kdj_j_previous = float(indicators.get("kdj_j_previous", j))
+    kdj_j_previous_previous = float(indicators.get("kdj_j_previous_previous", kdj_j_previous))
+    j_turning_up = bool(j > kdj_j_previous and kdj_j_previous <= kdj_j_previous_previous)
+    j_turning_down = bool(j < kdj_j_previous and kdj_j_previous >= kdj_j_previous_previous)
+    oversold_exhaustion = bool(rsi_value <= 23.0 and j <= -13.0)
+    exhaustion_reversal_call = bool(oversold_exhaustion)
+    # Gatilhos: exaustão conjunta, alinhamento completo ou virada direcional de J.
+    kdj_call_alignment = bool(j > k > d)
+    kdj_put_alignment = bool(d > k > j)
+    kdj_call_exhaustion = bool(rsi_value <= 23.0 and j <= -13.0)
+    kdj_call_turn = bool(j_turning_up and rsi_value > 31.0)
+    kdj_put_turn = bool(j_turning_down and rsi_value < 41.0)
+    call_primary_setup = bool(kdj_call_exhaustion or kdj_call_alignment or kdj_call_turn)
+    put_primary_setup = bool(kdj_put_alignment or kdj_put_turn)
+    rsi_momentum = "CALL" if call_primary_setup else "PUT" if put_primary_setup else "NEUTRO"
+    kdj_momentum = "CALL" if call_primary_setup else "PUT" if put_primary_setup else "NEUTRO"
     rsi_kdj_candidate = (
         rsi_momentum if rsi_momentum == kdj_momentum and rsi_momentum in {"CALL", "PUT"}
         else "NEUTRO"
@@ -3481,8 +3501,13 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         reason = "SEM_DIRECAO_PREDOMINANTE"
 
     indicator_confirmation = bool(
-        (direction == "CALL" and rsi_value > 41 and j > d and k > d)
-        or (direction == "PUT" and rsi_value < 41 and d > j and k > j)
+        (direction == "CALL" and (
+            (rsi_value <= 23 and j <= -13) or j > k > d
+            or (j_turning_up and rsi_value > 31)
+        ))
+        or (direction == "PUT" and (
+            d > k > j or (j_turning_down and rsi_value < 41)
+        ))
     ) if direction != "NEUTRO" else False
     flow_passed = bool(direction != "NEUTRO" and selected_data.get("flow_ok"))
     volume_passed = bool(
