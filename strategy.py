@@ -33,16 +33,17 @@ def kdj_custom(
     high: pd.Series,
     low: pd.Series,
     close: pd.Series,
-    period: int = 9,
+    period: int = 14,
+    k_period: int = 9,
     d_period: int = 3,
 ):
-    """KDJ 9,3,3: janela 9, suavização K=3, D=3 e J=3K-2D."""
+    """KDJ 14,9,3: janela RSV=14, suavização K=9, D=3 e J=3K-2D."""
     lowest = low.rolling(period, min_periods=period).min()
     highest = high.rolling(period, min_periods=period).max()
     spread = (highest - lowest).replace(0, np.nan)
     rsv = (100 * (close - lowest) / spread).fillna(50)
-    k = rsv.ewm(alpha=1 / 3, adjust=False).mean()
-    d = k.ewm(span=d_period, adjust=False, min_periods=d_period).mean()
+    k = rsv.ewm(alpha=1 / k_period, adjust=False).mean()
+    d = k.ewm(alpha=1 / d_period, adjust=False).mean()
     j = 3 * k - 2 * d
     return k, d, j
 
@@ -562,7 +563,7 @@ def analyze_candles(candles: list[dict]) -> dict:
     
     rsi14 = rsi(close, 14)
     cog_series = center_of_gravity(close, period=10)
-    k, d, j = kdj_custom(high, low, close, period=9, d_period=3)
+    k, d, j = kdj_custom(high, low, close, period=14, k_period=9, d_period=3)
     fast_stoch, slow_stoch = dual_stochastic(df, fast_p=5, slow_p=21)
     
 
@@ -1999,7 +2000,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
 
     rsi14 = rsi(close, 14)
     cog_series = center_of_gravity(close, period=10)
-    k, d, j = kdj_custom(high, low, close, period=9, d_period=3)
+    k, d, j = kdj_custom(high, low, close, period=14, k_period=9, d_period=3)
     fast_stoch, slow_stoch = dual_stochastic(df, fast_p=5, slow_p=21)
 
     atr_series = wilder_atr(high, low, close, 14)
