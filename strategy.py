@@ -2493,7 +2493,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         if sideways:
             brain_score -= 4
 
-active EMA gap score        # Corpo e sombras do candle entram como evidência direcional.
+        # Corpo e sombras do candle entram como evidência direcional.
         candle_balance = (
             diagnostics["buyer_strength_score"] - diagnostics["seller_strength_score"]
         ) * (1 if direction == "CALL" else -1)
