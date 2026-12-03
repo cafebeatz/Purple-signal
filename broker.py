@@ -413,7 +413,7 @@ async def place_trade(
         raise ValueError(f"Modalidade não suportada: {option_type!r}.")
     if option_type not in session.asset_modes.get(asset, ["binary"]):
         raise ValueError(f"Ativo {asset} não está confirmado na modalidade {option_type.upper()}.")
-    if option_type in {"digital", "turbo"} and session.broker != "iqoption":
+    if option_type == "turbo" and session.broker != "iqoption":
         raise ValueError(f"A modalidade {option_type.upper()} está habilitada somente para IQ Option.")
     action = str(direction or "").strip().upper()
     action_map = {"CALL": "call", "PUT": "put", "UP": "call", "DOWN": "put"}
