@@ -31,24 +31,15 @@ def test_strategy_smoke_with_valid_ohlcv():
     assert result["direction"] in {"CALL", "PUT", "NEUTRO"}
     assert isinstance(result["confidence"], int)
     indicators = result["indicators"]
-    assert indicators["strategy_version"] == "V10_UNIFIED_RSI_KDJ_EMA920"
-    assert indicators["primary_strategy"] == "RSI14_KDJ_K_SLOPE_EMA9_20_CONTEXT"
-    assert indicators["rsi_period"] == 14
-    assert indicators["kdj_k_period"] == 21
-    assert indicators["kdj_k_smoothing"] == 3
-    assert indicators["kdj_d_period"] == 9
-    assert indicators["kdj_direction_source"] == "K_SLOPE"
-    assert indicators["ema20"] > 0
-    assert set(indicators["strategy_modules"]) == {
-        "liquidity_sweep_rsi_kdj",
-        "order_block_fvg",
-        "bos",
-        "ema_9_20",
-        "adx_strength",
-    }
-    assert "di_plus" not in indicators
-    assert "di_minus" not in indicators
-    assert indicators["strategy_modules"]["adx_strength"]["direction"] == "NEUTRO"
+    # O contrato atual é o motor V11 de fusão simultânea.
+    assert indicators["strategy_version"] == "V11_SIMULTANEOUS_MULTI_STRATEGY_FUSION"
+    assert indicators["primary_strategy"] == "SIMULTANEOUS_FEATURE_FUSION"
+    assert indicators["fusion_mode"] == "SIMULTANEOUS_NO_VOTING_NO_FIXED_GATE"
+    assert indicators["ema_confirmation_role"] == "NON_BLOCKING_CONFIDENCE_ONLY"
+    assert isinstance(indicators["ema_confirmation_bonus"], int)
+    assert isinstance(indicators["fusion_score"], (int, float))
+    assert isinstance(indicators["fusion_group_scores"], dict)
+    assert indicators["strategy_modules_mode"] == "SIMULTANEOUS_FUSION_INPUTS"
 
 
 def test_final_direction_requires_rsi_and_fast_k_alignment():
@@ -63,8 +54,8 @@ def test_final_direction_requires_rsi_and_fast_k_alignment():
         assert result["direction"] == "NEUTRO"
 
 
-def test_strategy_rejects_insufficient_history():
-    result = analyze_candles(sample_candles(99))
+def test_strategy_rejects_history_below_50_closed_candles():
+    result = analyze_candles(sample_candles(49))
 
     assert result["ready"] is False
     assert result["direction"] == "NEUTRO"
