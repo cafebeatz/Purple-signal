@@ -3206,6 +3206,20 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     previous_direction = str(indicators.get("previous_candle_direction", "NEUTRO")).upper()
     previous_strength = float(indicators.get("previous_candle_strength", 0.0) or 0.0)
     previous_body = float(indicators.get("previous_candle_body_ratio", 0.0) or 0.0)
+    rsi_value = float(indicators.get("rsi", 50.0) or 50.0)
+    rsi_direction = str(indicators.get("rsi_direction", "FLAT")).upper()
+    kdj_j_direction = str(indicators.get("kdj_j_direction", "FLAT")).upper()
+    # Extremos RSI ativam prioridade de reversão, nunca entrada automática.
+    overbought_exhaustion = rsi_value >= 81.0
+    oversold_exhaustion = rsi_value <= 9.0
+    exhaustion_reversal_put = bool(
+        overbought_exhaustion and rsi_direction == "DOWN"
+        and kdj_j_direction == "DOWN"
+    )
+    exhaustion_reversal_call = bool(
+        oversold_exhaustion and rsi_direction == "UP"
+        and kdj_j_direction == "UP"
+    )
 
     price = float(indicators.get("current_price", 0.0) or 0.0)
     atr = float(indicators.get("atr_value", 0.0) or 0.0)
@@ -3229,7 +3243,27 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     candidates = []
     for side in ("CALL", "PUT"):
         sign = 1.0 if side == "CALL" else -1.0
-        trend_ok = trend == side or (trend == "NEUTRO" and price_action == side)
+        normal_trend_ok = trend == side or (trend == "NEUTRO" and price_action == side)
+        exhaustion_reversal = (
+            (side == "PUT" and exhaustion_reversal_put)
+            or (side == "CALL" and exhaustion_reversal_call)
+        )
+        exhaustion_context_ok = bool(
+            price_action == side or structure == side
+            or (pullback and pullback_direction == side)
+            or (side == "CALL" and near_support)
+            or (side == "PUT" and near_resistance)
+        )
+        # Em RSI extremo, permite procurar a virada contra a tendência anterior,
+        # mas exige virada simultânea de RSI + J e contexto de price action.
+        trend_ok = normal_trend_ok or (
+            exhaustion_reversal and exhaustion_context_ok
+        )
+        # Extremo impede continuar abrindo na direção já exaurida.
+        if (overbought_exhaustion and side == "CALL") or (
+            oversold_exhaustion and side == "PUT"
+        ):
+            continue
         flow_ok = (
             flow_direction == side
             and sign * market_flow >= 0.05
@@ -3251,7 +3285,12 @@ def _price_action_primary_gate(indicators: dict) -> dict:
             or (side == "PUT" and near_resistance)
             or price_action == side
         )
-        if trend_ok and flow_ok and previous_candle_ok and volume_ok and retracement_context:
+        if (
+            trend_ok and flow_ok and previous_candle_ok and volume_ok
+            and retracement_context
+            and (not (overbought_exhaustion or oversold_exhaustion)
+                 or exhaustion_reversal)
+        ):
             candidates.append(side)
 
     direction = candidates[0] if len(candidates) == 1 else "NEUTRO"
@@ -3272,7 +3311,6 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     else:
         reason = "PRICE_ACTION_FLUXO_VELA_ANTERIOR_VOLUME_E_RETESTE_CONFIRMADOS"
 
-    rsi_value = float(indicators.get("rsi", 50.0) or 50.0)
     k = float(indicators.get("kdj_k", 50.0) or 50.0)
     d = float(indicators.get("kdj_d", 50.0) or 50.0)
     j = float(indicators.get("kdj_j", 50.0) or 50.0)
@@ -3304,6 +3342,16 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         "market_structure_direction": structure,
         "structure_confirmation": bool(direction != "NEUTRO" and structure == direction),
         "rsi_kdj_confirmation": indicator_confirmation,
+        "rsi_overbought_exhaustion": overbought_exhaustion,
+        "rsi_oversold_exhaustion": oversold_exhaustion,
+        "exhaustion_priority": (
+            "REVERSAL_SELL_PRIORITY" if overbought_exhaustion else
+            "REVERSAL_BUY_PRIORITY" if oversold_exhaustion else "NORMAL"
+        ),
+        "exhaustion_reversal_confirmed": bool(
+            exhaustion_reversal_put if overbought_exhaustion
+            else exhaustion_reversal_call if oversold_exhaustion else False
+        ),
         "rsi": round(rsi_value, 2),
         "kdj_k": round(k, 2),
         "kdj_d": round(d, 2),
@@ -3438,6 +3486,9 @@ def _simultaneous_fusion(indicators: dict) -> dict:
             confidence += 5
         if trigger_gate.get("structure_confirmation"):
             confidence += 3
+        # Peso adicional relevante para reversões confirmadas em extremos RSI.
+        if trigger_gate.get("exhaustion_reversal_confirmed"):
+            confidence += 12
         if bool(indicators.get("volatility_too_low")):
             confidence -= 3
         if bool(indicators.get("volatility_spike")):
@@ -3502,6 +3553,9 @@ def analyze_candles(candles: list[dict]) -> dict:
         "fusion_adx_reliability": fusion["adx_reliability"],
         "fusion_reason": fusion["reason"],
         "price_action_primary_gate": fusion["trigger_gate"],
+        "rsi_exhaustion_priority": fusion["trigger_gate"].get("exhaustion_priority", "NORMAL"),
+        "rsi_exhaustion_reversal_confirmed": bool(fusion["trigger_gate"].get("exhaustion_reversal_confirmed")),
+        "rsi_exhaustion_priority_bonus": 12 if fusion["trigger_gate"].get("exhaustion_reversal_confirmed") else 0,
         "price_action_primary_gate_passed": bool(fusion["trigger_gate"].get("passed")),
         "price_action_primary_gate_reason": fusion["trigger_gate"].get("reason"),
         # Campos antigos preservados para compatibilidade com a interface.
