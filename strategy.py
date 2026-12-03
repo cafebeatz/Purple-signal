@@ -670,8 +670,8 @@ def analyze_candles(candles: list[dict]) -> dict:
         "LATERAL"
     )
     
-    rsi_bull = rsi_value <= 23 or (rsi_value < 45 and cog_value > 0)
-    rsi_bear = rsi_value >= 70 or (rsi_value > 55 and cog_value < 0)
+    rsi_bull = rsi_value <= 10 or (rsi_value < 45 and cog_value > 0)
+    rsi_bear = rsi_value >= 90 or (rsi_value > 55 and cog_value < 0)
     adx_confirms = adx_value >= 16
 
     ma_bull = (
@@ -686,7 +686,7 @@ def analyze_candles(candles: list[dict]) -> dict:
     )
     ema_direction = "CALL" if ma_bull else ("PUT" if ma_bear else "NEUTRO")
 
-    kdj_bull = (j_now <= -13 or (d_now > 20 and j_now > d_now)) and slow_stoch_val > 20
+    kdj_bull = (j_now <= 4 or (d_now > 20 and j_now > d_now)) and slow_stoch_val > 20
     kdj_bear = (j_now >= 131 or (d_now < 80 and j_now < d_now)) and slow_stoch_val < 80
     kdj_direction = "CALL" if kdj_bull else ("PUT" if kdj_bear else "NEUTRO")
 
@@ -996,29 +996,6 @@ def analyze_candles(candles: list[dict]) -> dict:
             brain_score = min(97, brain_score + 2)
     confidence = int(brain_score) if direction != "NEUTRO" else 0
 
-    previous_row = df.iloc[-2]
-    previous_range = max(float(previous_row.high) - float(previous_row.low), 1e-12)
-    previous_body = float(previous_row.close) - float(previous_row.open)
-    previous_body_ratio = abs(previous_body) / previous_range
-    previous_direction = (
-        "CALL" if previous_body > 0 else "PUT" if previous_body < 0 else "NEUTRO"
-    )
-    previous_upper_wick = (
-        float(previous_row.high) - max(float(previous_row.open), float(previous_row.close))
-    ) / previous_range
-    previous_lower_wick = (
-        min(float(previous_row.open), float(previous_row.close)) - float(previous_row.low)
-    ) / previous_range
-    previous_rejection = (
-        previous_lower_wick - previous_upper_wick
-    ) * (1.0 if previous_direction == "CALL" else -1.0 if previous_direction == "PUT" else 0.0)
-    previous_candle_strength = int(np.clip(
-        previous_body_ratio * 75.0 + max(0.0, previous_rejection) * 25.0, 0, 100
-    ))
-    previous_volume = float(pd.to_numeric(
-        pd.Series([previous_row.get("volume", 0.0)]), errors="coerce"
-    ).fillna(0.0).iloc[0])
-
     indicators = {
         "strategy_version": "V5_WITHOUT_DIDI_INDEX",
         "price_action_pattern": advanced_structure["price_action_pattern"],
@@ -1040,13 +1017,6 @@ def analyze_candles(candles: list[dict]) -> dict:
         "smc_score_put": int(advanced_structure["smc_score_put"]),
         "smc_score": int(advanced_structure["smc_score"]),
         "smc_confluence": advanced_structure["smc_confluence"],
-        "current_price": round(price, 8),
-        "previous_candle_direction": previous_direction,
-        "previous_candle_strength": previous_candle_strength,
-        "previous_candle_body_ratio": round(previous_body_ratio, 3),
-        "previous_candle_volume": round(previous_volume, 3),
-        "previous_candle_upper_wick_ratio": round(previous_upper_wick, 3),
-        "previous_candle_lower_wick_ratio": round(previous_lower_wick, 3),
         "flow_direction": flow_direction,
         "flow_pressure": round(flow, 3),
         "flow_strength": flow_strength,
@@ -1109,12 +1079,6 @@ def analyze_candles(candles: list[dict]) -> dict:
         "kdj_d": round(d_now, 2),
         "kdj_j": round(j_now, 2),
         "kdj_j_previous": round(float(j.iloc[ip]), 2),
-        "kdj_j_previous_previous": round(float(j.iloc[i - 2]), 2),
-        "kdj_k_previous_previous": round(float(k.iloc[i - 2]), 2),
-        "kdj_d_previous_previous": round(float(d.iloc[i - 2]), 2),
-        "rsi_previous": round(rsi_previous, 2),
-        "rsi_before_previous": round(rsi_before_previous, 2),
-        "rsi_20_reached_before_current": rsi_20_reached_before_current,
         "kdj_k_previous": round(float(k.iloc[ip]), 2),
         "kdj_d_previous": round(float(d.iloc[ip]), 2),
         "kdj_direction": kdj_direction,
@@ -1133,15 +1097,15 @@ def analyze_candles(candles: list[dict]) -> dict:
         "exhaustion_oversold": bool(exhaustion_oversold),
         "rsi": round(rsi_value, 2),
         "rsi_status": (
-            "SOBRECOMPRA" if rsi_value >= 70 else
-            "SOBREVENDA" if rsi_value <= 23 else
+            "SOBRECOMPRA" if rsi_value >= 90 else
+            "SOBREVENDA" if rsi_value <= 10 else
             "COMPRA" if rsi_bull else
             "VENDA" if rsi_bear else
             "NEUTRO"
         ),
         "rsi_period": 14,
-        "rsi_overbought": 70,
-        "rsi_oversold": 23,
+        "rsi_overbought": 90,
+        "rsi_oversold": 10,
         "adx": round(adx_value, 2),
         "adx_status": (
             "FORTE" if adx_value >= 25 else
@@ -2114,12 +2078,6 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     )
     rsi_value = float(rsi14.iloc[i])
     rsi_previous = float(rsi14.iloc[ip])
-    rsi_before_previous = float(rsi14.iloc[i - 2])
-    # Guarda se o RSI tocou 20 ou menos antes do candle atual, para armar
-    # a reversão e aguardar o cruzamento KDJ sem exigir que o RSI permaneça em 20.
-    rsi_20_reached_before_current = bool(
-        float(rsi14.iloc[max(0, i - 7):i].min()) <= 20.0
-    )
     cog_value = float(cog_series.iloc[i])
     k_now, d_now, j_now = float(k.iloc[i]), float(d.iloc[i]), float(j.iloc[i])
     k_previous, d_previous = float(k.iloc[ip]), float(d.iloc[ip])
@@ -2128,27 +2086,22 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     rsi_falling = rsi_value < rsi_previous
     j_rising = j_now > j_previous
     j_falling = j_now < j_previous
-    j_before_previous = float(j.iloc[i - 2])
-    j_turning_up = bool(j_now > j_previous and j_previous <= j_before_previous)
-    j_turning_down = bool(j_now < j_previous and j_previous >= j_before_previous)
-    kdj_call_alignment = bool(j_now > k_now > d_now)
-    kdj_put_alignment = bool(d_now > k_now > j_now)
-    rsi_oversold = rsi_value <= 23
-    kdj_oversold = j_now <= -13
-    kdj_call_exhaustion = bool(rsi_oversold and kdj_oversold)
-    kdj_call_trigger = bool(kdj_call_exhaustion or kdj_call_alignment or (j_turning_up and rsi_value > 31))
-    kdj_put_trigger = bool(kdj_put_alignment or (j_turning_down and rsi_value < 41))
-    entry_call_trigger = kdj_call_trigger
-    entry_put_trigger = kdj_put_trigger
-    rsi_overbought = rsi_value >= 70
+    # CALL: RSI sobe e J cruza acima de K. PUT: RSI cai e J fica abaixo de K e D.
+    kdj_call_trigger = bool(j_previous <= k_previous and j_now > k_now)
+    kdj_put_trigger = bool(j_now < k_now and j_now < d_now)
+    entry_call_trigger = bool(rsi_rising and kdj_call_trigger)
+    entry_put_trigger = bool(rsi_falling and kdj_put_trigger)
+    rsi_overbought = rsi_value >= 90
+    rsi_oversold = rsi_value <= 10
     kdj_overbought = j_now >= 131
+    kdj_oversold = j_now <= 4
     recent_rsi_extremes = rsi14.tail(6)
     recent_j_extremes = j.tail(6)
     exhaustion_overbought = bool(
-        recent_rsi_extremes.max() >= 70 or recent_j_extremes.max() >= 131
+        recent_rsi_extremes.max() >= 90 or recent_j_extremes.max() >= 131
     )
     exhaustion_oversold = bool(
-        recent_rsi_extremes.min() <= 23 and recent_j_extremes.min() <= -13
+        recent_rsi_extremes.min() <= 10 or recent_j_extremes.min() <= 4
     )
     fast_stoch_val, slow_stoch_val = float(fast_stoch.iloc[i]), float(
         slow_stoch.iloc[i]
@@ -2742,7 +2695,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         "ema21": round(ma21_value, 6),
         "ema50": round(ma50_value, 6),
         "ema_confirmation": ema_direction,
-        "ema_confirmation_role": "DISPLAY_ONLY_NO_TRIGGER_NO_CONFIDENCE",
+        "ema_confirmation_role": "NON_BLOCKING_CONFIDENCE_ONLY",
         "ema_confirmation_passed": bool(
             ma_bull if candidate_direction == "CALL"
             else ma_bear if candidate_direction == "PUT"
@@ -2754,15 +2707,9 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         "kdj_d": round(d_now, 2),
         "kdj_j": round(j_now, 2),
         "kdj_j_previous": round(float(j.iloc[ip]), 2),
-        "kdj_j_previous_previous": round(float(j.iloc[i - 2]), 2),
         "kdj_k_previous": round(float(k.iloc[ip]), 2),
         "kdj_d_previous": round(float(d.iloc[ip]), 2),
         "kdj_direction": kdj_direction,
-        "kdj_call_alignment": bool(kdj_call_alignment),
-        "kdj_put_alignment": bool(kdj_put_alignment),
-        "kdj_call_exhaustion": bool(kdj_call_exhaustion),
-        "kdj_j_turning_up": bool(j_turning_up),
-        "kdj_j_turning_down": bool(j_turning_down),
         "kdj_j_direction": "UP" if j_rising else "DOWN" if j_falling else "FLAT",
         "kdj_j_overbought": bool(kdj_overbought),
         "kdj_j_oversold": bool(kdj_oversold),
@@ -2777,9 +2724,9 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         "rsi": round(rsi_value, 2),
         "rsi_status": (
             "SOBRECOMPRA"
-            if rsi_value >= 70
+            if rsi_value >= 90
             else "SOBREVENDA"
-            if rsi_value <= 23
+            if rsi_value <= 10
             else "COMPRA"
             if rsi_bull
             else "VENDA"
@@ -2787,10 +2734,10 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
             else "NEUTRO"
         ),
         "rsi_period": 14,
-        "rsi_overbought": 70,
-        "rsi_oversold": 23,
-        "rsi_overbought_range": [70, 100],
-        "rsi_oversold_range": [0, 23],
+        "rsi_overbought": 90,
+        "rsi_oversold": 10,
+        "rsi_overbought_range": [90, 100],
+        "rsi_oversold_range": [0, 10],
         "adx": round(adx_value, 2),
         "adx_status": (
             "FORTE"
@@ -3000,10 +2947,10 @@ def _analyze_candles_legacy(candles: list[dict]) -> dict:
         "strategy_modules_call_count": sum(modules[name]["direction"] == "CALL" for name in active),
         "strategy_modules_put_count": sum(modules[name]["direction"] == "PUT" for name in active),
         "adx_dmi_is_global_gate": False,
-        "rsi_exhaustion_upper": 70,
-        "rsi_exhaustion_lower": 9,
+        "rsi_exhaustion_upper": 90,
+        "rsi_exhaustion_lower": 10,
         "kdj_direction_source": "J_SLOPE",
-        "entry_requires_rsi_j_alignment": True,
+        "entry_requires_rsi_j_alignment": False,
         "exhaustion_requires_directional_turn": True,
         "kdj_k_period": 9,
         "kdj_k_smoothing": 3,
@@ -3057,12 +3004,12 @@ def _analyze_candles_legacy(candles: list[dict]) -> dict:
         "trigger_precision_score": round(float(precision_score), 1),
         "trigger_precision_status": precision_status,
         "trigger_precision_weights": {
-            "rsi": 0.40, "kdj": 0.40, "moving_averages": 0.0, "candle_strength": 0.20
+            "rsi": 0.35, "kdj": 0.40, "moving_averages": 0.15, "candle_strength": 0.10
         },
         "trigger_precision_components": {
             "rsi": round(float(rsi_aux), 1),
             "kdj": round(float(kdj_aux), 1),
-            "moving_averages": 0.0,
+            "moving_averages": round(float(ema_aux), 1),
             "candle_strength": round(float(candle_aux), 1),
         },
         "trigger_precision_affects_direction": False,
@@ -3218,526 +3165,6 @@ def _rsi_kdj_flow_gate(indicators: dict) -> dict:
     }
 
 
-def _price_action_primary_gate(indicators: dict) -> dict:
-    """Identifica oportunidades por evidência combinada, sem exigir todos os filtros ao mesmo tempo.
-
-    Tendência/estrutura/price action definem contexto; fluxo, candles, momentum,
-    volume e zonas somam confirmação. Divergência forte continua sendo bloqueio.
-    Volume OHLC estimado nunca é apresentado como volume real.
-    """
-    trend = str(indicators.get("trend_direction", "NEUTRO")).upper()
-    structure = str(indicators.get("market_structure_direction", "NEUTRO")).upper()
-    price_action = str(indicators.get("price_action_direction", "NEUTRO")).upper()
-    pullback = bool(indicators.get("pullback_detected", False))
-    pullback_direction = str(indicators.get("pullback_direction", "NEUTRO")).upper()
-    flow_direction = str(indicators.get("flow_direction", "NEUTRO")).upper()
-    previous_direction = str(indicators.get("previous_candle_direction", "NEUTRO")).upper()
-    previous_strength = float(indicators.get("previous_candle_strength", 0.0) or 0.0)
-    previous_body = float(indicators.get("previous_candle_body_ratio", 0.0) or 0.0)
-    rsi_value = float(indicators.get("rsi", 50.0) or 50.0)
-    rsi_direction = str(indicators.get("rsi_direction", "FLAT")).upper()
-    kdj_j_direction = str(indicators.get("kdj_j_direction", "FLAT")).upper()
-    # RSI, KDJ e EMA são filtros de confirmação; nunca escolhem o gatilho principal.
-    ema_confirmation = str(indicators.get("ema_confirmation", "NEUTRO")).upper()
-    ema9_value = float(indicators.get("ema9", 0.0) or 0.0)
-    ema21_value = float(indicators.get("ema21", 0.0) or 0.0)
-    moving_averages_confirmed_call = bool(
-        ema_confirmation == "CALL" and ema9_value > ema21_value
-    )
-    moving_averages_confirmed_put = bool(
-        ema_confirmation == "PUT" and ema9_value < ema21_value
-    )
-    rsi_confirmed_call = bool(rsi_direction == "UP" and rsi_value < 65.0)
-    rsi_confirmed_put = bool(rsi_direction == "DOWN" and rsi_value > 28.0)
-
-    overbought_exhaustion = rsi_value >= 70.0
-    # Zona de aproximação: não abrir CALL quando o RSI já está chegando
-    # ao extremo superior (70). Aguarda o RSI aliviar antes de liberar compra.
-    rsi_near_overbought_exhaustion = rsi_value >= 65.0
-    # Espelho preventivo para PUT: aguarda o RSI aliviar quando está em/chegando
-    # à sobrevenda (limite 23; faixa de aproximação até 28).
-    rsi_near_oversold_exhaustion = rsi_value <= 28.0
-    exhaustion_reversal_put = bool(
-        overbought_exhaustion and rsi_direction == "DOWN" and kdj_j_direction == "DOWN"
-    )
-
-    price = float(indicators.get("current_price", 0.0) or 0.0)
-    atr = float(indicators.get("atr_value", 0.0) or 0.0)
-    swing_high = float(indicators.get("last_swing_high", 0.0) or 0.0)
-    swing_low = float(indicators.get("last_swing_low", 0.0) or 0.0)
-    level_tolerance = max(atr * 0.65, abs(price) * 0.0001)
-    near_resistance = bool(price > 0 and swing_high > 0 and abs(swing_high - price) <= level_tolerance)
-    near_support = bool(price > 0 and swing_low > 0 and abs(price - swing_low) <= level_tolerance)
-
-    market_flow = float(indicators.get("market_flow", 0.0) or 0.0)
-    candle_flow = float(indicators.get("candle_flow", 0.0) or 0.0)
-    volume_available = bool(indicators.get("flow_volume_available", False))
-    market_volume = float(indicators.get("market_volume_flow", 0.0) or 0.0)
-    candle_volume = float(indicators.get("candle_volume_flow", 0.0) or 0.0)
-    buyer_strength = float(indicators.get("buyer_strength_score", 0.0) or 0.0)
-    seller_strength = float(indicators.get("seller_strength_score", 0.0) or 0.0)
-    candle_pressure = (buyer_strength - seller_strength) / 100.0
-    candle_strength_direction = str(
-        indicators.get("candle_strength_direction", "NEUTRO")
-    ).upper()
-    candle_body_flow = float(indicators.get("candle_body_flow", 0.0) or 0.0)
-
-    k = float(indicators.get("kdj_k", 50.0) or 50.0)
-    d = float(indicators.get("kdj_d", 50.0) or 50.0)
-    j = float(indicators.get("kdj_j", 50.0) or 50.0)
-    kdj_j_previous = float(indicators.get("kdj_j_previous", j))
-    kdj_j_previous_previous = float(indicators.get("kdj_j_previous_previous", kdj_j_previous))
-    kdj_k_previous = float(indicators.get("kdj_k_previous", k))
-    kdj_d_previous = float(indicators.get("kdj_d_previous", d))
-    kdj_k_previous_previous = float(indicators.get("kdj_k_previous_previous", kdj_k_previous))
-    kdj_d_previous_previous = float(indicators.get("kdj_d_previous_previous", kdj_d_previous))
-    j_turning_up = bool(j > kdj_j_previous and kdj_j_previous <= kdj_j_previous_previous)
-    j_turning_down = bool(j < kdj_j_previous and kdj_j_previous >= kdj_j_previous_previous)
-
-    # Cruzamento confirmado do J através das duas linhas no mesmo candle fechado.
-    j_crossed_up_both = bool(
-        kdj_j_previous <= kdj_k_previous
-        and kdj_j_previous <= kdj_d_previous
-        and j > k
-        and j > d
-    )
-    j_crossed_down_both = bool(
-        kdj_j_previous >= kdj_k_previous
-        and kdj_j_previous >= kdj_d_previous
-        and j < k
-        and j < d
-    )
-    # Reversão CALL especial: RSI tocou 20 ou menos, o J cruzou K e D
-    # no candle fechado anterior, e este candle fechado confirma a alta.
-    # A ordem só pode ser enviada na vela seguinte a esta confirmação.
-    rsi_20_reached_before_current = bool(
-        indicators.get("rsi_20_reached_before_current", False)
-        or float(indicators.get("rsi_previous", 50.0) or 50.0) <= 20.0
-    )
-    j_crossed_up_both_previous_candle = bool(
-        kdj_j_previous_previous <= kdj_k_previous_previous
-        and kdj_j_previous_previous <= kdj_d_previous_previous
-        and kdj_j_previous > kdj_k_previous
-        and kdj_j_previous > kdj_d_previous
-        and j > k
-        and j > d
-    )
-    rsi20_kdj_call_wait_setup = bool(
-        rsi_20_reached_before_current and j_crossed_up_both_previous_candle
-    )
-    oversold_exhaustion = bool(rsi_value <= 23.0 and j <= -13.0)
-    exhaustion_reversal_call = bool(oversold_exhaustion)
-    # Gatilhos: exaustão conjunta, alinhamento completo ou virada direcional de J.
-    kdj_call_alignment = bool(j > k > d)
-    kdj_put_alignment = bool(d > k > j)
-    kdj_call_exhaustion = bool(rsi_value <= 23.0 and j <= -13.0)
-    kdj_call_turn = bool(j_turning_up and rsi_value > 31.0)
-    kdj_put_turn = bool(j_turning_down and rsi_value < 41.0)
-
-    # O cruzamento J acima/abaixo de K e D é um gatilho adicional de entrada.
-    # A força direcional da vela é validada separadamente antes de autorizar.
-    call_primary_setup = bool(
-        rsi20_kdj_call_wait_setup
-        or j_crossed_up_both or kdj_call_exhaustion or kdj_call_alignment or kdj_call_turn
-    )
-    put_primary_setup = bool(
-        j_crossed_down_both or kdj_put_alignment or kdj_put_turn
-    )
-    rsi_momentum = "CALL" if call_primary_setup else "PUT" if put_primary_setup else "NEUTRO"
-    kdj_momentum = "CALL" if call_primary_setup else "PUT" if put_primary_setup else "NEUTRO"
-    rsi_kdj_candidate = (
-        rsi_momentum if rsi_momentum == kdj_momentum and rsi_momentum in {"CALL", "PUT"}
-        else "NEUTRO"
-    )
-
-    side_details = {}
-    for side in ("CALL", "PUT"):
-        sign = 1.0 if side == "CALL" else -1.0
-        context_points = 0.0
-        confirmations = 0
-        evidence = []
-
-        if trend == side:
-            context_points += 1.35
-            evidence.append("TENDENCIA")
-        if structure == side:
-            context_points += 1.45
-            evidence.append("ESTRUTURA")
-        if price_action == side:
-            context_points += 1.10
-            evidence.append("PRICE_ACTION")
-
-        if flow_direction == side:
-            context_points += 0.65
-            confirmations += 1
-            evidence.append("DIRECAO_DO_FLUXO")
-        aligned_market_flow = sign * market_flow
-        aligned_candle_flow = sign * candle_flow
-        if aligned_market_flow >= 0.025:
-            context_points += 0.55
-            evidence.append("FLUXO_MERCADO")
-        if aligned_candle_flow >= 0.025:
-            context_points += 0.65
-            evidence.append("FLUXO_CANDLE")
-        flow_ok = (
-            flow_direction == side
-            and aligned_market_flow >= 0.025
-            and aligned_candle_flow >= 0.025
-        )
-        if flow_ok:
-            confirmations += 1
-
-        if previous_direction == side and previous_strength >= 18 and previous_body >= 0.05:
-            context_points += 0.85
-            confirmations += 1
-            evidence.append("CANDLE_ANTERIOR")
-        elif previous_direction == side and previous_strength >= 12:
-            context_points += 0.35
-            evidence.append("CANDLE_ANTERIOR_FRACO")
-
-        aligned_candle_pressure = sign * candle_pressure
-        if aligned_candle_pressure >= 0.08:
-            context_points += 0.75
-            confirmations += 1
-            evidence.append("PRESSAO_DOS_CANDLES")
-        elif aligned_candle_pressure >= 0.03:
-            context_points += 0.30
-            evidence.append("PRESSAO_LEVE")
-
-        if volume_available:
-            aligned_volume = max(sign * market_volume, sign * candle_volume)
-            if aligned_volume >= 0.025:
-                context_points += 0.80
-                confirmations += 1
-                evidence.append("VOLUME_REAL")
-            elif aligned_volume <= -0.08:
-                context_points -= 1.10
-                evidence.append("VOLUME_CONTRARIO")
-            volume_source = "REAL_VOLUME"
-        else:
-            # Estimativa OHLC complementa a leitura, mas não finge ser volume da corretora.
-            aligned_estimate = min(aligned_market_flow, aligned_candle_flow)
-            if aligned_estimate >= 0.025:
-                context_points += 0.45
-                confirmations += 1
-                evidence.append("FLUXO_OHLC_ESTIMADO")
-            volume_source = "OHLC_ESTIMATED"
-
-        if pullback and pullback_direction == side:
-            context_points += 0.75
-            confirmations += 1
-            evidence.append("RETESTE_RETRACAO")
-        if (side == "CALL" and near_support) or (side == "PUT" and near_resistance):
-            context_points += 0.55
-            evidence.append("ZONA_DE_NIVEL")
-
-        # RSI e KDJ lideram a hierarquia direcional, acima do Price Action.
-        if rsi_momentum == side:
-            context_points += 1.65
-            confirmations += 1
-            evidence.append("RSI_PRIORITARIO")
-        if kdj_momentum == side:
-            context_points += 1.85
-            confirmations += 1
-            evidence.append("KDJ_PRIORITARIO")
-        if rsi_momentum == side and kdj_momentum == side:
-            context_points += 0.45
-            confirmations += 1
-            evidence.append("RSI_KDJ_ALINHADOS")
-
-        exhaustion_reversal = (
-            (side == "PUT" and exhaustion_reversal_put)
-            or (side == "CALL" and exhaustion_reversal_call)
-        )
-        if (overbought_exhaustion and side == "CALL") or (oversold_exhaustion and side == "PUT"):
-            context_points -= 3.0
-            evidence.append("BLOQUEIO_EXTREMO_RSI")
-        elif (overbought_exhaustion or oversold_exhaustion) and not exhaustion_reversal:
-            context_points -= 0.75
-            evidence.append("AGUARDANDO_REVERSAO_RSI")
-        elif exhaustion_reversal:
-            context_points += 0.90
-            confirmations += 1
-            evidence.append("REVERSAO_RSI_KDJ_CONFIRMADA")
-
-        # Bloqueia somente oposição forte e simultânea, não divergência pequena/isolada.
-        strong_opposing_flow = (
-            aligned_market_flow <= -0.12 and aligned_candle_flow <= -0.12
-        )
-        if strong_opposing_flow:
-            context_points -= 2.0
-            evidence.append("FLUXO_FORTE_CONTRARIO")
-
-        side_details[side] = {
-            "score": round(context_points, 2),
-            "confirmations": confirmations,
-            "evidence": evidence,
-            "flow_ok": flow_ok,
-            "strong_opposing_flow": strong_opposing_flow,
-            "volume_source": volume_source,
-            "exhaustion_reversal": exhaustion_reversal,
-        }
-
-    call = side_details["CALL"]
-    put = side_details["PUT"]
-
-    # Se RSI+KDJ não formarem o gatilho principal, calcula uma segunda
-    # rota usando somente a confluência das demais estratégias.
-    def secondary_metrics(side):
-        data = side_details[side]
-        indicator_points = (
-            (1.65 if rsi_momentum == side else 0.0)
-            + (1.85 if kdj_momentum == side else 0.0)
-            + (0.45 if rsi_momentum == side and kdj_momentum == side else 0.0)
-        )
-        indicator_confirms = (
-            int(rsi_momentum == side)
-            + int(kdj_momentum == side)
-            + int(rsi_momentum == side and kdj_momentum == side)
-        )
-        secondary_score = data["score"] - indicator_points
-        secondary_confirms = max(0, data["confirmations"] - indicator_confirms)
-        secondary_context = sum(
-            int(value == side)
-            for value in (trend, structure, price_action, flow_direction, previous_direction)
-        )
-        secondary_context += int(sign_flow_pressure(side, candle_pressure) >= 0.03)
-        return secondary_score, secondary_confirms, secondary_context
-
-    def sign_flow_pressure(side, pressure):
-        return pressure if side == "CALL" else -pressure
-
-    secondary = {
-        side: secondary_metrics(side) for side in ("CALL", "PUT")
-    }
-    secondary_call, secondary_put = secondary["CALL"], secondary["PUT"]
-    secondary_margin = abs(secondary_call[0] - secondary_put[0])
-
-    # Gatilho principal vem exclusivamente da confluência das estratégias
-    # independentes (tendência, estrutura, price action, fluxo e candles).
-    # RSI/KDJ/EMAs entram depois, apenas para confirmar ou vetar a direção.
-    primary_trigger = False
-    selected = (
-        "CALL" if secondary_call[0] > secondary_put[0]
-        else "PUT" if secondary_put[0] > secondary_call[0]
-        else "NEUTRO"
-    )
-    selected_data = side_details.get(selected, {})
-    selected_score, selected_confirms, context_count = secondary.get(selected, (0.0, 0, 0))
-    score_margin = secondary_margin
-    required_score, required_confirms, required_context = 3.20, 2, 2
-    mode = "PRICE_ACTION_FLOW_STRUCTURE_PRIMARY"
-
-    crossover_strength_confirmed = bool(
-        (j_crossed_up_both
-         and buyer_strength >= 25
-         and buyer_strength >= seller_strength + 5
-         and (
-             candle_strength_direction == "CALL"
-             or candle_pressure >= 0.05
-             or candle_body_flow >= 0.08
-         ))
-        or
-        (j_crossed_down_both
-         and seller_strength >= 25
-         and seller_strength >= buyer_strength + 5
-         and (
-             candle_strength_direction == "PUT"
-             or candle_pressure <= -0.05
-             or candle_body_flow <= -0.08
-         ))
-    )
-
-    crossed_without_strength = bool(
-        (j_crossed_up_both and not (
-            buyer_strength >= 25 and buyer_strength >= seller_strength + 5
-            and (candle_strength_direction == "CALL" or candle_pressure >= 0.05 or candle_body_flow >= 0.08)
-        ))
-        or
-        (j_crossed_down_both and not (
-            seller_strength >= 25 and seller_strength >= buyer_strength + 5
-            and (candle_strength_direction == "PUT" or candle_pressure <= -0.05 or candle_body_flow <= -0.08)
-        ))
-    )
-
-    passed = bool(
-        selected in {"CALL", "PUT"}
-        and selected_score >= required_score
-        and score_margin >= 0.65
-        and context_count >= required_context
-        and selected_confirms >= required_confirms
-        and (
-            rsi_confirmed_call if selected == "CALL"
-            else rsi_confirmed_put if selected == "PUT"
-            else False
-        )
-        and (
-            (kdj_j_direction == "UP" and j > k and j > d)
-            if selected == "CALL"
-            else (kdj_j_direction == "DOWN" and j < k and j < d)
-            if selected == "PUT" else False
-        )
-        and (
-            moving_averages_confirmed_call if selected == "CALL"
-            else moving_averages_confirmed_put if selected == "PUT"
-            else False
-        )
-        and not selected_data.get("strong_opposing_flow")
-        # Bloqueio preventivo: KDJ em compra não autoriza CALL se RSI >= 65.
-        and not (selected == "CALL" and rsi_near_overbought_exhaustion)
-        and not (selected == "PUT" and rsi_near_oversold_exhaustion)
-        and not crossed_without_strength
-        and not ((overbought_exhaustion and selected == "CALL") or (oversold_exhaustion and selected == "PUT"))
-    )
-    direction = selected if passed else "NEUTRO"
-
-    if passed:
-        reason = "GATILHO_MULTI_ESTRATEGIA_CONFIRMADO_POR_RSI_KDJ_EMA"
-    elif selected in {"CALL", "PUT"} and not (
-        rsi_confirmed_call if selected == "CALL" else rsi_confirmed_put
-    ):
-        reason = "AGUARDANDO_CONFIRMACAO_DO_RSI"
-    elif selected in {"CALL", "PUT"} and not (
-        (kdj_j_direction == "UP" and j > k and j > d)
-        if selected == "CALL"
-        else (kdj_j_direction == "DOWN" and j < k and j < d)
-    ):
-        reason = "AGUARDANDO_CONFIRMACAO_DO_KDJ"
-    elif selected in {"CALL", "PUT"} and not (
-        moving_averages_confirmed_call if selected == "CALL"
-        else moving_averages_confirmed_put
-    ):
-        reason = "AGUARDANDO_CONFIRMACAO_DAS_MEDIAS_EMA_9_21"
-    elif selected == "CALL" and rsi_near_overbought_exhaustion:
-        reason = "AGUARDANDO_RSI_ALIVIAR_ZONA_DE_EXAUSTAO"
-    elif selected == "PUT" and rsi_near_oversold_exhaustion:
-        reason = "AGUARDANDO_RSI_ALIVIAR_ZONA_DE_SOBREVENDA"
-    elif crossed_without_strength:
-        reason = "CRUZAMENTO_J_K_D_SEM_FORCA_DIRECIONAL"
-    elif selected in {"CALL", "PUT"} and selected_data.get("strong_opposing_flow"):
-        reason = "BLOQUEADO_POR_FLUXO_FORTE_CONTRARIO"
-    elif not primary_trigger and selected in {"CALL", "PUT"} and selected_confirms < required_confirms:
-        reason = "FALLBACK_AGUARDANDO_DUAS_CONFIRMACOES_INDEPENDENTES"
-    elif not primary_trigger and selected in {"CALL", "PUT"} and context_count < required_context:
-        reason = "FALLBACK_AGUARDANDO_CONFLUENCIA_DE_CONTEXTO"
-    elif selected in {"CALL", "PUT"} and selected_score < required_score:
-        reason = "CONFLUENCIA_AINDA_FRACA"
-    elif selected in {"CALL", "PUT"} and score_margin < 0.65:
-        reason = "DIRECOES_EM_CONFLITO_SEM_VANTAGEM_CLARA"
-    else:
-        reason = "SEM_DIRECAO_PREDOMINANTE"
-
-    indicator_confirmation = bool(
-        (direction == "CALL" and (
-            (rsi_value <= 23 and j <= -13) or j > k > d
-            or (j_turning_up and rsi_value > 31)
-        ))
-        or (direction == "PUT" and (
-            d > k > j or (j_turning_down and rsi_value < 41)
-        ))
-    ) if direction != "NEUTRO" else False
-    flow_passed = bool(direction != "NEUTRO" and selected_data.get("flow_ok"))
-    volume_passed = bool(
-        direction != "NEUTRO"
-        and (
-            (volume_available and max(
-                (1.0 if direction == "CALL" else -1.0) * market_volume,
-                (1.0 if direction == "CALL" else -1.0) * candle_volume,
-            ) >= 0.025)
-            or (not volume_available and flow_passed)
-        )
-    )
-    return {
-        "passed": direction in {"CALL", "PUT"},
-        "direction": direction,
-        "candidate_direction": direction if direction != "NEUTRO" else selected,
-        "trigger_mode": mode,
-        "primary_rsi_kdj_aligned": False,
-        "rsi_kdj_used_as_confirmation_only": True,
-        "primary_trigger_source": "TREND_STRUCTURE_PRICE_ACTION_FLOW_CANDLES",
-        "fallback_used": False,
-        "fallback_score": round(selected_score, 2),
-        "fallback_confirmations": selected_confirms,
-        "fallback_context_count": context_count if mode == "MULTI_STRATEGY_FALLBACK" else 0,
-        "reason": reason,
-        "primary_basis": "MULTI_STRATEGY_WITH_RSI_KDJ_EMA_CONFIRMATIONS",
-        "trend_direction": trend,
-        "flow_direction": flow_direction,
-        "flow_passed": flow_passed,
-        "previous_candle_direction": previous_direction,
-        "previous_candle_strength": round(previous_strength, 1),
-        "previous_candle_passed": bool(direction != "NEUTRO" and previous_direction == direction),
-        "volume_available": volume_available,
-        "volume_source": selected_data.get("volume_source", "REAL_VOLUME" if volume_available else "OHLC_ESTIMATED"),
-        "volume_passed": volume_passed,
-        "pullback_detected": pullback,
-        "pullback_direction": pullback_direction,
-        "near_support": near_support,
-        "near_resistance": near_resistance,
-        "price_action_direction": price_action,
-        "market_structure_direction": structure,
-        "structure_confirmation": bool(direction != "NEUTRO" and structure == direction),
-        "rsi_kdj_confirmation": bool(
-            (rsi_confirmed_call and kdj_j_direction == "UP" and j > k and j > d)
-            if direction == "CALL"
-            else (rsi_confirmed_put and kdj_j_direction == "DOWN" and j < k and j < d)
-            if direction == "PUT" else False
-        ),
-        "rsi_confirmation_passed": bool(
-            rsi_confirmed_call if direction == "CALL"
-            else rsi_confirmed_put if direction == "PUT" else False
-        ),
-        "kdj_confirmation_passed": bool(
-            (kdj_j_direction == "UP" and j > k and j > d)
-            if direction == "CALL"
-            else (kdj_j_direction == "DOWN" and j < k and j < d)
-            if direction == "PUT" else False
-        ),
-        "moving_averages_confirmation_required": True,
-        "moving_averages_confirmation_passed": bool(
-            moving_averages_confirmed_call if direction == "CALL"
-            else moving_averages_confirmed_put if direction == "PUT"
-            else False
-        ),
-        "moving_averages_confirmation_direction": ema_confirmation,
-        "moving_averages_confirmation_rule": "EMA9_ABOVE_EMA21_AND_BOTH_RISING_FOR_CALL; EMA9_BELOW_EMA21_AND_BOTH_FALLING_FOR_PUT",
-        "rsi_overbought_exhaustion": overbought_exhaustion,
-        "rsi_near_overbought_exhaustion": rsi_near_overbought_exhaustion,
-        "rsi_call_waiting_exhaustion": bool(selected == "CALL" and rsi_near_overbought_exhaustion and not passed),
-        "rsi_near_oversold_exhaustion": rsi_near_oversold_exhaustion,
-        "rsi_put_waiting_exhaustion": bool(selected == "PUT" and rsi_near_oversold_exhaustion and not passed),
-        "rsi_oversold_exhaustion": oversold_exhaustion,
-        "kdj_j_crossed_up_both": bool(j_crossed_up_both),
-        "kdj_j_crossed_down_both": bool(j_crossed_down_both),
-        "rsi_20_reached_before_current": rsi_20_reached_before_current,
-        "kdj_j_crossed_up_both_previous_candle": j_crossed_up_both_previous_candle,
-        "rsi20_kdj_call_wait_setup": rsi20_kdj_call_wait_setup,
-        "rsi20_kdj_call_entry_timing": "ONE_CLOSED_CONFIRMATION_CANDLE_THEN_NEXT_CANDLE",
-        "kdj_crossover_strength_confirmed": crossover_strength_confirmed,
-        "kdj_crossover_entry_timing": "NEXT_CANDLE_AFTER_CLOSED_CROSS",
-        "exhaustion_priority": (
-            "REVERSAL_SELL_PRIORITY" if overbought_exhaustion else
-            "REVERSAL_BUY_PRIORITY" if oversold_exhaustion else "NORMAL"
-        ),
-        "exhaustion_reversal_confirmed": bool(selected_data.get("exhaustion_reversal")),
-        "rsi": round(rsi_value, 2),
-        "kdj_k": round(k, 2),
-        "kdj_d": round(d, 2),
-        "kdj_j": round(j, 2),
-        "ema_role": "CONFIRMATION_ONLY_NOT_A_TRIGGER",
-        "indicator_priority": ["TREND_STRUCTURE_PRICE_ACTION_FLOW_CANDLES", "RSI_CONFIRMATION", "KDJ_CONFIRMATION", "EMA9_21_CONFIRMATION", "SENTINELA"],
-        "directional_scores": {"CALL": call["score"], "PUT": put["score"]},
-        "directional_confirmations": {"CALL": call["confirmations"], "PUT": put["confirmations"]},
-        "directional_evidence": {"CALL": call["evidence"], "PUT": put["evidence"]},
-        "score_margin": round(score_margin, 2),
-        "context_count": context_count,
-        "minimum_score": 2.75,
-        "minimum_confirmations": 2,
-        "indicator_confirmation_rule": "RSI_DIRECTION_AND_KDJ_J_POSITION_AND_EMA9_21_DIRECTION_MUST_ALIGN",
-    }
-
-
-
 def _simultaneous_fusion(indicators: dict) -> dict:
     """Funde leituras paralelas em um único escore contínuo, sem votação."""
     def sign_direction(value: object) -> float:
@@ -3845,8 +3272,9 @@ def _simultaneous_fusion(indicators: dict) -> dict:
     score = float(np.clip(score, -1.0, 1.0))
     threshold = 0.16
     fusion_direction = "CALL" if score >= threshold else "PUT" if score <= -threshold else "NEUTRO"
-    trigger_gate = _price_action_primary_gate(indicators)
-    # Price action, fluxo, vela anterior, volume e contexto de nível formam o gatilho principal.
+    trigger_gate = _rsi_kdj_flow_gate(indicators)
+    # RSI/KDJ + vela/volume formam o gatilho obrigatório; a fusão permanece
+    # como contexto de confiança, sem impor um segundo voto direcional.
     direction = (
         trigger_gate.get("direction", "NEUTRO")
         if trigger_gate.get("passed")
@@ -3854,40 +3282,34 @@ def _simultaneous_fusion(indicators: dict) -> dict:
     )
 
     confidence = 0
-    # Médias móveis não participam da direção nem da confiança.
     ema_confirmation_bonus = 0
-    if direction in ("CALL", "PUT"):
-        previous_strength = float(trigger_gate.get("previous_candle_strength", 0.0) or 0.0)
-        flow_strength = float(indicators.get("flow_strength", 0.0) or 0.0)
-        directional_score = float(
-            (trigger_gate.get("directional_scores") or {}).get(direction, 0.0) or 0.0
+    if direction != "NEUTRO":
+        # EMA 9/21 e EMA50 só aumentam confiança quando alinhadas.
+        if sign_direction(indicators.get("ema_confirmation")) == sign_direction(direction):
+            ema_confirmation_bonus += 2
+        if sign_direction(indicators.get("ema50_direction")) == sign_direction(direction):
+            ema_confirmation_bonus += 1
+        gate = trigger_gate
+        aligned_strength = float(gate.get("aligned_candle_strength", 0.0) or 0.0)
+        sign = 1.0 if direction == "CALL" else -1.0
+        volume_strength = max(
+            sign * float(gate.get("market_volume_flow", 0.0) or 0.0),
+            sign * float(gate.get("candle_volume_flow", 0.0) or 0.0),
+            0.0,
         )
-        independent_confirmations = int(
-            (trigger_gate.get("directional_confirmations") or {}).get(direction, 0) or 0
-        )
-        # Confiança é um índice heurístico de confluência, não probabilidade de ganho.
         confidence = int(round(
-            48.0
-            + min(directional_score, 7.0) * 4.0
-            + min(independent_confirmations, 4) * 1.5
-            + min(previous_strength, 40.0) * 0.05
-            + min(flow_strength, 40.0) * 0.05
-        ))
-        if trigger_gate.get("rsi_kdj_confirmation"):
-            confidence += 5
-        if trigger_gate.get("structure_confirmation"):
-            confidence += 3
-        # Peso adicional relevante para reversões confirmadas em extremos RSI.
-        if trigger_gate.get("exhaustion_reversal_confirmed"):
-            confidence += 12
+            60.0 + 0.28 * aligned_strength + 15.0 * min(1.0, volume_strength)
+        )) + ema_confirmation_bonus
         if bool(indicators.get("volatility_too_low")):
-            confidence -= 3
+            confidence -= 4
         if bool(indicators.get("volatility_spike")):
-            confidence -= 5
+            confidence -= 6
+        if adx < 12:
+            confidence -= 4
         if bool(indicators.get("absorption_detected")):
             absorption_side = str(indicators.get("candle_strength_direction", "NEUTRO"))
             if absorption_side not in ("NEUTRO", direction):
-                confidence -= 4
+                confidence -= 5
         confidence = int(np.clip(confidence, 0, 90))
 
     active_modules = dict(indicators.get("strategy_modules") or {})
@@ -3932,8 +3354,8 @@ def analyze_candles(candles: list[dict]) -> dict:
     fusion = _simultaneous_fusion(indicators)
     direction = fusion["direction"]
     indicators.update({
-        "strategy_version": "V16_RSI14_KDJ933_PRIMARY_TRIGGER",
-        "primary_strategy": "RSI14_KDJ933_PRIMARY_WITH_MULTI_STRATEGY_FALLBACK",
+        "strategy_version": "V14_KDJ_9_3_3_EXHAUSTION_131_4_RSI_90_10",
+        "primary_strategy": "RSI_KDJ_DIRECTION_WITH_FLOW_CONFIRMATION",
         "fusion_model": "CONTINUOUS_NORMALIZED_MULTI_GROUP",
         "fusion_mode": "SIMULTANEOUS_NO_VOTING_NO_FIXED_GATE",
         "fusion_score": fusion["score"],
@@ -3943,15 +3365,6 @@ def analyze_candles(candles: list[dict]) -> dict:
         "fusion_active_modules": fusion["active_modules"],
         "fusion_adx_reliability": fusion["adx_reliability"],
         "fusion_reason": fusion["reason"],
-        "rsi_kdj_primary_trigger": fusion["trigger_gate"],
-        "rsi_exhaustion_priority": fusion["trigger_gate"].get("exhaustion_priority", "NORMAL"),
-        "rsi_exhaustion_reversal_confirmed": bool(fusion["trigger_gate"].get("exhaustion_reversal_confirmed")),
-        "rsi_exhaustion_priority_bonus": 12 if fusion["trigger_gate"].get("exhaustion_reversal_confirmed") else 0,
-        "rsi_kdj_primary_trigger_passed": bool(fusion["trigger_gate"].get("primary_rsi_kdj_aligned")),
-        "rsi_kdj_primary_trigger_reason": fusion["trigger_gate"].get("reason"),
-        "multi_strategy_fallback_used": bool(fusion["trigger_gate"].get("fallback_used")),
-        "entry_trigger_mode": fusion["trigger_gate"].get("trigger_mode", "RSI_KDJ_PRIMARY"),
-        # Campos antigos preservados para compatibilidade com a interface.
         "rsi_kdj_flow_gate": fusion["trigger_gate"],
         "rsi_kdj_flow_gate_passed": bool(fusion["trigger_gate"].get("passed")),
         "rsi_kdj_flow_gate_reason": fusion["trigger_gate"].get("reason"),
@@ -3960,20 +3373,20 @@ def analyze_candles(candles: list[dict]) -> dict:
         "entry_requires_candle_strength": True,
         "entry_requires_directional_volume": True,
         "entry_flow_fallback": "OHLC_ESTIMATED_WHEN_FEED_VOLUME_UNAVAILABLE",
-        "entry_requires_rsi_j_alignment": False,
-        "trigger_precision_mode": "RSI_KDJ_PRIMARY_TRIGGER",
-        "trigger_precision_blocks_entry": False,
+        "entry_requires_rsi_j_alignment": True,
+        "trigger_precision_mode": "MANDATORY_ENTRY_GATE",
+        "trigger_precision_blocks_entry": True,
         "fusion_direction_before_trigger_gate": fusion["fusion_direction"],
         "fusion_confidence_is_probability": False,
         "ema_confirmation_bonus": fusion["ema_confirmation_bonus"],
         "ema_confirmation_role": "NON_BLOCKING_CONFIDENCE_ONLY",
-        "strategy_modules_mode": "ADVISORY_DIAGNOSTICS_ONLY",
-        "strategy_modules_contribute_to_direction": False,
-        "strategy_modules_contribute_to_confidence": False,
+        "strategy_modules_mode": "SIMULTANEOUS_FUSION_INPUTS",
+        "strategy_modules_contribute_to_direction": True,
+        "strategy_modules_contribute_to_confidence": True,
         "strategy_modules_active": fusion["active_modules"],
         "entry_filter_passed": direction in ("CALL", "PUT"),
         "candidate_direction": direction,
-        "final_entry_confirmation": fusion["trigger_gate"].get("trigger_mode", "RSI_KDJ_PRIMARY") + "_CONFIRMED" if direction != "NEUTRO" else "WAIT_PRIMARY_OR_FALLBACK_CONFLUENCE",
+        "final_entry_confirmation": "FUSION_APPROVED" if direction != "NEUTRO" else "WAIT_RSI_KDJ_CANDLE_VOLUME",
         "final_entry_confirmation_passed": direction != "NEUTRO",
         "final_entry_confirmation_reason": (
             fusion["reason"] if direction != "NEUTRO"
@@ -3983,8 +3396,8 @@ def analyze_candles(candles: list[dict]) -> dict:
             [] if direction != "NEUTRO"
             else [fusion["trigger_gate"].get("reason", "FUSAO_SEM_DIRECAO_FORTE")]
         ),
-        "trigger_precision_affects_direction": False,
-        "trigger_precision_affects_confidence": False,
+        "trigger_precision_affects_direction": True,
+        "trigger_precision_affects_confidence": True,
         "trigger_precision_blocks_entry": False,
     })
 
