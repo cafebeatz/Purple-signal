@@ -1,6 +1,6 @@
 import math
 
-from strategy import _rsi_kdj_flow_gate, analyze_candles
+from strategy import _price_action_primary_gate, _rsi_kdj_flow_gate, analyze_candles
 
 
 def sample_candles(count: int = 120) -> list[dict]:
@@ -118,3 +118,56 @@ def test_gate_keeps_rsi_middle_band_neutral():
     assert gate["passed"] is False
     assert gate["direction"] == "NEUTRO"
     assert gate["reason"] == "AGUARDANDO_RSI_SAIR_DA_FAIXA_41_51"
+
+
+
+def test_weighted_price_action_gate_accepts_confluence_without_every_filter():
+    gate = _price_action_primary_gate({
+        "trend_direction": "CALL",
+        "market_structure_direction": "NEUTRO",
+        "price_action_direction": "CALL",
+        "flow_direction": "NEUTRO",
+        "market_flow": 0.08,
+        "candle_flow": 0.07,
+        "buyer_strength_score": 42,
+        "seller_strength_score": 20,
+        "previous_candle_direction": "NEUTRO",
+        "rsi": 58,
+        "rsi_direction": "UP",
+        "kdj_k": 72,
+        "kdj_d": 61,
+        "kdj_j": 78,
+        "kdj_j_direction": "UP",
+        "flow_volume_available": False,
+    })
+
+    assert gate["passed"] is True
+    assert gate["direction"] == "CALL"
+    assert gate["minimum_confirmations"] == 2
+    assert "FLUXO_OHLC_ESTIMADO" in gate["directional_evidence"]["CALL"]
+
+
+def test_weighted_price_action_gate_keeps_strong_opposing_flow_blocked():
+    gate = _price_action_primary_gate({
+        "trend_direction": "CALL",
+        "price_action_direction": "CALL",
+        "flow_direction": "PUT",
+        "market_flow": -0.20,
+        "candle_flow": -0.18,
+        "buyer_strength_score": 10,
+        "seller_strength_score": 45,
+        "previous_candle_direction": "CALL",
+        "previous_candle_strength": 30,
+        "previous_candle_body_ratio": 0.20,
+        "rsi": 55,
+        "rsi_direction": "UP",
+        "kdj_k": 70,
+        "kdj_d": 60,
+        "kdj_j": 75,
+        "kdj_j_direction": "UP",
+        "flow_volume_available": False,
+    })
+
+    assert gate["passed"] is False
+    assert gate["direction"] == "NEUTRO"
+    assert gate["reason"] == "BLOQUEADO_POR_FLUXO_FORTE_CONTRARIO"
