@@ -3080,7 +3080,7 @@ def _simultaneous_fusion(indicators: dict) -> dict:
 
     ema_component = sign_direction(indicators.get("ema_confirmation"))
     trend_component = sign_direction(indicators.get("trend_direction"))
-    trend = mean_available([ema_component, trend_component, dmi])
+    trend = mean_available([ema_component, trend_component])
 
     bos_name = str(indicators.get("bos_choch", "")).upper()
     bos_component = (
