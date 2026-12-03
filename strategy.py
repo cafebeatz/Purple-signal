@@ -3208,8 +3208,17 @@ def _simultaneous_fusion(indicators: dict) -> dict:
             ema_confirmation_bonus += 2
         if sign_direction(indicators.get("ema50_direction")) == sign_direction(direction):
             ema_confirmation_bonus += 1
-        directional_score = max(0.0, score if direction == "CALL" else -score)
-        confidence = int(round(50.0 + directional_score * 40.0)) + ema_confirmation_bonus
+        gate = trigger_gate
+        aligned_strength = float(gate.get("aligned_candle_strength", 0.0) or 0.0)
+        sign = 1.0 if direction == "CALL" else -1.0
+        volume_strength = max(
+            sign * float(gate.get("market_volume_flow", 0.0) or 0.0),
+            sign * float(gate.get("candle_volume_flow", 0.0) or 0.0),
+            0.0,
+        )
+        confidence = int(round(
+            60.0 + 0.28 * aligned_strength + 15.0 * min(1.0, volume_strength)
+        )) + ema_confirmation_bonus
         if bool(indicators.get("volatility_too_low")):
             confidence -= 4
         if bool(indicators.get("volatility_spike")):
@@ -3264,8 +3273,8 @@ def analyze_candles(candles: list[dict]) -> dict:
     fusion = _simultaneous_fusion(indicators)
     direction = fusion["direction"]
     indicators.update({
-        "strategy_version": "V11_SIMULTANEOUS_MULTI_STRATEGY_FUSION",
-        "primary_strategy": "SIMULTANEOUS_FEATURE_FUSION",
+        "strategy_version": "V12_RSI_KDJ_CANDLE_VOLUME_GATE",
+        "primary_strategy": "RSI_KDJ_DIRECTION_WITH_FLOW_CONFIRMATION",
         "fusion_model": "CONTINUOUS_NORMALIZED_MULTI_GROUP",
         "fusion_mode": "SIMULTANEOUS_NO_VOTING_NO_FIXED_GATE",
         "fusion_score": fusion["score"],
@@ -3278,6 +3287,13 @@ def analyze_candles(candles: list[dict]) -> dict:
         "rsi_kdj_flow_gate": fusion["trigger_gate"],
         "rsi_kdj_flow_gate_passed": bool(fusion["trigger_gate"].get("passed")),
         "rsi_kdj_flow_gate_reason": fusion["trigger_gate"].get("reason"),
+        "entry_requires_rsi_direction_confirmation": True,
+        "entry_requires_kdj_j_position": True,
+        "entry_requires_candle_strength": True,
+        "entry_requires_directional_volume": True,
+        "entry_requires_rsi_j_alignment": True,
+        "trigger_precision_mode": "MANDATORY_ENTRY_GATE",
+        "trigger_precision_blocks_entry": True,
         "fusion_direction_before_trigger_gate": fusion["fusion_direction"],
         "fusion_confidence_is_probability": False,
         "ema_confirmation_bonus": fusion["ema_confirmation_bonus"],
