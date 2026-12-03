@@ -51,7 +51,7 @@ def _patch_hosts(broker: str) -> None:
 
 
 def _open_assets(client, broker: str = "iqoption") -> tuple[list[str], dict[str, list[str]]]:
-    """Descobre ativos confirmados em Binary e Digital, conforme a versão estável."""
+    """Descobre ativos confirmados somente em Binary e Turbo."""
     modes: dict[str, set[str]] = {}
     rejected = 0
     data = client.get_all_init_v2() or {}
@@ -91,65 +91,6 @@ def _open_assets(client, broker: str = "iqoption") -> tuple[list[str], dict[str,
 
     binary_count = collect_catalog("binary")
     turbo_count = collect_catalog("turbo")
-
-    digital_count = 0
-    digital_open_now = 0
-    if broker == "iqoption":
-        try:
-            payload = client.get_digital_underlying_list_data()
-            if not isinstance(payload, dict):
-                logger.warning("IQ Option não retornou a lista Digital (payload vazio ou inválido).")
-                payload = {}
-            underlying_items = payload.get("underlying") or []
-            if not isinstance(underlying_items, (list, tuple)):
-                logger.warning("Formato inesperado na lista Digital: underlying não é uma lista.")
-                underlying_items = []
-
-            now = time.time()
-            for item in underlying_items:
-                if not isinstance(item, dict):
-                    rejected += 1
-                    continue
-
-                # A API pode fornecer o ticker em underlying ou name, conforme a versão.
-                candidate = str(item.get("underlying") or item.get("name") or "").strip()
-                if not candidate:
-                    rejected += 1
-                    continue
-                if item.get("is_enabled") is False or item.get("enabled") is False:
-                    continue
-                if item.get("is_suspended") is True:
-                    continue
-
-                # A lista Digital confirma a modalidade. A agenda só indica se
-                # está aberta agora; não deve apagar o ativo da descoberta.
-                schedule = item.get("schedule") or []
-                if isinstance(schedule, dict):
-                    schedule = list(schedule.values())
-                is_open_now = False
-                for window in schedule if isinstance(schedule, (list, tuple)) else []:
-                    if not isinstance(window, dict):
-                        continue
-                    try:
-                        opened = float(window.get("open") or 0)
-                        closed = float(window.get("close") or 0)
-                        # Algumas respostas/versões podem entregar milissegundos.
-                        if opened > 10_000_000_000:
-                            opened /= 1000.0
-                        if closed > 10_000_000_000:
-                            closed /= 1000.0
-                        if opened <= now < closed:
-                            is_open_now = True
-                            break
-                    except (TypeError, ValueError, AttributeError):
-                        continue
-
-                modes.setdefault(candidate, set()).add("digital")
-                digital_count += 1
-                if is_open_now:
-                    digital_open_now += 1
-        except Exception:
-            logger.exception("Falha ao consultar a lista de ativos Digital da IQ Option.")
 
     asset_modes = {name: sorted(values) for name, values in sorted(modes.items())}
     result = sorted(asset_modes)
@@ -250,7 +191,7 @@ def worker_main(conn, broker: str, email: str, password: str, account_type: str)
         active_asset_names = []
         active_asset_modes = {}
         try:
-            logger.info("Iniciando carregamento dos catálogos Binary + Turbo + Digital")
+            logger.info("Iniciando carregamento dos catálogos Binary + Turbo")
             info["assets"], active_asset_modes = _open_assets(client, broker)
             active_asset_names = list(info["assets"])
             info["asset_modes"] = active_asset_modes
@@ -268,7 +209,7 @@ def worker_main(conn, broker: str, email: str, password: str, account_type: str)
 
         if not info["assets"]:
             raise RuntimeError(
-                "Login realizado, mas a IQ Option não retornou ativos Binary ou Digital. "
+                "Login realizado, mas a IQ Option não retornou ativos Binary ou Turbo. "
                 "A sessão não será marcada como conectada sem uma lista válida."
             )
 
@@ -372,13 +313,13 @@ def worker_main(conn, broker: str, email: str, password: str, account_type: str)
                 if asset not in active_asset_names:
                     conn.send({"ok": False, "error": f"Ativo '{asset}' não está na lista ativa recebida da corretora."})
                     continue
-                if option_type not in {"binary", "turbo", "digital"}:
-                    conn.send({"ok": False, "error": f"Modalidade inválida: '{option_type}'. Use binary/turbo/digital."})
+                if option_type not in {"binary", "turbo"}:
+                    conn.send({"ok": False, "error": f"Modalidade inválida: '{option_type}'. Use binary/turbo."})
                     continue
                 if option_type not in active_asset_modes.get(asset, []):
                     conn.send({"ok": False, "error": f"Ativo '{asset}' não está confirmado na modalidade {option_type.upper()}."})
                     continue
-                if option_type in {"digital", "turbo"} and broker != "iqoption":
+                if option_type == "turbo" and broker != "iqoption":
                     conn.send({"ok": False, "error": f"A modalidade {option_type.upper()} está habilitada somente para IQ Option."})
                     continue
                 if action not in {"call", "put"}:
@@ -397,10 +338,7 @@ def worker_main(conn, broker: str, email: str, password: str, account_type: str)
                     conn.send({"ok": False, "error": "A API roteia expiração de 1 minuto como Turbo; Binary exige M5 ou M15."})
                     continue
                 try:
-                    if option_type == "digital":
-                        ok, order_id = client.buy_digital_spot(asset, amount, action, minutes)
-                    else:
-                        ok, order_id = client.buy(amount, asset, action, minutes)
+                    ok, order_id = client.buy(amount, asset, action, minutes)
                     elapsed = time.monotonic() - started
                     if ok and order_id not in (None, "", False):
                         logger.info("BUY aceito pela corretora ativo=%s order_id=%s tempo=%.2fs", asset, order_id, elapsed)
@@ -420,31 +358,15 @@ def worker_main(conn, broker: str, email: str, password: str, account_type: str)
                         "trace": traceback.format_exc()[-1200:],
                     })
             elif op == "check":
-                option_type = str(cmd.get("option_type") or "binary").strip().lower()
-                if option_type == "digital":
-                    order_state = client.get_async_order(int(cmd["order_id"])) or {}
-                    event = order_state.get("position-changed") or {}
-                    message = event.get("msg") or {}
-                    if str(message.get("status") or "").lower() != "closed":
-                        conn.send({"ok": True, "done": False})
-                    else:
-                        close_reason = str(message.get("close_reason") or "").lower()
-                        if close_reason == "expired":
-                            profit = float(message.get("close_profit") or 0) - float(message.get("invest") or 0)
-                        else:
-                            profit = float(message.get("pnl_realized") or 0)
-                        win = "win" if profit > 0 else ("loose" if profit < 0 else "equal")
-                        conn.send({"ok": True, "done": True, "win": win, "profit": round(profit, 2)})
+                closed = client.api.socket_option_closed.get(cmd["order_id"])
+                if not closed:
+                    conn.send({"ok": True, "done": False})
                 else:
-                    closed = client.api.socket_option_closed.get(cmd["order_id"])
-                    if not closed:
-                        conn.send({"ok": True, "done": False})
-                    else:
-                        m = closed["msg"]
-                        win = m.get("win")
-                        profit = 0.0 if win == "equal" else (
-                            -float(m.get("sum", 0)) if win == "loose" else float(m.get("win_amount", 0)) - float(m.get("sum", 0)))
-                        conn.send({"ok": True, "done": True, "win": win, "profit": round(profit, 2)})
+                    m = closed["msg"]
+                    win = m.get("win")
+                    profit = 0.0 if win == "equal" else (
+                        -float(m.get("sum", 0)) if win == "loose" else float(m.get("win_amount", 0)) - float(m.get("sum", 0)))
+                    conn.send({"ok": True, "done": True, "win": win, "profit": round(profit, 2)})
             else:
                 conn.send({"ok": False, "error": f"op desconhecida {op}"})
         except Exception as e:  # noqa: BLE001
