@@ -300,7 +300,7 @@ def _state(user_id: str) -> dict:
             "candles": {},
             "live_candles": {},
             "candle_fetch_ts": {},
-            "scan_progress": {"total": 0, "fetched": 0, "analyzed": 0, "remaining": 0, "errors": 0, "empty": 0, "broker_errors": 0, "not_active": 0, "missing": 0, "missing": 0},
+            "scan_progress": {"total": 0, "fetched": 0, "analyzed": 0, "remaining": 0, "errors": 0, "empty": 0, "broker_errors": 0, "not_active": 0, "missing": 0},
             "last_signal_candle": {},
             "message": "Aguardando início do scanner",
             "session_id": new_session_id(),
@@ -1224,7 +1224,14 @@ async def _process_delayed_entries(user_id: str, state: dict, session: BrokerSes
 
     for doc in waiting:
         asset = doc.get("asset")
-        candles = state.get("live_candles", {}).get(asset) or []
+        # Quando a vela em formação fecha, o scanner remove live_candles.
+        # Usar somente esse cache fazia a reavaliação parar antes de alcançar
+        # candles fechados, deixando sinais automáticos pendentes para sempre.
+        candles = (
+            state.get("live_candles", {}).get(asset)
+            or state.get("candles", {}).get(asset)
+            or []
+        )
         if len(candles) < 50:
             continue
 
@@ -1245,7 +1252,10 @@ async def _process_delayed_entries(user_id: str, state: dict, session: BrokerSes
             target_close_ts = int(doc.get("candle_ts") or signal_ts) + TIMEFRAME_SECONDS.get(
                 doc.get("timeframe", "M1"), TIMEFRAME_SECONDS["M1"]
             )
-        if state.get("auto_trade") and utc_now().timestamp() >= target_close_ts:
+        auto_close_reached = bool(
+            state.get("auto_trade") and utc_now().timestamp() >= target_close_ts
+        )
+        if auto_close_reached:
             closed_candles = state.get("candles", {}).get(asset) or []
             target_candle_ts = target_close_ts - TIMEFRAME_SECONDS.get(
                 doc.get("timeframe", "M1"), TIMEFRAME_SECONDS["M1"]
@@ -1294,7 +1304,10 @@ async def _process_delayed_entries(user_id: str, state: dict, session: BrokerSes
         )
         if not confirmed:
             review.update({
-                "status": "AGUARDANDO_CONFIRMACAO_FINAL",
+                "status": (
+                    "REPROVADO_APOS_FECHAMENTO"
+                    if auto_close_reached else "AGUARDANDO_CONFIRMACAO_FINAL"
+                ),
                 "last_checked_candle_ts": latest_ts,
                 "last_final_confirmation": final_status,
                 "last_final_confirmation_reason": indicators.get("final_entry_confirmation_reason"),
@@ -1305,9 +1318,19 @@ async def _process_delayed_entries(user_id: str, state: dict, session: BrokerSes
                 "opposing_momentum": opposing_momentum,
                 "last_three_candle_check": analysis.get("three_candle_check"),
             })
+            update_fields = {"entry_review": review}
+            if auto_close_reached:
+                # A vela já está fechada: uma reprovação é definitiva. Encerra
+                # este candidato para que o scanner possa priorizar outro ativo.
+                update_fields.update({
+                    "approval_status": "REAVALIACAO_REPROVADA",
+                    "result": "FALHA",
+                    "settled_at": iso_now(),
+                    "failure_reason": "CONFIRMACAO_FINAL_NAO_APROVADA",
+                })
             await db.signals.update_one(
                 {"id": doc["id"], "user_id": user_id, "approval_status": "AGUARDANDO_REAVALIACAO"},
-                {"$set": {"entry_review": review}},
+                {"$set": update_fields},
             )
             continue
 
