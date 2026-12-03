@@ -300,7 +300,7 @@ def _state(user_id: str) -> dict:
             "candles": {},
             "live_candles": {},
             "candle_fetch_ts": {},
-            "scan_progress": {"total": 0, "fetched": 0, "analyzed": 0, "remaining": 0, "errors": 0, "empty": 0, "broker_errors": 0, "not_active": 0, "missing": 0},
+            "scan_progress": {"total": 0, "fetched": 0, "analyzed": 0, "remaining": 0, "errors": 0, "empty": 0, "broker_errors": 0, "not_active": 0, "missing": 0, "missing": 0},
             "last_signal_candle": {},
             "message": "Aguardando início do scanner",
             "session_id": new_session_id(),
