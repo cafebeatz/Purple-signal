@@ -3013,6 +3013,77 @@ def _analyze_candles_legacy(candles: list[dict]) -> dict:
 
 
 
+def _rsi_kdj_flow_gate(indicators: dict) -> dict:
+    """RSI confirma a direção; J do KDJ posiciona; vela e volume validam."""
+    rsi_direction = str(indicators.get("rsi_direction", "FLAT")).upper()
+    j = float(indicators.get("kdj_j", 50.0) or 50.0)
+    k = float(indicators.get("kdj_k", 50.0) or 50.0)
+    d = float(indicators.get("kdj_d", 50.0) or 50.0)
+
+    call_kdj = j > k and j > d
+    put_kdj = j < k and j < d
+    candidate = (
+        "CALL" if rsi_direction == "UP" and call_kdj else
+        "PUT" if rsi_direction == "DOWN" and put_kdj else
+        "NEUTRO"
+    )
+
+    if candidate == "NEUTRO":
+        return {
+            "passed": False, "direction": "NEUTRO",
+            "reason": "AGUARDANDO_RSI_E_KDJ_ALINHADOS",
+            "rsi_direction": rsi_direction,
+            "kdj_j_above_k_d": bool(call_kdj),
+            "kdj_j_below_k_d": bool(put_kdj),
+            "candle_strength_passed": False,
+            "volume_passed": False,
+        }
+
+    aligned_key = "buyer_strength_score" if candidate == "CALL" else "seller_strength_score"
+    opposing_key = "seller_strength_score" if candidate == "CALL" else "buyer_strength_score"
+    aligned_strength = float(indicators.get(aligned_key, 0.0) or 0.0)
+    opposing_strength = float(indicators.get(opposing_key, 0.0) or 0.0)
+    candle_direction = str(indicators.get("candle_strength_direction", "NEUTRO")).upper()
+    candle_passed = bool(
+        candle_direction == candidate
+        and aligned_strength >= 35
+        and aligned_strength >= opposing_strength + 5
+    )
+
+    volume_available = bool(indicators.get("flow_volume_available", False))
+    sign = 1.0 if candidate == "CALL" else -1.0
+    market_volume = float(indicators.get("market_volume_flow", 0.0) or 0.0)
+    candle_volume = float(indicators.get("candle_volume_flow", 0.0) or 0.0)
+    volume_passed = bool(
+        volume_available
+        and max(sign * market_volume, sign * candle_volume) >= 0.05
+    )
+
+    passed = candle_passed and volume_passed
+    reason = (
+        "RSI_KDJ_VELA_VOLUME_CONFIRMADOS" if passed else
+        "AGUARDANDO_FORCA_DA_VELA" if not candle_passed else
+        "AGUARDANDO_VOLUME_DIRECIONAL"
+    )
+    return {
+        "passed": passed,
+        "direction": candidate if passed else "NEUTRO",
+        "candidate_direction": candidate,
+        "reason": reason,
+        "rsi_direction": rsi_direction,
+        "kdj_j_above_k_d": bool(call_kdj),
+        "kdj_j_below_k_d": bool(put_kdj),
+        "candle_strength_passed": candle_passed,
+        "candle_strength_direction": candle_direction,
+        "aligned_candle_strength": round(aligned_strength, 1),
+        "opposing_candle_strength": round(opposing_strength, 1),
+        "volume_passed": volume_passed,
+        "volume_available": volume_available,
+        "market_volume_flow": round(market_volume, 3),
+        "candle_volume_flow": round(candle_volume, 3),
+    }
+
+
 def _simultaneous_fusion(indicators: dict) -> dict:
     """Funde leituras paralelas em um único escore contínuo, sem votação."""
     def sign_direction(value: object) -> float:
@@ -3115,11 +3186,18 @@ def _simultaneous_fusion(indicators: dict) -> dict:
         "dmi_direction": dmi,
     }
 
-    # A direção é uma fusão contínua de características, não uma contagem de votos.
+    # A fusão produz o candidato; RSI/KDJ + força da vela/volume autorizam a direção final.
     score = float(sum(groups[name] * weights[name] for name in weights))
     score = float(np.clip(score, -1.0, 1.0))
     threshold = 0.16
-    direction = "CALL" if score >= threshold else "PUT" if score <= -threshold else "NEUTRO"
+    fusion_direction = "CALL" if score >= threshold else "PUT" if score <= -threshold else "NEUTRO"
+    trigger_gate = _rsi_kdj_flow_gate(indicators)
+    direction = (
+        fusion_direction
+        if fusion_direction == trigger_gate.get("direction")
+        and trigger_gate.get("passed")
+        else "NEUTRO"
+    )
 
     confidence = 0
     ema_confirmation_bonus = 0
@@ -3146,6 +3224,8 @@ def _simultaneous_fusion(indicators: dict) -> dict:
     module_names = [name for name, item in active_modules.items() if item.get("active")]
     return {
         "direction": direction,
+        "fusion_direction": fusion_direction,
+        "trigger_gate": trigger_gate,
         "confidence": confidence,
         "ema_confirmation_bonus": ema_confirmation_bonus,
         "score": round(score, 4),
@@ -3193,6 +3273,10 @@ def analyze_candles(candles: list[dict]) -> dict:
         "fusion_active_modules": fusion["active_modules"],
         "fusion_adx_reliability": fusion["adx_reliability"],
         "fusion_reason": fusion["reason"],
+        "rsi_kdj_flow_gate": fusion["trigger_gate"],
+        "rsi_kdj_flow_gate_passed": bool(fusion["trigger_gate"].get("passed")),
+        "rsi_kdj_flow_gate_reason": fusion["trigger_gate"].get("reason"),
+        "fusion_direction_before_trigger_gate": fusion["fusion_direction"],
         "fusion_confidence_is_probability": False,
         "ema_confirmation_bonus": fusion["ema_confirmation_bonus"],
         "ema_confirmation_role": "NON_BLOCKING_CONFIDENCE_ONLY",
@@ -3202,10 +3286,16 @@ def analyze_candles(candles: list[dict]) -> dict:
         "strategy_modules_active": fusion["active_modules"],
         "entry_filter_passed": direction in ("CALL", "PUT"),
         "candidate_direction": direction,
-        "final_entry_confirmation": "FUSION_APPROVED" if direction != "NEUTRO" else "NO_CONFLUENCE",
+        "final_entry_confirmation": "FUSION_APPROVED" if direction != "NEUTRO" else "WAIT_RSI_KDJ_CANDLE_VOLUME",
         "final_entry_confirmation_passed": direction != "NEUTRO",
-        "final_entry_confirmation_reason": fusion["reason"],
-        "entry_filter_reasons": [] if direction != "NEUTRO" else ["FUSAO_SEM_DIRECAO_FORTE"],
+        "final_entry_confirmation_reason": (
+            fusion["reason"] if direction != "NEUTRO"
+            else fusion["trigger_gate"].get("reason", fusion["reason"])
+        ),
+        "entry_filter_reasons": (
+            [] if direction != "NEUTRO"
+            else [fusion["trigger_gate"].get("reason", "FUSAO_SEM_DIRECAO_FORTE")]
+        ),
         "trigger_precision_affects_direction": True,
         "trigger_precision_affects_confidence": True,
         "trigger_precision_blocks_entry": False,
