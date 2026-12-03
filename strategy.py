@@ -1110,6 +1110,11 @@ def analyze_candles(candles: list[dict]) -> dict:
         "kdj_j": round(j_now, 2),
         "kdj_j_previous": round(float(j.iloc[ip]), 2),
         "kdj_j_previous_previous": round(float(j.iloc[i - 2]), 2),
+        "kdj_k_previous_previous": round(float(k.iloc[i - 2]), 2),
+        "kdj_d_previous_previous": round(float(d.iloc[i - 2]), 2),
+        "rsi_previous": round(rsi_previous, 2),
+        "rsi_before_previous": round(rsi_before_previous, 2),
+        "rsi_20_reached_before_current": rsi_20_reached_before_current,
         "kdj_k_previous": round(float(k.iloc[ip]), 2),
         "kdj_d_previous": round(float(d.iloc[ip]), 2),
         "kdj_direction": kdj_direction,
@@ -2109,6 +2114,12 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     )
     rsi_value = float(rsi14.iloc[i])
     rsi_previous = float(rsi14.iloc[ip])
+    rsi_before_previous = float(rsi14.iloc[i - 2])
+    # Guarda se o RSI tocou 20 ou menos antes do candle atual, para armar
+    # a reversão e aguardar o cruzamento KDJ sem exigir que o RSI permaneça em 20.
+    rsi_20_reached_before_current = bool(
+        float(rsi14.iloc[max(0, i - 7):i].min()) <= 20.0
+    )
     cog_value = float(cog_series.iloc[i])
     k_now, d_now, j_now = float(k.iloc[i]), float(d.iloc[i]), float(j.iloc[i])
     k_previous, d_previous = float(k.iloc[ip]), float(d.iloc[ip])
@@ -3266,6 +3277,8 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     kdj_j_previous_previous = float(indicators.get("kdj_j_previous_previous", kdj_j_previous))
     kdj_k_previous = float(indicators.get("kdj_k_previous", k))
     kdj_d_previous = float(indicators.get("kdj_d_previous", d))
+    kdj_k_previous_previous = float(indicators.get("kdj_k_previous_previous", kdj_k_previous))
+    kdj_d_previous_previous = float(indicators.get("kdj_d_previous_previous", kdj_d_previous))
     j_turning_up = bool(j > kdj_j_previous and kdj_j_previous <= kdj_j_previous_previous)
     j_turning_down = bool(j < kdj_j_previous and kdj_j_previous >= kdj_j_previous_previous)
 
@@ -3282,6 +3295,24 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         and j < k
         and j < d
     )
+    # Reversão CALL especial: RSI tocou 20 ou menos, o J cruzou K e D
+    # no candle fechado anterior, e este candle fechado confirma a alta.
+    # A ordem só pode ser enviada na vela seguinte a esta confirmação.
+    rsi_20_reached_before_current = bool(
+        indicators.get("rsi_20_reached_before_current", False)
+        or float(indicators.get("rsi_previous", 50.0) or 50.0) <= 20.0
+    )
+    j_crossed_up_both_previous_candle = bool(
+        kdj_j_previous_previous <= kdj_k_previous_previous
+        and kdj_j_previous_previous <= kdj_d_previous_previous
+        and kdj_j_previous > kdj_k_previous
+        and kdj_j_previous > kdj_d_previous
+        and j > k
+        and j > d
+    )
+    rsi20_kdj_call_wait_setup = bool(
+        rsi_20_reached_before_current and j_crossed_up_both_previous_candle
+    )
     oversold_exhaustion = bool(rsi_value <= 23.0 and j <= -13.0)
     exhaustion_reversal_call = bool(oversold_exhaustion)
     # Gatilhos: exaustão conjunta, alinhamento completo ou virada direcional de J.
@@ -3294,7 +3325,8 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     # O cruzamento J acima/abaixo de K e D é um gatilho adicional de entrada.
     # A força direcional da vela é validada separadamente antes de autorizar.
     call_primary_setup = bool(
-        j_crossed_up_both or kdj_call_exhaustion or kdj_call_alignment or kdj_call_turn
+        rsi20_kdj_call_wait_setup
+        or j_crossed_up_both or kdj_call_exhaustion or kdj_call_alignment or kdj_call_turn
     )
     put_primary_setup = bool(
         j_crossed_down_both or kdj_put_alignment or kdj_put_turn
@@ -3627,6 +3659,10 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         "rsi_oversold_exhaustion": oversold_exhaustion,
         "kdj_j_crossed_up_both": bool(j_crossed_up_both),
         "kdj_j_crossed_down_both": bool(j_crossed_down_both),
+        "rsi_20_reached_before_current": rsi_20_reached_before_current,
+        "kdj_j_crossed_up_both_previous_candle": j_crossed_up_both_previous_candle,
+        "rsi20_kdj_call_wait_setup": rsi20_kdj_call_wait_setup,
+        "rsi20_kdj_call_entry_timing": "ONE_CLOSED_CONFIRMATION_CANDLE_THEN_NEXT_CANDLE",
         "kdj_crossover_strength_confirmed": crossover_strength_confirmed,
         "kdj_crossover_entry_timing": "NEXT_CANDLE_AFTER_CLOSED_CROSS",
         "exhaustion_priority": (
