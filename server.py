@@ -1759,7 +1759,8 @@ async def _scan_loop(user_id: str) -> None:
             ]
             progress = {
                 "total": len(assets), "fetched": 0, "analyzed": 0,
-                "remaining": len(assets), "errors": 0,
+                "remaining": len(assets), "errors": 0, "empty": 0,
+                "broker_errors": 0, "not_active": 0,
             }
             state["scan_progress"] = dict(progress)
 
@@ -1792,13 +1793,27 @@ async def _scan_loop(user_id: str) -> None:
                 except Exception as batch_exc:  # noqa: BLE001
                     logger.warning("Falha no lote de candles: %s", batch_exc)
                     batch_data = {}
+                    batch_diagnostics = {"error": len(batch), "empty": 0, "not_active": 0, "details": []}
+                else:
+                    batch_diagnostics = getattr(session, "last_candle_diagnostics", {}) or {}
+                detail_by_asset = {
+                    str(detail.get("asset")): str(detail.get("status") or "error")
+                    for detail in batch_diagnostics.get("details", [])
+                }
                 fetched_at = utc_now().timestamp()
                 progress["fetched"] += len(batch)
 
                 for asset in batch:
                     incoming = batch_data.get(asset) or []
                     if not incoming:
-                        progress["errors"] += 1
+                        candle_status = detail_by_asset.get(asset, "empty")
+                        if candle_status == "not_active":
+                            progress["not_active"] += 1
+                        elif candle_status == "error":
+                            progress["errors"] += 1
+                            progress["broker_errors"] += 1
+                        else:
+                            progress["empty"] += 1
                         state.setdefault("live_candles", {}).pop(asset, None)
                     else:
                         fetch_times[asset] = fetched_at
