@@ -1784,6 +1784,7 @@ async def _scan_loop(user_id: str) -> None:
                     for asset in batch
                 }
                 request_count = max(counts.values(), default=5)
+                batch_failed = False
                 try:
                     batch_data = await get_candles_many(
                         session, batch, tf, count=request_count
@@ -1793,15 +1794,17 @@ async def _scan_loop(user_id: str) -> None:
                 except Exception as batch_exc:  # noqa: BLE001
                     logger.warning("Falha no lote de candles: %s", batch_exc)
                     batch_data = {}
+                    batch_failed = True
                     batch_diagnostics = {"error": len(batch), "empty": 0, "not_active": 0, "details": []}
-                    detail_by_asset = {str(asset): "error" for asset in batch}
                 else:
                     batch_diagnostics = getattr(session, "last_candle_diagnostics", {}) or {}
-                if "detail_by_asset" not in locals():
-                    detail_by_asset = {
+                detail_by_asset = (
+                    {str(asset): "error" for asset in batch}
+                    if batch_failed else {
                         str(detail.get("asset")): str(detail.get("status") or "error")
                         for detail in batch_diagnostics.get("details", [])
                     }
+                )
                 fetched_at = utc_now().timestamp()
                 progress["fetched"] += len(batch)
 
