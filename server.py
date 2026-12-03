@@ -302,7 +302,7 @@ def _state(user_id: str) -> dict:
             "candles": {},
             "live_candles": {},
             "candle_fetch_ts": {},
-            "scan_progress": {"total": 0, "fetched": 0, "analyzed": 0, "remaining": 0, "errors": 0, "empty": 0, "broker_errors": 0, "not_active": 0, "missing": 0},
+            "scan_progress": {"total": 0, "fetched": 0, "analyzed": 0, "remaining": 0, "errors": 0, "empty": 0, "broker_errors": 0, "not_active": 0, "missing": 0, "analysis_errors": 0},
             "last_signal_candle": {},
             "message": "Aguardando início do scanner",
             "session_id": new_session_id(),
@@ -1974,7 +1974,7 @@ async def _scan_loop(user_id: str) -> None:
             progress = {
                 "total": len(assets), "fetched": 0, "analyzed": 0,
                 "remaining": len(assets), "errors": 0, "empty": 0,
-                "broker_errors": 0, "not_active": 0,
+                "broker_errors": 0, "not_active": 0, "analysis_errors": 0,
             }
             state["scan_progress"] = dict(progress)
 
@@ -2095,7 +2095,6 @@ async def _scan_loop(user_id: str) -> None:
                     closed = candle_cache.get(asset, [])
                     if closed:
                         if asset in evaluation_errors:
-                            batch_diagnostics["analysis_errors"] += 0
                             error_reason = evaluation_errors[asset]
                             waiting_item = {
                                 "asset": asset,
