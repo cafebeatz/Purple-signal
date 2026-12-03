@@ -97,10 +97,8 @@ def _open_assets(client, broker: str = "iqoption") -> tuple[list[str], dict[str,
     open_count = sum("OTC" not in name.upper() for name in result)
     otc_count = len(result) - open_count
     logger.info(
-        "Ativos confirmados: total=%d, binary=%d, turbo=%d, digital_listados=%d, "
-        "digital_abertos_agora=%d, mercado_aberto=%d, otc=%d, entradas_rejeitadas=%d",
-        len(result), binary_count, turbo_count, digital_count, digital_open_now,
-        open_count, otc_count, rejected,
+        "Ativos confirmados: total=%d, binary=%d, turbo=%d, mercado_aberto=%d, otc=%d, entradas_rejeitadas=%d",
+        len(result), binary_count, turbo_count, open_count, otc_count, rejected,
     )
     return result, asset_modes
 
