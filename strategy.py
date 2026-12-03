@@ -671,7 +671,7 @@ def analyze_candles(candles: list[dict]) -> dict:
     )
     
     rsi_bull = rsi_value <= 23 or (rsi_value < 45 and cog_value > 0)
-    rsi_bear = rsi_value >= 81 or (rsi_value > 55 and cog_value < 0)
+    rsi_bear = rsi_value >= 70 or (rsi_value > 55 and cog_value < 0)
     adx_confirms = adx_value >= 16
 
     ma_bull = (
@@ -1128,14 +1128,14 @@ def analyze_candles(candles: list[dict]) -> dict:
         "exhaustion_oversold": bool(exhaustion_oversold),
         "rsi": round(rsi_value, 2),
         "rsi_status": (
-            "SOBRECOMPRA" if rsi_value >= 81 else
+            "SOBRECOMPRA" if rsi_value >= 70 else
             "SOBREVENDA" if rsi_value <= 23 else
             "COMPRA" if rsi_bull else
             "VENDA" if rsi_bear else
             "NEUTRO"
         ),
         "rsi_period": 14,
-        "rsi_overbought": 81,
+        "rsi_overbought": 70,
         "rsi_oversold": 23,
         "adx": round(adx_value, 2),
         "adx_status": (
@@ -2129,12 +2129,12 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     kdj_put_trigger = bool(kdj_put_alignment or (j_turning_down and rsi_value < 41))
     entry_call_trigger = kdj_call_trigger
     entry_put_trigger = kdj_put_trigger
-    rsi_overbought = rsi_value >= 81
+    rsi_overbought = rsi_value >= 70
     kdj_overbought = j_now >= 131
     recent_rsi_extremes = rsi14.tail(6)
     recent_j_extremes = j.tail(6)
     exhaustion_overbought = bool(
-        recent_rsi_extremes.max() >= 81 or recent_j_extremes.max() >= 131
+        recent_rsi_extremes.max() >= 70 or recent_j_extremes.max() >= 131
     )
     exhaustion_oversold = bool(
         recent_rsi_extremes.min() <= 23 and recent_j_extremes.min() <= -13
@@ -2766,7 +2766,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         "rsi": round(rsi_value, 2),
         "rsi_status": (
             "SOBRECOMPRA"
-            if rsi_value >= 81
+            if rsi_value >= 70
             else "SOBREVENDA"
             if rsi_value <= 23
             else "COMPRA"
@@ -2776,9 +2776,9 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
             else "NEUTRO"
         ),
         "rsi_period": 14,
-        "rsi_overbought": 81,
+        "rsi_overbought": 70,
         "rsi_oversold": 23,
-        "rsi_overbought_range": [81, 100],
+        "rsi_overbought_range": [70, 100],
         "rsi_oversold_range": [0, 23],
         "adx": round(adx_value, 2),
         "adx_status": (
@@ -2989,7 +2989,7 @@ def _analyze_candles_legacy(candles: list[dict]) -> dict:
         "strategy_modules_call_count": sum(modules[name]["direction"] == "CALL" for name in active),
         "strategy_modules_put_count": sum(modules[name]["direction"] == "PUT" for name in active),
         "adx_dmi_is_global_gate": False,
-        "rsi_exhaustion_upper": 81,
+        "rsi_exhaustion_upper": 70,
         "rsi_exhaustion_lower": 9,
         "kdj_direction_source": "J_SLOPE",
         "entry_requires_rsi_j_alignment": True,
@@ -3227,7 +3227,7 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     rsi_direction = str(indicators.get("rsi_direction", "FLAT")).upper()
     kdj_j_direction = str(indicators.get("kdj_j_direction", "FLAT")).upper()
 
-    overbought_exhaustion = rsi_value >= 81.0
+    overbought_exhaustion = rsi_value >= 70.0
     exhaustion_reversal_put = bool(
         overbought_exhaustion and rsi_direction == "DOWN" and kdj_j_direction == "DOWN"
     )
