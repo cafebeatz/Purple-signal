@@ -3036,14 +3036,17 @@ def _rsi_kdj_flow_gate(indicators: dict) -> dict:
     k_prev = float(indicators.get("kdj_k_previous", k) or k)
     d_prev = float(indicators.get("kdj_d_previous", d) or d)
 
-    rsi_call = rsi_value > 51.0
+    # RSI: acima de 41 habilita compra; abaixo de 41 habilita venda.
+    # KDJ: compra quando J e K estão acima de D; venda quando D e K
+    # estão acima de J. Cruzamentos isolados não substituem esse alinhamento.
+    rsi_call = rsi_value > 41.0
     rsi_put = rsi_value < 41.0
-    j_below_both = j < k and j < d
-    j_above_both = j > k and j > d
-    j_crossed_down = (j_prev >= k_prev and j < k) or (j_prev >= d_prev and j < d)
-    j_crossed_up = (j_prev <= k_prev and j > k) or (j_prev <= d_prev and j > d)
-    kdj_put = j_below_both or j_crossed_down
-    kdj_call = j_above_both or j_crossed_up
+    kdj_call = j > d and k > d
+    kdj_put = d > j and k > j
+    j_below_both = d > j and k > j
+    j_above_both = j > d and k > d
+    j_crossed_down = (j_prev >= d_prev and j < d) or (k_prev <= d_prev and k > d)
+    j_crossed_up = (j_prev <= d_prev and j > d) or (k_prev <= d_prev and k > d)
 
     candidate = (
         "CALL" if rsi_call and kdj_call else
@@ -3064,11 +3067,15 @@ def _rsi_kdj_flow_gate(indicators: dict) -> dict:
             "passed": False, "direction": "NEUTRO",
             "reason": reason,
             "rsi": round(rsi_value, 2),
-            "rsi_call_threshold": 51.0,
+            "rsi_call_threshold": 41.0,
             "rsi_put_threshold": 41.0,
             "rsi_confirmed_call": rsi_call,
             "rsi_confirmed_put": rsi_put,
-            "kdj_j_above_k_d": bool(j_above_both),
+            "kdj_j_and_k_above_d": bool(kdj_call),
+            "kdj_d_and_k_above_j": bool(kdj_put),
+            "kdj_j_and_k_above_d": bool(kdj_call),
+        "kdj_d_and_k_above_j": bool(kdj_put),
+        "kdj_j_above_k_d": bool(j_above_both),
             "kdj_j_below_k_d": bool(j_below_both),
             "kdj_j_crossed_up": bool(j_crossed_up),
             "kdj_j_crossed_down": bool(j_crossed_down),
