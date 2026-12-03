@@ -996,6 +996,29 @@ def analyze_candles(candles: list[dict]) -> dict:
             brain_score = min(97, brain_score + 2)
     confidence = int(brain_score) if direction != "NEUTRO" else 0
 
+    previous_row = df.iloc[-2]
+    previous_range = max(float(previous_row.high) - float(previous_row.low), 1e-12)
+    previous_body = float(previous_row.close) - float(previous_row.open)
+    previous_body_ratio = abs(previous_body) / previous_range
+    previous_direction = (
+        "CALL" if previous_body > 0 else "PUT" if previous_body < 0 else "NEUTRO"
+    )
+    previous_upper_wick = (
+        float(previous_row.high) - max(float(previous_row.open), float(previous_row.close))
+    ) / previous_range
+    previous_lower_wick = (
+        min(float(previous_row.open), float(previous_row.close)) - float(previous_row.low)
+    ) / previous_range
+    previous_rejection = (
+        previous_lower_wick - previous_upper_wick
+    ) * (1.0 if previous_direction == "CALL" else -1.0 if previous_direction == "PUT" else 0.0)
+    previous_candle_strength = int(np.clip(
+        previous_body_ratio * 75.0 + max(0.0, previous_rejection) * 25.0, 0, 100
+    ))
+    previous_volume = float(pd.to_numeric(
+        pd.Series([previous_row.get("volume", 0.0)]), errors="coerce"
+    ).fillna(0.0).iloc[0])
+
     indicators = {
         "strategy_version": "V5_WITHOUT_DIDI_INDEX",
         "price_action_pattern": advanced_structure["price_action_pattern"],
@@ -1017,6 +1040,13 @@ def analyze_candles(candles: list[dict]) -> dict:
         "smc_score_put": int(advanced_structure["smc_score_put"]),
         "smc_score": int(advanced_structure["smc_score"]),
         "smc_confluence": advanced_structure["smc_confluence"],
+        "current_price": round(price, 8),
+        "previous_candle_direction": previous_direction,
+        "previous_candle_strength": previous_candle_strength,
+        "previous_candle_body_ratio": round(previous_body_ratio, 3),
+        "previous_candle_volume": round(previous_volume, 3),
+        "previous_candle_upper_wick_ratio": round(previous_upper_wick, 3),
+        "previous_candle_lower_wick_ratio": round(previous_lower_wick, 3),
         "flow_direction": flow_direction,
         "flow_pressure": round(flow, 3),
         "flow_strength": flow_strength,
@@ -3004,12 +3034,12 @@ def _analyze_candles_legacy(candles: list[dict]) -> dict:
         "trigger_precision_score": round(float(precision_score), 1),
         "trigger_precision_status": precision_status,
         "trigger_precision_weights": {
-            "rsi": 0.35, "kdj": 0.40, "moving_averages": 0.15, "candle_strength": 0.10
+            "rsi": 0.40, "kdj": 0.40, "moving_averages": 0.0, "candle_strength": 0.20
         },
         "trigger_precision_components": {
             "rsi": round(float(rsi_aux), 1),
             "kdj": round(float(kdj_aux), 1),
-            "moving_averages": round(float(ema_aux), 1),
+            "moving_averages": 0.0,
             "candle_strength": round(float(candle_aux), 1),
         },
         "trigger_precision_affects_direction": False,
@@ -3165,6 +3195,123 @@ def _rsi_kdj_flow_gate(indicators: dict) -> dict:
     }
 
 
+def _price_action_primary_gate(indicators: dict) -> dict:
+    """Gatilho principal por price action, fluxo, candle anterior, volume e contexto de retração."""
+    trend = str(indicators.get("trend_direction", "NEUTRO")).upper()
+    structure = str(indicators.get("market_structure_direction", "NEUTRO")).upper()
+    price_action = str(indicators.get("price_action_direction", "NEUTRO")).upper()
+    pullback = bool(indicators.get("pullback_detected", False))
+    pullback_direction = str(indicators.get("pullback_direction", "NEUTRO")).upper()
+    flow_direction = str(indicators.get("flow_direction", "NEUTRO")).upper()
+    previous_direction = str(indicators.get("previous_candle_direction", "NEUTRO")).upper()
+    previous_strength = float(indicators.get("previous_candle_strength", 0.0) or 0.0)
+    previous_body = float(indicators.get("previous_candle_body_ratio", 0.0) or 0.0)
+
+    price = float(indicators.get("current_price", 0.0) or 0.0)
+    atr = float(indicators.get("atr_value", 0.0) or 0.0)
+    swing_high = float(indicators.get("last_swing_high", 0.0) or 0.0)
+    swing_low = float(indicators.get("last_swing_low", 0.0) or 0.0)
+    level_tolerance = max(atr * 0.65, abs(price) * 0.0001)
+    near_resistance = bool(
+        price > 0 and swing_high > 0 and abs(swing_high - price) <= level_tolerance
+    )
+    near_support = bool(
+        price > 0 and swing_low > 0 and abs(price - swing_low) <= level_tolerance
+    )
+
+    market_flow = float(indicators.get("market_flow", 0.0) or 0.0)
+    candle_flow = float(indicators.get("candle_flow", 0.0) or 0.0)
+    volume_available = bool(indicators.get("flow_volume_available", False))
+    market_volume = float(indicators.get("market_volume_flow", 0.0) or 0.0)
+    candle_volume = float(indicators.get("candle_volume_flow", 0.0) or 0.0)
+
+    # A tendência e a estrutura definem o lado; fluxo e candle anterior precisam confirmar.
+    candidates = []
+    for side in ("CALL", "PUT"):
+        sign = 1.0 if side == "CALL" else -1.0
+        trend_ok = trend == side or (trend == "NEUTRO" and structure == side)
+        flow_ok = (
+            flow_direction == side
+            and sign * market_flow >= 0.05
+            and sign * candle_flow >= 0.05
+        )
+        previous_candle_ok = bool(
+            previous_direction == side and previous_strength >= 25 and previous_body >= 0.08
+        )
+        if volume_available:
+            volume_ok = max(sign * market_volume, sign * candle_volume) >= 0.03
+            volume_source = "REAL_VOLUME"
+        else:
+            # Sem volume fornecido pela corretora, só usamos estimativa OHLC identificada como tal.
+            volume_ok = flow_ok
+            volume_source = "OHLC_ESTIMATED"
+        retracement_context = bool(
+            (pullback and pullback_direction == side)
+            or (side == "CALL" and near_support)
+            or (side == "PUT" and near_resistance)
+            or price_action == side
+            or structure == side
+        )
+        if trend_ok and flow_ok and previous_candle_ok and volume_ok and retracement_context:
+            candidates.append(side)
+
+    direction = candidates[0] if len(candidates) == 1 else "NEUTRO"
+    if direction == "NEUTRO":
+        if trend not in ("CALL", "PUT") and structure not in ("CALL", "PUT"):
+            reason = "AGUARDANDO_TENDENCIA_E_ESTRUTURA_PRICE_ACTION"
+        elif not any(
+            flow_direction == side
+            and (1.0 if side == "CALL" else -1.0) * market_flow >= 0.05
+            and (1.0 if side == "CALL" else -1.0) * candle_flow >= 0.05
+            for side in ("CALL", "PUT")
+        ):
+            reason = "AGUARDANDO_FLUXO_DIRECIONAL"
+        elif previous_strength < 25 or previous_direction not in ("CALL", "PUT"):
+            reason = "AGUARDANDO_FORCA_DA_VELA_ANTERIOR"
+        else:
+            reason = "AGUARDANDO_RETESTE_RETRACAO_OU_CONTEXTO_DE_NIVEL"
+    else:
+        reason = "PRICE_ACTION_FLUXO_VELA_ANTERIOR_VOLUME_E_RETESTE_CONFIRMADOS"
+
+    rsi_value = float(indicators.get("rsi", 50.0) or 50.0)
+    k = float(indicators.get("kdj_k", 50.0) or 50.0)
+    d = float(indicators.get("kdj_d", 50.0) or 50.0)
+    j = float(indicators.get("kdj_j", 50.0) or 50.0)
+    indicator_confirmation = bool(
+        (direction == "CALL" and rsi_value > 41 and j > d and k > d)
+        or (direction == "PUT" and rsi_value < 41 and d > j and k > j)
+    ) if direction != "NEUTRO" else False
+
+    return {
+        "passed": direction in ("CALL", "PUT"),
+        "direction": direction,
+        "candidate_direction": direction,
+        "reason": reason,
+        "primary_basis": "PRICE_ACTION_FLOW_PREVIOUS_CANDLE_VOLUME_SUPPORT_RESISTANCE",
+        "trend_direction": trend,
+        "flow_direction": flow_direction,
+        "flow_passed": bool(direction != "NEUTRO"),
+        "previous_candle_direction": previous_direction,
+        "previous_candle_strength": round(previous_strength, 1),
+        "previous_candle_passed": bool(direction != "NEUTRO"),
+        "volume_available": volume_available,
+        "volume_source": volume_source if direction != "NEUTRO" else ("REAL_VOLUME" if volume_available else "OHLC_ESTIMATED"),
+        "volume_passed": bool(direction != "NEUTRO"),
+        "pullback_detected": pullback,
+        "pullback_direction": pullback_direction,
+        "near_support": near_support,
+        "near_resistance": near_resistance,
+        "price_action_direction": price_action,
+        "market_structure_direction": structure,
+        "rsi_kdj_confirmation": indicator_confirmation,
+        "rsi": round(rsi_value, 2),
+        "kdj_k": round(k, 2),
+        "kdj_d": round(d, 2),
+        "kdj_j": round(j, 2),
+        "ema_role": "CONTEXT_ONLY_NOT_A_TRIGGER",
+    }
+
+
 def _simultaneous_fusion(indicators: dict) -> dict:
     """Funde leituras paralelas em um único escore contínuo, sem votação."""
     def sign_direction(value: object) -> float:
@@ -3272,7 +3419,7 @@ def _simultaneous_fusion(indicators: dict) -> dict:
     score = float(np.clip(score, -1.0, 1.0))
     threshold = 0.16
     fusion_direction = "CALL" if score >= threshold else "PUT" if score <= -threshold else "NEUTRO"
-    trigger_gate = _rsi_kdj_flow_gate(indicators)
+    trigger_gate = _price_action_primary_gate(indicators)
     # RSI/KDJ + vela/volume formam o gatilho obrigatório; a fusão permanece
     # como contexto de confiança, sem impor um segundo voto direcional.
     direction = (
@@ -3282,13 +3429,8 @@ def _simultaneous_fusion(indicators: dict) -> dict:
     )
 
     confidence = 0
+    # Médias móveis permanecem apenas como contexto visual; não pontuam nem influenciam a entrada.
     ema_confirmation_bonus = 0
-    if direction != "NEUTRO":
-        # EMA 9/21 e EMA50 só aumentam confiança quando alinhadas.
-        if sign_direction(indicators.get("ema_confirmation")) == sign_direction(direction):
-            ema_confirmation_bonus += 2
-        if sign_direction(indicators.get("ema50_direction")) == sign_direction(direction):
-            ema_confirmation_bonus += 1
         gate = trigger_gate
         aligned_strength = float(gate.get("aligned_candle_strength", 0.0) or 0.0)
         sign = 1.0 if direction == "CALL" else -1.0
@@ -3355,7 +3497,7 @@ def analyze_candles(candles: list[dict]) -> dict:
     direction = fusion["direction"]
     indicators.update({
         "strategy_version": "V14_KDJ_9_3_3_EXHAUSTION_131_4_RSI_90_10",
-        "primary_strategy": "RSI_KDJ_DIRECTION_WITH_FLOW_CONFIRMATION",
+        "primary_strategy": "PRICE_ACTION_FLOW_CANDLE_VOLUME_SUPPORT_RESISTANCE",
         "fusion_model": "CONTINUOUS_NORMALIZED_MULTI_GROUP",
         "fusion_mode": "SIMULTANEOUS_NO_VOTING_NO_FIXED_GATE",
         "fusion_score": fusion["score"],
@@ -3368,14 +3510,14 @@ def analyze_candles(candles: list[dict]) -> dict:
         "rsi_kdj_flow_gate": fusion["trigger_gate"],
         "rsi_kdj_flow_gate_passed": bool(fusion["trigger_gate"].get("passed")),
         "rsi_kdj_flow_gate_reason": fusion["trigger_gate"].get("reason"),
-        "entry_requires_rsi_direction_confirmation": True,
-        "entry_requires_kdj_j_position": True,
+        "entry_requires_rsi_direction_confirmation": False,
+        "entry_requires_kdj_j_position": False,
         "entry_requires_candle_strength": True,
         "entry_requires_directional_volume": True,
         "entry_flow_fallback": "OHLC_ESTIMATED_WHEN_FEED_VOLUME_UNAVAILABLE",
-        "entry_requires_rsi_j_alignment": True,
-        "trigger_precision_mode": "MANDATORY_ENTRY_GATE",
-        "trigger_precision_blocks_entry": True,
+        "entry_requires_rsi_j_alignment": False,
+        "trigger_precision_mode": "SECONDARY_CONFIRMATION_ONLY",
+        "trigger_precision_blocks_entry": False,
         "fusion_direction_before_trigger_gate": fusion["fusion_direction"],
         "fusion_confidence_is_probability": False,
         "ema_confirmation_bonus": fusion["ema_confirmation_bonus"],
@@ -3386,7 +3528,7 @@ def analyze_candles(candles: list[dict]) -> dict:
         "strategy_modules_active": fusion["active_modules"],
         "entry_filter_passed": direction in ("CALL", "PUT"),
         "candidate_direction": direction,
-        "final_entry_confirmation": "FUSION_APPROVED" if direction != "NEUTRO" else "WAIT_RSI_KDJ_CANDLE_VOLUME",
+        "final_entry_confirmation": "PRICE_ACTION_APPROVED" if direction != "NEUTRO" else "WAIT_PRICE_ACTION_FLOW_CANDLE_VOLUME",
         "final_entry_confirmation_passed": direction != "NEUTRO",
         "final_entry_confirmation_reason": (
             fusion["reason"] if direction != "NEUTRO"
@@ -3396,8 +3538,8 @@ def analyze_candles(candles: list[dict]) -> dict:
             [] if direction != "NEUTRO"
             else [fusion["trigger_gate"].get("reason", "FUSAO_SEM_DIRECAO_FORTE")]
         ),
-        "trigger_precision_affects_direction": True,
-        "trigger_precision_affects_confidence": True,
+        "trigger_precision_affects_direction": False,
+        "trigger_precision_affects_confidence": False,
         "trigger_precision_blocks_entry": False,
     })
 
