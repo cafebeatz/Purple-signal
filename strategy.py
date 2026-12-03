@@ -1,6 +1,6 @@
 """Purple Signal — estratégia consolidada v5 (Modificada).
 
-Base: RSI 14, KDJ 21, Centro de Gravidade, Estocástico Dual, ADX/DMI, fluxo e estrutura de mercado. Didi Index removido. """
+Base: RSI 14, KDJ 21, Centro de Gravidade, Estocástico Dual, fluxo e estrutura de mercado. Didi Index removido. """
 from __future__ import annotations
 
 from typing import Literal
@@ -241,31 +241,6 @@ def _pullback_analysis(
     return result
 
 
-def _adx(high: pd.Series, low: pd.Series, close: pd.Series, period: int = 14):
-    up = high.diff()
-    down = -low.diff()
-    plus_dm = up.where((up > down) & (up > 0), 0.0)
-    minus_dm = down.where((down > up) & (down > 0), 0.0)
-    tr = pd.concat(
-        [
-            high - low,
-            (high - close.shift()).abs(),
-            (low - close.shift()).abs(),
-        ],
-        axis=1,
-    ).max(axis=1)
-
-    atr = tr.ewm(alpha=1 / period, adjust=False, min_periods=period).mean()
-    plus_sm = plus_dm.ewm(alpha=1 / period, adjust=False, min_periods=period).mean()
-    minus_sm = minus_dm.ewm(alpha=1 / period, adjust=False, min_periods=period).mean()
-    plus_di = (100 * plus_sm / atr.replace(0, np.nan)).fillna(0)
-    minus_di = (100 * minus_sm / atr.replace(0, np.nan)).fillna(0)
-    dx = (
-        100 * (plus_di - minus_di).abs()
-        / (plus_di + minus_di).replace(0, np.nan)
-    ).fillna(0)
-    adx = dx.ewm(alpha=1 / period, adjust=False, min_periods=period).mean().fillna(0)
-    return adx, plus_di, minus_di, atr
 
 
 def _flow_diagnostics(
@@ -590,7 +565,6 @@ def analyze_candles(candles: list[dict]) -> dict:
     k, d, j = kdj_custom(high, low, close, period=9, d_period=3)
     fast_stoch, slow_stoch = dual_stochastic(df, fast_p=5, slow_p=21)
     
-    _, plus_di_series, minus_di_series, _ = _adx(high, low, close, period=14)
 
     i, ip = len(df) - 1, len(df) - 2
     price = float(close.iloc[i])
@@ -603,7 +577,6 @@ def analyze_candles(candles: list[dict]) -> dict:
     k_now, d_now, j_now = float(k.iloc[i]), float(d.iloc[i]), float(j.iloc[i])
     fast_stoch_val, slow_stoch_val = float(fast_stoch.iloc[i]), float(slow_stoch.iloc[i])
     
-    dp, dm = float(plus_di_series.iloc[i]), float(minus_di_series.iloc[i])
 
     flow_data = _flow_components(df)
     trend_data = _trend_component(close, atr_value)
@@ -653,26 +626,14 @@ def analyze_candles(candles: list[dict]) -> dict:
         abs(ma9_value - ma9_previous) / atr_value if atr_value > 0 else 0.0
     )
     
-    adx_series, _, _, _ = _adx(high, low, close, 14)
-    adx_value = float(adx_series.iloc[i])
-    sideways = bool(adx_value < 16)
-
     atr_reference = atr.tail(50).dropna()
     atr_median = float(atr_reference.median()) if len(atr_reference) else 0.0
     atr_ratio = atr_value / atr_median if atr_median > 0 else 1.0
     volatility_too_low = bool(atr_median > 0 and atr_ratio < 0.35)
     volatility_spike = bool(atr_median > 0 and atr_ratio > 2.50)
 
-    trend_strength = (
-        "FORTE" if adx_value >= 25 else
-        "MODERADA" if adx_value >= 20 else
-        "FRACA" if adx_value >= 16 else
-        "LATERAL"
-    )
-    
     rsi_bull = rsi_value <= 23 or (rsi_value < 45 and cog_value > 0)
     rsi_bear = rsi_value >= 70 or (rsi_value > 55 and cog_value < 0)
-    adx_confirms = adx_value >= 16
 
     ma_bull = (
         ma9_value > ma21_value
@@ -692,11 +653,11 @@ def analyze_candles(candles: list[dict]) -> dict:
 
     confirms_for = {
         "CALL": [
-            rsi_bull, adx_confirms,
+            rsi_bull,
             kdj_bull, ma_bull, ema50_bull,
         ],
         "PUT": [
-            rsi_bear, adx_confirms,
+            rsi_bear,
             kdj_bear, ma_bear, ema50_bear,
         ],
     }
@@ -847,11 +808,6 @@ def analyze_candles(candles: list[dict]) -> dict:
             + min(20, flow_strength // 3)
             + min(25, confirm_count * 5)
         )
-        brain_score += (
-            10 if adx_value >= 25 else
-            5 if adx_value >= 20 else
-            0
-        )
         brain_score += structure_bonus
         if market_structure["direction"] == direction:
             brain_score += 5
@@ -892,9 +848,6 @@ def analyze_candles(candles: list[dict]) -> dict:
         if volatility_spike:
             entry_filter_reasons.append("PICO_DE_VOLATILIDADE")
 
-        if adx_value < 12:
-            entry_filter_reasons.append("MERCADO_SEM_FORCA_MINIMA")
-
         if signal_mode == "MEAN_REVERSION":
             if trend_direction != direction:
                 entry_context_warnings.append("REVERSAO_CONTRA_TENDENCIA")
@@ -916,13 +869,9 @@ def analyze_candles(candles: list[dict]) -> dict:
                 brain_score -= 3
                 entry_context_warnings.append("FLUXO_SEM_MAIORIA_DIRECIONAL")
 
-        if sideways:
-            brain_score -= 8
-            entry_context_warnings.append("ADX_EM_FAIXA_LATERAL")
-
         brain_score = max(0, min(97, brain_score))
-        minimum_score = 58 if sideways else 52
-        minimum_confirms = 3 if sideways else 2
+        minimum_score = 52
+        minimum_confirms = 2
         if confirm_count < minimum_confirms:
             entry_filter_reasons.append("CONFIRMACOES_INSUFICIENTES_PARA_ADX")
         if brain_score < minimum_score:
@@ -1069,7 +1018,6 @@ def analyze_candles(candles: list[dict]) -> dict:
         "direction_bearish_votes": int(direction_bearish_votes),
         "direction_vote_count": int(len(direction_votes)),
         "direction_strength": int(direction_strength),
-        "trend_strength": trend_strength,
         "market_structure": market_structure["structure"],
         "market_structure_direction": market_structure["direction"],
         "structure_higher_high": market_structure["higher_high"],
@@ -1083,7 +1031,6 @@ def analyze_candles(candles: list[dict]) -> dict:
         "pullback_direction": pullback_data["direction"],
         "pullback_zone": pullback_data["zone"],
         "pullback_strength": int(pullback_data["strength"]),
-        "sideways_market": sideways,
         "atr_value": round(atr_value, 8),
         "atr_median_50": round(atr_median, 8),
         "atr_relative_ratio": round(atr_ratio, 3),
@@ -1137,14 +1084,6 @@ def analyze_candles(candles: list[dict]) -> dict:
         "rsi_period": 14,
         "rsi_overbought": 70,
         "rsi_oversold": 23,
-        "adx": round(adx_value, 2),
-        "adx_status": (
-            "FORTE" if adx_value >= 25 else
-            "MODERADO" if adx_value >= 20 else
-            "FRACO"
-        ),
-        "di_plus": round(dp, 2),
-        "di_minus": round(dm, 2),
         "entry_confirmations": int(confirm_count),
         "brain_score": int(brain_score),
         "signal_mode": signal_mode if direction != "NEUTRO" else "NONE",
@@ -1472,32 +1411,6 @@ def _pullback_analysis(
     return result
 
 
-def _adx(high: pd.Series, low: pd.Series, close: pd.Series, period: int = 14):
-    up = high.diff()
-    down = -low.diff()
-    plus_dm = up.where((up > down) & (up > 0), 0.0)
-    minus_dm = down.where((down > up) & (down > 0), 0.0)
-
-    atr = wilder_atr(high, low, close, period)
-    plus_sm = (
-        plus_dm.ewm(alpha=1 / period, adjust=False, min_periods=period).mean()
-    )
-    minus_sm = (
-        minus_dm.ewm(alpha=1 / period, adjust=False, min_periods=period).mean()
-    )
-    plus_di = (100 * plus_sm / atr.replace(0, np.nan)).fillna(0)
-    minus_di = (100 * minus_sm / atr.replace(0, np.nan)).fillna(0)
-    dx = (
-        100
-        * (plus_di - minus_di).abs()
-        / (plus_di + minus_di).replace(0, np.nan)
-    ).fillna(0)
-    adx = (
-        dx.ewm(alpha=1 / period, adjust=False, min_periods=period)
-        .mean()
-        .fillna(0)
-    )
-    return adx, plus_di, minus_di, atr
 
 
 def _flow_diagnostics(
@@ -2092,9 +2005,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     k, d, j = kdj_custom(high, low, close, period=9, d_period=3)
     fast_stoch, slow_stoch = dual_stochastic(df, fast_p=5, slow_p=21)
 
-    adx_series, plus_di_series, minus_di_series, atr_series = _adx(
-        high, low, close, 14
-    )
+    atr_series = wilder_atr(high, low, close, 14)
 
     i, ip = len(df) - 1, len(df) - 2
     price = float(close.iloc[i])
@@ -2143,7 +2054,6 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         slow_stoch.iloc[i]
     )
 
-    dp, dm = float(plus_di_series.iloc[i]), float(minus_di_series.iloc[i])
 
     flow_data = _flow_components(df)
     trend_data = _trend_component(close, atr_value)
@@ -2199,29 +2109,15 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         abs(ma9_value - ma9_previous) / atr_value if atr_value > 0 else 0.0
     )
 
-    adx_value = float(adx_series.iloc[i])
-    sideways = bool(adx_value < 16)
-
     atr_reference = atr_series.tail(50).dropna()
     atr_median = float(atr_reference.median()) if len(atr_reference) else 0.0
     atr_ratio = atr_value / atr_median if atr_median > 0 else 1.0
     volatility_too_low = bool(atr_median > 0 and atr_ratio < 0.35)
     volatility_spike = bool(atr_median > 0 and atr_ratio > 2.50)
 
-    trend_strength = (
-        "FORTE"
-        if adx_value >= 25
-        else "MODERADA"
-        if adx_value >= 20
-        else "FRACA"
-        if adx_value >= 16
-        else "LATERAL"
-    )
-
     # RSI confirma direção pela inclinação; extremos são tratados como exaustão.
     rsi_bull = rsi_rising
     rsi_bear = rsi_falling
-    adx_confirms = adx_value >= 16
 
     ma9_previous_bar = float(ma9.iloc[ip])
     ma21_previous_bar = float(ma21.iloc[ip])
@@ -2263,8 +2159,8 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
 
     # EMAs ficam fora da contagem de gatilhos; serão usadas só na confirmação.
     confirms_for = {
-        "CALL": [rsi_bull, adx_confirms, kdj_bull],
-        "PUT": [rsi_bear, adx_confirms, kdj_bear],
+        "CALL": [rsi_bull, kdj_bull],
+        "PUT": [rsi_bear, kdj_bear],
     }
     confirm_count = (
         sum(bool(x) for x in confirms_for[direction])
@@ -2518,19 +2414,10 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         ):
             brain_score -= 5
 
-        # ADX e volatilidade qualificam a confiança, sem anular a direção.
-        brain_score += (
-            6 if adx_value >= 25 else
-            3 if adx_value >= 20 else
-            1 if adx_value >= 12 else
-            -4
-        )
         if volatility_too_low:
             brain_score -= 3
         if volatility_spike:
             brain_score -= 5
-        if sideways:
-            brain_score -= 4
 
         # Corpo e sombras do candle entram como evidência direcional.
         candle_balance = (
@@ -2586,9 +2473,6 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
             entry_context_warnings.append("VOLATILIDADE_BAIXA_PONTUADA")
         if volatility_spike:
             entry_context_warnings.append("PICO_DE_VOLATILIDADE_PONTUADO")
-        if adx_value < 12:
-            entry_context_warnings.append("ADX_FRACO_PONTUADO")
-
         if signal_mode == "MEAN_REVERSION":
             if trend_direction != direction:
                 entry_context_warnings.append("REVERSAO_CONTRA_TENDENCIA")
@@ -2780,16 +2664,6 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         "rsi_oversold": 23,
         "rsi_overbought_range": [70, 100],
         "rsi_oversold_range": [0, 23],
-        "adx": round(adx_value, 2),
-        "adx_status": (
-            "FORTE"
-            if adx_value >= 25
-            else "MODERADO"
-            if adx_value >= 20
-            else "FRACO"
-        ),
-        "di_plus": round(dp, 2),
-        "di_minus": round(dm, 2),
         "entry_confirmations": int(confirm_count),
         "brain_score": int(brain_score),
         "signal_mode": signal_mode if direction != "NEUTRO" else "NONE",
@@ -2846,7 +2720,6 @@ def _independent_strategy_modules(df: pd.DataFrame) -> dict:
         "order_block_fvg": dict(neutral),
         "bos": dict(neutral),
         "ema_9_21": dict(neutral),
-        "adx_dmi": dict(neutral),
     }
     if len(df) < 50:
         return modules
@@ -2855,7 +2728,7 @@ def _independent_strategy_modules(df: pd.DataFrame) -> dict:
     rsi_series = rsi(close, 14)
     k_series, d_series, j_series = kdj_custom(high, low, close, 9, d_period=3)
     ema9_series, ema21_series = ema(close, 9), ema(close, 21)
-    adx_series, plus_di, minus_di, atr_series = _adx(high, low, close, 14)
+    atr_series = wilder_atr(high, low, close, 14)
     atr_value = float(atr_series.iloc[-1]) if pd.notna(atr_series.iloc[-1]) else 0.0
     structure = _advanced_structure_v5(df, atr_value)
 
@@ -2943,17 +2816,6 @@ def _independent_strategy_modules(df: pd.DataFrame) -> dict:
         "alignment": "9>21" if ema_side == "CALL" else "9<21" if ema_side == "PUT" else "MIXED",
     }
 
-    adx_now = float(adx_series.iloc[-1]) if pd.notna(adx_series.iloc[-1]) else 0.0
-    plus_now = float(plus_di.iloc[-1]) if pd.notna(plus_di.iloc[-1]) else 0.0
-    minus_now = float(minus_di.iloc[-1]) if pd.notna(minus_di.iloc[-1]) else 0.0
-    adx_side = "CALL" if adx_now >= 20 and plus_now > minus_now else (
-        "PUT" if adx_now >= 20 and minus_now > plus_now else "NEUTRO"
-    )
-    modules["adx_dmi"] = {
-        "direction": adx_side, "active": adx_side != "NEUTRO",
-        "adx": round(adx_now, 2), "di_plus": round(plus_now, 2),
-        "di_minus": round(minus_now, 2), "strength_threshold": 20,
-    }
     return modules
 
 
@@ -3601,16 +3463,6 @@ def _simultaneous_fusion(indicators: dict) -> dict:
         -1.0, 1.0
     ))
 
-    adx = float(indicators.get("adx", 0.0) or 0.0)
-    plus_di = float(indicators.get("di_plus", indicators.get("plus_di", 0.0)) or 0.0)
-    minus_di = float(indicators.get("di_minus", indicators.get("minus_di", 0.0)) or 0.0)
-    dmi_component = (
-        float(np.clip((plus_di - minus_di) / max(plus_di + minus_di, 1.0), -1.0, 1.0))
-        if plus_di or minus_di else 0.0
-    )
-    adx_reliability = float(np.clip(adx / 25.0, 0.25, 1.0))
-    dmi = dmi_component * adx_reliability
-
     trend_component = sign_direction(indicators.get("trend_direction"))
     trend = trend_component
 
@@ -3658,7 +3510,6 @@ def _simultaneous_fusion(indicators: dict) -> dict:
         "liquidity_sweep_ob_fvg": 0.13,
         "flow_and_candle_pressure": 0.14,
         "pullback_fibonacci_reversal": 0.09,
-        "dmi_direction": 0.05,
     }
     groups = {
         "momentum_rsi_kdj": momentum,
@@ -3667,11 +3518,10 @@ def _simultaneous_fusion(indicators: dict) -> dict:
         "liquidity_sweep_ob_fvg": liquidity,
         "flow_and_candle_pressure": flow,
         "pullback_fibonacci_reversal": pullback,
-        "dmi_direction": dmi,
     }
 
     # A fusão produz o candidato; RSI/KDJ + força da vela/volume autorizam a direção final.
-    score = float(sum(groups[name] * weights[name] for name in weights))
+    score = float(sum(groups[name] * weights[name] for name in weights) / sum(weights.values()))
     score = float(np.clip(score, -1.0, 1.0))
     threshold = 0.16
     fusion_direction = "CALL" if score >= threshold else "PUT" if score <= -threshold else "NEUTRO"
