@@ -680,9 +680,12 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
       const asset=getAsset(x),dir=String(x.direction||x.action||x.signal||'').toUpperCase();
       const conf=x.confidence??x.confidence_pct??x.score;
       const price=x.price??x.close;
+      const ind=x.indicators||{};
+      const diagnostic=String(ind.price_action_primary_gate_reason||ind.final_entry_confirmation_reason||x.reason||'').replaceAll('_',' ').slice(0,110);
       return `<button type="button" data-index="${i}" class="row-hover w-full text-left rounded-xl border border-slate-700/70 p-3">
         <div class="flex justify-between gap-2"><strong class="text-sm">${escapeHtml(asset)}</strong><span class="text-xs ${directionClass(dir)}">${escapeHtml(directionLabel(dir))}</span></div>
         <div class="flex justify-between mt-2 text-xs muted"><span>Confiança: ${conf==null?'—':escapeHtml(conf)+'%'}</span><span>${price==null?'':escapeHtml(fmt(price,5))}</span></div>
+        ${diagnostic?`<div class="mt-2 text-[10px] muted leading-snug">${escapeHtml(diagnostic)}</div>`:''}
       </button>`;
     }).join('');
     $('scanner-list').querySelectorAll('button[data-index]').forEach(b=>b.addEventListener('click',()=>{
