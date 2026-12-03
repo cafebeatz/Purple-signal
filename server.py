@@ -593,9 +593,7 @@ def _analyze_last_three_closed(candles: list[dict]) -> dict:
         indicators.get("final_entry_confirmation", "NO_CANDIDATE")
     ).upper()
     final_passed = bool(indicators.get("final_entry_confirmation_passed"))
-    final_approved = final_status in {
-        "APPROVED", "CONFIRMED_AFTER_OPPOSING_FORCE"
-    }
+    final_approved = final_status in {"APPROVED", "CONFIRMED_AFTER_OPPOSING_FORCE", "FUSION_APPROVED"}
 
     # Os módulos paralelos são consultivos. A confirmação direcional considera
     # a leitura das velas, mas não exige que três janelas de análise concordem.
@@ -1291,7 +1289,7 @@ async def _process_delayed_entries(user_id: str, state: dict, session: BrokerSes
             bool(analysis.get("ready"))
             and chosen_direction in {"CALL", "PUT"}
             and final_passed
-            and final_status in {"APPROVED", "CONFIRMED_AFTER_OPPOSING_FORCE"}
+            and final_status in {"APPROVED", "CONFIRMED_AFTER_OPPOSING_FORCE", "FUSION_APPROVED"}
             and not opposing_momentum
         )
         if not confirmed:
@@ -1427,7 +1425,7 @@ async def _prepare_manual_entries(user_id: str, state: dict, session: BrokerSess
             and direction == expected_direction
             and direction in {"CALL", "PUT"}
             and final_passed
-            and final_status in {"APPROVED", "CONFIRMED_AFTER_OPPOSING_FORCE"}
+            and final_status in {"APPROVED", "CONFIRMED_AFTER_OPPOSING_FORCE", "FUSION_APPROVED"}
         )
 
         current = doc.get("entry_preparation") or {}
@@ -1890,7 +1888,7 @@ async def _scan_loop(user_id: str) -> None:
                                 and direction in {"CALL", "PUT"}
                                 and bool(candle_confirmation.get("confirmation_passed"))
                                 and final_passed
-                                and final_status in {"APPROVED", "CONFIRMED_AFTER_OPPOSING_FORCE"}
+                                and final_status in {"APPROVED", "CONFIRMED_AFTER_OPPOSING_FORCE", "FUSION_APPROVED"}
                                 and not opposing_momentum
                             )
                             item = {
