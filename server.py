@@ -681,6 +681,15 @@ def _evaluate_asset_once(candles: list[dict]) -> tuple[dict, dict]:
     return scan_quality, analysis
 
 
+def _evaluate_asset_guarded(asset: str, candles: list[dict]) -> tuple[tuple[dict, dict] | None, str | None]:
+    """Isola falhas de análise: um ativo com dados problemáticos não interrompe o lote."""
+    try:
+        return _evaluate_asset_once(candles), None
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("Falha isolada na análise do ativo %s", asset)
+        return None, f"{type(exc).__name__}: {str(exc)[:180]}"
+
+
 def _signal_doc(
     user_id: str,
     best: dict,
@@ -2055,18 +2064,27 @@ async def _scan_loop(user_id: str) -> None:
                         else:
                             state.setdefault("live_candles", {}).pop(asset, None)
 
-                # Analisa os candles em paralelo, sem acessar o worker da corretora.
+                # Analisa cada ativo isoladamente: uma exceção não cancela as demais análises.
                 evaluable_assets = [asset for asset in batch if candle_cache.get(asset)]
                 evaluation_results = await asyncio.gather(*(
-                    asyncio.to_thread(_evaluate_asset_once, candle_cache[asset])
+                    asyncio.to_thread(_evaluate_asset_guarded, asset, candle_cache[asset])
                     for asset in evaluable_assets
                 ))
-                evaluations = dict(zip(evaluable_assets, evaluation_results))
+                evaluations = {}
+                evaluation_errors = {}
+                for asset, (evaluation, error) in zip(evaluable_assets, evaluation_results):
+                    if error:
+                        evaluation_errors[asset] = error
+                        progress["errors"] = int(progress.get("errors", 0)) + 1
+                        progress["analysis_errors"] = int(progress.get("analysis_errors", 0)) + 1
+                    elif evaluation is not None:
+                        evaluations[asset] = evaluation
 
                 # A montagem do ranking e o estado compartilhado continuam no loop principal.
                 batch_diagnostics = {
                     "candles_missing": 0,
                     "insufficient_history": 0,
+                    "analysis_errors": len(evaluation_errors),
                     "neutral": 0,
                     "candidate": 0,
                     "confirmed": 0,
@@ -2076,6 +2094,39 @@ async def _scan_loop(user_id: str) -> None:
                 for asset in batch:
                     closed = candle_cache.get(asset, [])
                     if closed:
+                        if asset in evaluation_errors:
+                            batch_diagnostics["analysis_errors"] += 0
+                            error_reason = evaluation_errors[asset]
+                            waiting_item = {
+                                "asset": asset,
+                                "timeframe": tf,
+                                "market_type": market_type_for_asset(asset),
+                                "market_label": ("Criptomoeda" if is_crypto_asset(asset) else ("OTC" if market_type_for_asset(asset) == "otc" else "Mercado Aberto")),
+                                "candle_ts": int(closed[-1].get("ts", 0)) if closed else 0,
+                                "candle_close_at": 0,
+                                "signal_ready": False,
+                                "entry_confirmed": False,
+                                "execution_available": False,
+                                "candidate_stage": "ERRO_ANALISE",
+                                "status": "ERRO_ANALISE",
+                                "direction": "NEUTRO",
+                                "candidate_direction": "NEUTRO",
+                                "confidence": 0,
+                                "ready": False,
+                                "reason": f"Falha isolada na análise: {error_reason}",
+                                "scanner_score": 0,
+                                "scanner_snapshot": {"qualified": False, "score": 0, "reason": "ERRO_ANALISE", "source": "OHLCV_ESTIMADO"},
+                                "indicators": {},
+                            }
+                            for option_type in (_m1_operable_modes(session, asset) or _m1_confirmed_modes(session, asset)):
+                                executable = option_type in _m1_operable_modes(session, asset)
+                                ranking_results.append({
+                                    **waiting_item,
+                                    "option_type": option_type,
+                                    "execution_available": executable,
+                                    "execution_block_reason": "" if executable else "Ativo analisado, mas sem modalidade compatível para execução M1.",
+                                })
+                            continue
                         scan_quality, analysis = evaluations[asset]
                         # Uma única avaliação integrada aplica os critérios do scanner
                         # e da estratégia ao mesmo histórico M1 fechado. A nota do scanner
