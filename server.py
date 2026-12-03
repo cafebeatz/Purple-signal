@@ -1425,7 +1425,7 @@ async def _prepare_manual_entries(user_id: str, state: dict, session: BrokerSess
             and direction == expected_direction
             and direction in {"CALL", "PUT"}
             and final_passed
-            and final_status in {"APPROVED", "CONFIRMED_AFTER_OPPOSING_FORCE", "FUSION_APPROVED"}
+            and final_status in {"APPROVED", "CONFIRMED_AFTER_OPPOSING_FORCE", "FUSION_APPROVED", "PRICE_ACTION_APPROVED"}
         )
 
         current = doc.get("entry_preparation") or {}
@@ -1860,6 +1860,15 @@ async def _scan_loop(user_id: str) -> None:
                 evaluations = dict(zip(evaluable_assets, evaluation_results))
 
                 # A montagem do ranking e o estado compartilhado continuam no loop principal.
+                batch_diagnostics = {
+                    "candles_missing": 0,
+                    "insufficient_history": 0,
+                    "neutral": 0,
+                    "candidate": 0,
+                    "confirmed": 0,
+                    "confirmation_pending": 0,
+                }
+                neutral_reasons: dict[str, int] = {}
                 for asset in batch:
                     closed = candle_cache.get(asset, [])
                     if closed:
@@ -1867,8 +1876,8 @@ async def _scan_loop(user_id: str) -> None:
                         # Uma única avaliação integrada aplica os critérios do scanner
                         # e da estratégia ao mesmo histórico M1 fechado. A nota do scanner
                         # só contribui para o ranking; não elimina candidato aprovado.
-                        scan_quality, analysis = _evaluate_asset_once(closed)
                         if not scan_quality.get("qualified") and not analysis.get("ready"):
+                            batch_diagnostics["insufficient_history"] += 1
                             reason = str(
                                 analysis.get("reason")
                                 or scan_quality.get("reason")
@@ -1919,8 +1928,8 @@ async def _scan_loop(user_id: str) -> None:
                                         "Ativo analisado, mas sem modalidade compatível para execução M1.",
                                 })
                         else:
-                            # A avaliação estratégica e os critérios de mercado já foram
-                            # calculados juntos; vela em formação fica só para exibição.
+                            # A avaliação estratégica já foi calculada no lote paralelo;
+                            # reutiliza o resultado para evitar uma segunda análise por ativo.
                             signal_candle_ts = int(closed[-1].get("ts", 0))
                             live_for_asset = state.get("live_candles", {}).get(asset) or []
                             active_candle_ts = int((live_for_asset[-1] if live_for_asset else {}).get("ts", 0) or 0)
@@ -1966,9 +1975,23 @@ async def _scan_loop(user_id: str) -> None:
                                 and direction in {"CALL", "PUT"}
                                 and bool(candle_confirmation.get("confirmation_passed"))
                                 and final_passed
-                                and final_status in {"APPROVED", "CONFIRMED_AFTER_OPPOSING_FORCE", "FUSION_APPROVED"}
-                                and not opposing_momentum
+                                and final_status in {"APPROVED", "CONFIRMED_AFTER_OPPOSING_FORCE", "FUSION_APPROVED", "PRICE_ACTION_APPROVED"}
                             )
+                            if is_confirmed:
+                                batch_diagnostics["confirmed"] += 1
+                            elif is_candidate:
+                                batch_diagnostics["candidate"] += 1
+                                batch_diagnostics["confirmation_pending"] += 1
+                            else:
+                                batch_diagnostics["neutral"] += 1
+                                neutral_reason = str(
+                                    indicators.get("price_action_primary_gate_reason")
+                                    or indicators.get("final_entry_confirmation_reason")
+                                    or analysis.get("reason")
+                                    or indicators.get("candidate_stage")
+                                    or "SEM_MOTIVO_INFORMADO"
+                                )[:160]
+                                neutral_reasons[neutral_reason] = neutral_reasons.get(neutral_reason, 0) + 1
                             item = {
                                 "asset": asset,
                                 "timeframe": tf,
@@ -2031,6 +2054,7 @@ async def _scan_loop(user_id: str) -> None:
                                 if is_candidate and can_execute_m1:
                                     signal_results.append(mode_item)
                     else:
+                        batch_diagnostics["candles_missing"] += 1
                         # Ativo confirmado sem retorno de candles também permanece
                         # visível, distinguindo falha/ausência de uma reprovação técnica.
                         candle_reason = detail_by_asset.get(asset, "empty")
@@ -2072,6 +2096,20 @@ async def _scan_loop(user_id: str) -> None:
                     progress["remaining"] = max(0, progress["total"] - progress["analyzed"])
                     state["scan_progress"] = dict(progress)
 
+                logger.info(
+                    "Scanner lote broker=%s tf=%s total=%d com_candles=%d sem_candles=%d "
+                    "historico_insuficiente=%d neutros=%d candidatos=%d confirmados=%d "
+                    "aguardando_confirmacao=%d motivos_neutros=%s",
+                    session.broker, tf, len(batch),
+                    len(batch) - batch_diagnostics["candles_missing"],
+                    batch_diagnostics["candles_missing"],
+                    batch_diagnostics["insufficient_history"],
+                    batch_diagnostics["neutral"],
+                    batch_diagnostics["candidate"],
+                    batch_diagnostics["confirmed"],
+                    batch_diagnostics["confirmation_pending"],
+                    sorted(neutral_reasons.items(), key=lambda pair: pair[1], reverse=True)[:8],
+                )
                 # Publica os resultados deste lote imediatamente. Antes, o
                 # painel só recebia o ranking depois que TODOS os ativos terminavam.
                 state["ranking"] = sorted(
