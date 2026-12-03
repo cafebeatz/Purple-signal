@@ -3023,7 +3023,11 @@ def _analyze_candles_legacy(candles: list[dict]) -> dict:
 
 
 def _rsi_kdj_flow_gate(indicators: dict) -> dict:
-    """RSI por faixa (41/51); J abaixo/acima de K e D ou cruzando na direção."""
+    """Gatilho obrigatório RSI/KDJ com confirmação de vela e fluxo.
+
+    Quando a IQ Option não fornece volume, usa fluxo estimado exclusivamente
+    pelos preços/OHLC. Esse fallback nunca é rotulado como volume real.
+    """
     rsi_value = float(indicators.get("rsi", 50.0) or 50.0)
     j = float(indicators.get("kdj_j", 50.0) or 50.0)
     k = float(indicators.get("kdj_k", 50.0) or 50.0)
@@ -3070,6 +3074,7 @@ def _rsi_kdj_flow_gate(indicators: dict) -> dict:
             "kdj_j_crossed_down": bool(j_crossed_down),
             "candle_strength_passed": False,
             "volume_passed": False,
+            "flow_source": "NOT_EVALUATED",
         }
 
     aligned_key = "buyer_strength_score" if candidate == "CALL" else "seller_strength_score"
@@ -3077,9 +3082,12 @@ def _rsi_kdj_flow_gate(indicators: dict) -> dict:
     aligned_strength = float(indicators.get(aligned_key, 0.0) or 0.0)
     opposing_strength = float(indicators.get(opposing_key, 0.0) or 0.0)
     candle_direction = str(indicators.get("candle_strength_direction", "NEUTRO")).upper()
+
+    # A vela não precisa atingir 35 pontos nem receber um rótulo direcional
+    # isolado: basta força mínima de 25 e vantagem de 5 sobre a força contrária.
+    # Isso reduz bloqueios por candles equilibrados sem aceitar força oposta.
     candle_passed = bool(
-        candle_direction == candidate
-        and aligned_strength >= 35
+        aligned_strength >= 25
         and aligned_strength >= opposing_strength + 5
     )
 
@@ -3087,16 +3095,32 @@ def _rsi_kdj_flow_gate(indicators: dict) -> dict:
     sign = 1.0 if candidate == "CALL" else -1.0
     market_volume = float(indicators.get("market_volume_flow", 0.0) or 0.0)
     candle_volume = float(indicators.get("candle_volume_flow", 0.0) or 0.0)
-    volume_passed = bool(
-        volume_available
-        and max(sign * market_volume, sign * candle_volume) >= 0.05
-    )
+    market_estimate = float(indicators.get("market_flow", 0.0) or 0.0)
+    candle_estimate = float(indicators.get("candle_flow", 0.0) or 0.0)
 
-    passed = candle_passed and volume_passed
+    if volume_available:
+        flow_source = "REAL_VOLUME"
+        flow_passed = bool(
+            max(sign * market_volume, sign * candle_volume) >= 0.05
+        )
+        estimated_flow_passed = False
+    else:
+        # Fallback OHLC: as duas leituras independentes de preço precisam
+        # apontar para a direção do gatilho; não se apresenta isso como volume.
+        flow_source = "OHLC_ESTIMATED"
+        estimated_flow_passed = bool(
+            sign * market_estimate >= 0.05
+            and sign * candle_estimate >= 0.05
+        )
+        flow_passed = estimated_flow_passed
+
+    passed = candle_passed and flow_passed
     reason = (
-        "RSI_KDJ_VELA_VOLUME_CONFIRMADOS" if passed else
+        "RSI_KDJ_VELA_VOLUME_REAL_CONFIRMADOS" if passed and volume_available else
+        "RSI_KDJ_VELA_FLUXO_ESTIMADO_CONFIRMADOS" if passed else
         "AGUARDANDO_FORCA_DA_VELA" if not candle_passed else
-        "AGUARDANDO_VOLUME_DIRECIONAL"
+        "AGUARDANDO_VOLUME_DIRECIONAL" if volume_available else
+        "AGUARDANDO_FLUXO_OHLC_DIRECIONAL"
     )
     return {
         "passed": passed,
@@ -3116,10 +3140,15 @@ def _rsi_kdj_flow_gate(indicators: dict) -> dict:
         "candle_strength_direction": candle_direction,
         "aligned_candle_strength": round(aligned_strength, 1),
         "opposing_candle_strength": round(opposing_strength, 1),
-        "volume_passed": volume_passed,
+        "volume_passed": flow_passed,
+        "flow_passed": flow_passed,
         "volume_available": volume_available,
+        "flow_source": flow_source,
+        "estimated_flow_passed": estimated_flow_passed,
         "market_volume_flow": round(market_volume, 3),
         "candle_volume_flow": round(candle_volume, 3),
+        "market_flow": round(market_estimate, 3),
+        "candle_flow": round(candle_estimate, 3),
     }
 
 
