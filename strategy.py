@@ -3225,29 +3225,6 @@ def _simultaneous_fusion(indicators: dict) -> dict:
         usable = [float(v) for v in values if np.isfinite(v)]
         return float(np.mean(usable)) if usable else 0.0
 
-    rsi_value = float(indicators.get("rsi", 50.0) or 50.0)
-    rsi_direction = str(indicators.get("rsi_direction", "FLAT")).upper()
-    rsi_slope = 1.0 if rsi_direction == "UP" else -1.0 if rsi_direction == "DOWN" else 0.0
-    rsi_position = float(np.clip((50.0 - rsi_value) / 40.0, -1.0, 1.0))
-    rsi_component = 0.65 * rsi_slope + 0.35 * rsi_position
-
-    kdj_direction = str(
-        indicators.get("kdj_k_direction", indicators.get("kdj_direction", "NEUTRO"))
-    ).upper()
-    if kdj_direction == "UP":
-        kdj_component = 1.0
-    elif kdj_direction == "DOWN":
-        kdj_component = -1.0
-    else:
-        kdj_component = sign_direction(kdj_direction)
-    fast_stoch = float(indicators.get("fast_stochastic", 50.0) or 50.0)
-    slow_stoch = float(indicators.get("slow_stochastic", 50.0) or 50.0)
-    stochastic_component = float(np.clip((50.0 - (fast_stoch + slow_stoch) / 2.0) / 50.0, -1.0, 1.0))
-    momentum = float(np.clip(
-        0.80 * rsi_component + 0.10 * kdj_component + 0.10 * stochastic_component,
-        -1.0, 1.0
-    ))
-
     trend_component = sign_direction(indicators.get("trend_direction"))
     trend = trend_component
 
@@ -3289,7 +3266,6 @@ def _simultaneous_fusion(indicators: dict) -> dict:
     pullback = mean_available(pullback_values)
 
     weights = {
-        "momentum_rsi_kdj": 0.24,
         "trend_slope_context": 0.17,
         "market_structure_bos_smc": 0.18,
         "liquidity_sweep_ob_fvg": 0.13,
@@ -3297,7 +3273,6 @@ def _simultaneous_fusion(indicators: dict) -> dict:
         "pullback_fibonacci_reversal": 0.09,
     }
     groups = {
-        "momentum_rsi_kdj": momentum,
         "trend_slope_context": trend,
         "market_structure_bos_smc": structure,
         "liquidity_sweep_ob_fvg": liquidity,
@@ -3305,7 +3280,7 @@ def _simultaneous_fusion(indicators: dict) -> dict:
         "pullback_fibonacci_reversal": pullback,
     }
 
-    # A fusão produz o candidato; RSI/KDJ + força da vela/volume autorizam a direção final.
+    # A fusão avalia somente contexto, estrutura, liquidez, fluxo e pullback. RSI+KDJ ficam exclusivos no gatilho.
     score = float(sum(groups[name] * weights[name] for name in weights) / sum(weights.values()))
     score = float(np.clip(score, -1.0, 1.0))
     threshold = 0.16
