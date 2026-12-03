@@ -1829,8 +1829,19 @@ async def _scan_loop(user_id: str) -> None:
                         else:
                             state.setdefault("live_candles", {}).pop(asset, None)
 
+                # Analisa os candles em paralelo, sem acessar o worker da corretora.
+                evaluable_assets = [asset for asset in batch if candle_cache.get(asset)]
+                evaluation_results = await asyncio.gather(*(
+                    asyncio.to_thread(_evaluate_asset_once, candle_cache[asset])
+                    for asset in evaluable_assets
+                ))
+                evaluations = dict(zip(evaluable_assets, evaluation_results))
+
+                # A montagem do ranking e o estado compartilhado continuam no loop principal.
+                for asset in batch:
                     closed = candle_cache.get(asset, [])
                     if closed:
+                        scan_quality, analysis = evaluations[asset]
                         # Uma única avaliação integrada aplica os critérios do scanner
                         # e da estratégia ao mesmo histórico M1 fechado. A nota do scanner
                         # só contribui para o ranking; não elimina candidato aprovado.
