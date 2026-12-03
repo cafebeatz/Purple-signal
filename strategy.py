@@ -873,7 +873,7 @@ def analyze_candles(candles: list[dict]) -> dict:
         minimum_score = 52
         minimum_confirms = 2
         if confirm_count < minimum_confirms:
-            entry_filter_reasons.append("CONFIRMACOES_INSUFICIENTES_PARA_ADX")
+            entry_filter_reasons.append("CONFIRMACOES_INSUFICIENTES")
         if brain_score < minimum_score:
             entry_filter_reasons.append("PONTUACAO_ABAIXO_DO_MINIMO")
 
@@ -2850,7 +2850,6 @@ def _analyze_candles_legacy(candles: list[dict]) -> dict:
         "strategy_modules_active_count": len(active),
         "strategy_modules_call_count": sum(modules[name]["direction"] == "CALL" for name in active),
         "strategy_modules_put_count": sum(modules[name]["direction"] == "PUT" for name in active),
-        "adx_dmi_is_global_gate": False,
         "rsi_exhaustion_upper": 70,
         "rsi_exhaustion_lower": 9,
         "kdj_direction_source": "J_SLOPE",
@@ -3583,7 +3582,6 @@ def _simultaneous_fusion(indicators: dict) -> dict:
         "groups": {name: round(float(value), 4) for name, value in groups.items()},
         "weights": weights,
         "active_modules": module_names,
-        "adx_reliability": round(adx_reliability, 3),
         "reason": (
             "FUSAO_SIMULTANEA_DIRECIONAL" if direction != "NEUTRO"
             else "CONFLUENCIA_INSUFICIENTE_OU_CENARIO_MISTO"
@@ -3621,7 +3619,6 @@ def analyze_candles(candles: list[dict]) -> dict:
         "fusion_group_scores": fusion["groups"],
         "fusion_group_weights": fusion["weights"],
         "fusion_active_modules": fusion["active_modules"],
-        "fusion_adx_reliability": fusion["adx_reliability"],
         "fusion_reason": fusion["reason"],
         "rsi_kdj_primary_trigger": fusion["trigger_gate"],
         "rsi_exhaustion_priority": fusion["trigger_gate"].get("exhaustion_priority", "NORMAL"),
