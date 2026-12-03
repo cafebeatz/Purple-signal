@@ -670,8 +670,8 @@ def analyze_candles(candles: list[dict]) -> dict:
         "LATERAL"
     )
     
-    rsi_bull = rsi_value <= 10 or (rsi_value < 45 and cog_value > 0)
-    rsi_bear = rsi_value >= 90 or (rsi_value > 55 and cog_value < 0)
+    rsi_bull = rsi_value <= 9 or (rsi_value < 45 and cog_value > 0)
+    rsi_bear = rsi_value >= 81 or (rsi_value > 55 and cog_value < 0)
     adx_confirms = adx_value >= 16
 
     ma_bull = (
@@ -2754,9 +2754,9 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         "rsi": round(rsi_value, 2),
         "rsi_status": (
             "SOBRECOMPRA"
-            if rsi_value >= 90
+            if rsi_value >= 81
             else "SOBREVENDA"
-            if rsi_value <= 10
+            if rsi_value <= 9
             else "COMPRA"
             if rsi_bull
             else "VENDA"
