@@ -2359,10 +2359,12 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     flow_put_confirmations = sum(flow_put_conditions.values())
     # Quatro leituras de fluxo passam a compor a confiança, não um veto.
     flow_call = (
-        rsi_rising and j_rising and flow_call_confirmations >= 2
+        rsi_rising and j_rising and not exhaustion_overbought
+        and flow_call_confirmations >= 3
     )
     flow_put = (
-        rsi_falling and j_falling and flow_put_confirmations >= 2
+        rsi_falling and j_falling and not exhaustion_oversold
+        and flow_put_confirmations >= 3
     )
 
     # Reversão por exaustão: J e RSI precisam virar na mesma direção.
@@ -2385,8 +2387,8 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     }
     reversal_put_confirmations = sum(reversal_put_conditions.values())
     reversal_call_confirmations = sum(reversal_call_conditions.values())
-    reversal_put = reversal_put_confirmations >= 3
-    reversal_call = reversal_call_confirmations >= 3
+    reversal_put = reversal_put_confirmations == 4
+    reversal_call = reversal_call_confirmations == 4
 
     mean_reversion_direction = "NEUTRO"
     mean_reversion_confirmations = 0
