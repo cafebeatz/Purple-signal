@@ -1874,10 +1874,55 @@ async def _scan_loop(user_id: str) -> None:
                         # só contribui para o ranking; não elimina candidato aprovado.
                         scan_quality, analysis = _evaluate_asset_once(closed)
                         if not scan_quality.get("qualified") and not analysis.get("ready"):
-                            logger.debug(
-                                "Ativo sem dados válidos para avaliação: broker=%s ativo=%s motivo=%s",
-                                session.broker, asset, scan_quality.get("reason", "DADOS_INVALIDOS"),
+                            reason = str(
+                                analysis.get("reason")
+                                or scan_quality.get("reason")
+                                or "DADOS_INSUFICIENTES"
                             )
+                            logger.debug(
+                                "Ativo aguardando histórico válido: broker=%s ativo=%s motivo=%s",
+                                session.broker, asset, reason,
+                            )
+                            # Histórico curto/inválido não elimina o ativo do ranking:
+                            # ele aparece como aguardando dados, sem gerar sinal.
+                            waiting_item = {
+                                "asset": asset,
+                                "timeframe": tf,
+                                "market_type": market_type_for_asset(asset),
+                                "market_label": (
+                                    "Criptomoeda" if is_crypto_asset(asset)
+                                    else ("OTC" if market_type_for_asset(asset) == "otc" else "Mercado Aberto")
+                                ),
+                                "candle_ts": int(closed[-1].get("ts", 0)) if closed else 0,
+                                "candle_close_at": 0,
+                                "signal_ready": False,
+                                "entry_confirmed": False,
+                                "execution_available": False,
+                                "candidate_stage": "AGUARDANDO_DADOS",
+                                "status": "AGUARDANDO_HISTORICO",
+                                "direction": "NEUTRO",
+                                "candidate_direction": "NEUTRO",
+                                "confidence": 0,
+                                "ready": False,
+                                "reason": reason,
+                                "scanner_score": float(scan_quality.get("score") or 0),
+                                "scanner_snapshot": {
+                                    "qualified": False,
+                                    "score": float(scan_quality.get("score") or 0),
+                                    "reason": str(scan_quality.get("reason") or reason),
+                                    "source": "OHLCV_ESTIMADO",
+                                },
+                                "indicators": {},
+                            }
+                            for option_type in (_m1_operable_modes(session, asset) or _m1_confirmed_modes(session, asset)):
+                                executable = option_type in _m1_operable_modes(session, asset)
+                                ranking_results.append({
+                                    **waiting_item,
+                                    "option_type": option_type,
+                                    "execution_available": executable,
+                                    "execution_block_reason": "" if executable else
+                                        "Ativo analisado, mas sem modalidade compatível para execução M1.",
+                                })
                         else:
                             # A avaliação estratégica e os critérios de mercado já foram
                             # calculados juntos; vela em formação fica só para exibição.
@@ -1990,7 +2035,43 @@ async def _scan_loop(user_id: str) -> None:
                                 ranking_results.append(mode_item)
                                 if is_candidate and can_execute_m1:
                                     signal_results.append(mode_item)
-
+                    else:
+                        # Ativo confirmado sem retorno de candles também permanece
+                        # visível, distinguindo falha/ausência de uma reprovação técnica.
+                        candle_reason = detail_by_asset.get(asset, "empty")
+                        waiting_item = {
+                            "asset": asset,
+                            "timeframe": tf,
+                            "market_type": market_type_for_asset(asset),
+                            "market_label": (
+                                "Criptomoeda" if is_crypto_asset(asset)
+                                else ("OTC" if market_type_for_asset(asset) == "otc" else "Mercado Aberto")
+                            ),
+                            "candle_ts": 0,
+                            "candle_close_at": 0,
+                            "signal_ready": False,
+                            "entry_confirmed": False,
+                            "execution_available": False,
+                            "candidate_stage": "AGUARDANDO_CANDLES",
+                            "status": "AGUARDANDO_CANDLES",
+                            "direction": "NEUTRO",
+                            "candidate_direction": "NEUTRO",
+                            "confidence": 0,
+                            "ready": False,
+                            "reason": f"Sem candles nesta consulta ({candle_reason}).",
+                            "scanner_score": 0,
+                            "scanner_snapshot": {"qualified": False, "score": 0, "reason": candle_reason},
+                            "indicators": {},
+                        }
+                        for option_type in (_m1_operable_modes(session, asset) or _m1_confirmed_modes(session, asset)):
+                            executable = option_type in _m1_operable_modes(session, asset)
+                            ranking_results.append({
+                                **waiting_item,
+                                "option_type": option_type,
+                                "execution_available": executable,
+                                "execution_block_reason": "" if executable else
+                                    "Ativo analisado, mas sem modalidade compatível para execução M1.",
+                            })
 
                     progress["analyzed"] += 1
                     progress["remaining"] = max(0, progress["total"] - progress["analyzed"])
