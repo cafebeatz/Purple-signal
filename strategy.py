@@ -3420,8 +3420,7 @@ def _simultaneous_fusion(indicators: dict) -> dict:
     threshold = 0.16
     fusion_direction = "CALL" if score >= threshold else "PUT" if score <= -threshold else "NEUTRO"
     trigger_gate = _price_action_primary_gate(indicators)
-    # RSI/KDJ + vela/volume formam o gatilho obrigatório; a fusão permanece
-    # como contexto de confiança, sem impor um segundo voto direcional.
+    # Price action, fluxo, vela anterior, volume e contexto de nível formam o gatilho principal.
     direction = (
         trigger_gate.get("direction", "NEUTRO")
         if trigger_gate.get("passed")
@@ -3429,29 +3428,22 @@ def _simultaneous_fusion(indicators: dict) -> dict:
     )
 
     confidence = 0
-    # Médias móveis permanecem apenas como contexto visual; não pontuam nem influenciam a entrada.
+    # Médias móveis não participam da direção nem da confiança.
     ema_confirmation_bonus = 0
-        gate = trigger_gate
-        aligned_strength = float(gate.get("aligned_candle_strength", 0.0) or 0.0)
-        sign = 1.0 if direction == "CALL" else -1.0
-        volume_strength = max(
-            sign * float(gate.get("market_volume_flow", 0.0) or 0.0),
-            sign * float(gate.get("candle_volume_flow", 0.0) or 0.0),
-            0.0,
-        )
-        confidence = int(round(
-            60.0 + 0.28 * aligned_strength + 15.0 * min(1.0, volume_strength)
-        )) + ema_confirmation_bonus
+    if direction in ("CALL", "PUT"):
+        previous_strength = float(trigger_gate.get("previous_candle_strength", 0.0) or 0.0)
+        flow_strength = float(indicators.get("flow_strength", 0.0) or 0.0)
+        confidence = int(round(48.0 + 0.30 * previous_strength + 0.20 * flow_strength))
+        if trigger_gate.get("rsi_kdj_confirmation"):
+            confidence += 5
         if bool(indicators.get("volatility_too_low")):
-            confidence -= 4
+            confidence -= 3
         if bool(indicators.get("volatility_spike")):
-            confidence -= 6
-        if adx < 12:
-            confidence -= 4
+            confidence -= 5
         if bool(indicators.get("absorption_detected")):
             absorption_side = str(indicators.get("candle_strength_direction", "NEUTRO"))
             if absorption_side not in ("NEUTRO", direction):
-                confidence -= 5
+                confidence -= 4
         confidence = int(np.clip(confidence, 0, 90))
 
     active_modules = dict(indicators.get("strategy_modules") or {})
