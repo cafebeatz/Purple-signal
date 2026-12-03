@@ -3115,22 +3115,21 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     exhaustion_put = bool(overbought_exhaustion and rsi_direction == "DOWN" and j_cross_down)
     exhaustion_call = bool(oversold_exhaustion and rsi_direction == "UP" and j_cross_up)
 
-    # Faixa central: J acima de K e D aponta compra; abaixo de ambos aponta venda.
-    central_rsi = 45.0 <= rsi_value <= 55.0
-    central_call = bool(central_rsi and j_above_both)
-    central_put = bool(central_rsi and j_below_both)
+    # Regra principal em toda a faixa: RSI acima de 50 + J acima de K e D = CALL;
+    # RSI abaixo de 50 + J abaixo de K e D = PUT.
+    directional_call = bool(rsi_value > 50.0 and j_above_both)
+    directional_put = bool(rsi_value < 50.0 and j_below_both)
 
-    # Fora da faixa central/extremos, inclinação do RSI e cruzamento de J/K precisam coincidir.
-    directional_call = bool(rsi_direction == "UP" and j_cross_up)
-    directional_put = bool(rsi_direction == "DOWN" and j_below_both)
+    # Virada contra a direção vigente exige confirmação de uma vela fechada.
+    reversal_call_wait = bool(rsi_value < 50.0 and j_turning_up_previous and not central_reversal_call)
+    reversal_put_wait = bool(rsi_value > 50.0 and j_turning_down_previous and not central_reversal_put)
 
     selected = (
         "PUT" if exhaustion_put else
         "CALL" if exhaustion_call else
         "CALL" if central_reversal_call else
         "PUT" if central_reversal_put else
-        "CALL" if central_call else
-        "PUT" if central_put else
+        "NEUTRO" if reversal_call_wait or reversal_put_wait else
         "CALL" if directional_call else
         "PUT" if directional_put else
         "NEUTRO"
@@ -3140,8 +3139,8 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         "RSI_KDJ_EXHAUSTION_10_20" if exhaustion_call else
         "RSI_BELOW_50_REVERSAL_ONE_CANDLE" if central_reversal_call else
         "RSI_ABOVE_50_REVERSAL_ONE_CANDLE" if central_reversal_put else
-        "RSI_KDJ_CENTRAL_DIRECTION" if central_call or central_put else
-        "RSI_SLOPE_KDJ_CROSS" if selected != "NEUTRO" else
+        "RSI_ABOVE_50_J_ABOVE_K_D" if directional_call and selected == "CALL" else
+        "RSI_BELOW_50_J_BELOW_K_D" if directional_put and selected == "PUT" else
         "WAITING_RSI_KDJ"
     )
 
@@ -3157,11 +3156,11 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     reason = (
         "RSI_KDJ_EXHAUSTION_CONFIRMED" if passed and (exhaustion_put or exhaustion_call) else
         "RSI_KDJ_REVERSAL_CONFIRMED_AFTER_CLOSED_CANDLE" if passed and (central_reversal_call or central_reversal_put) else
-        "RSI_KDJ_CENTRAL_DIRECTION_CONFIRMED" if passed and (central_call or central_put) else
-        "RSI_SLOPE_AND_KDJ_CONFIRMED" if passed else
+        "RSI_ABOVE_50_J_ABOVE_K_D_CONFIRMED" if passed and directional_call else
+        "RSI_BELOW_50_J_BELOW_K_D_CONFIRMED" if passed and directional_put else
         "BLOCKED_BY_STRONG_OPPOSING_FLOW" if strong_opposing_flow else
         "WAITING_ONE_CLOSED_CANDLE_FOR_REVERSAL" if (
-            (rsi_value < 50 and j_turning_up_previous) or (rsi_value > 50 and j_turning_down_previous)
+            reversal_call_wait or reversal_put_wait
         ) else "WAITING_RSI_KDJ_ALIGNMENT"
     )
 
@@ -3207,8 +3206,8 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         "directional_scores": {"CALL": call_score, "PUT": put_score},
         "directional_confirmations": {"CALL": confirmations if direction == "CALL" else 0, "PUT": confirmations if direction == "PUT" else 0},
         "directional_evidence": {
-            "CALL": ["RSI_KDJ_EXHAUSTION" if exhaustion_call else "RSI_KDJ_CENTRAL" if central_call else "RSI_KDJ_ONE_CANDLE_REVERSAL" if central_reversal_call else "RSI_UP_J_CROSS"],
-            "PUT": ["RSI_KDJ_EXHAUSTION" if exhaustion_put else "RSI_KDJ_CENTRAL" if central_put else "RSI_KDJ_ONE_CANDLE_REVERSAL" if central_reversal_put else "RSI_DOWN_J_BELOW_K_D"],
+            "CALL": ["RSI_KDJ_EXHAUSTION" if exhaustion_call else "RSI_ABOVE_50_J_ABOVE_K_D" if directional_call else "RSI_KDJ_ONE_CANDLE_REVERSAL" if central_reversal_call else "RSI_UP_J_CROSS"],
+            "PUT": ["RSI_KDJ_EXHAUSTION" if exhaustion_put else "RSI_BELOW_50_J_BELOW_K_D" if directional_put else "RSI_KDJ_ONE_CANDLE_REVERSAL" if central_reversal_put else "RSI_DOWN_J_BELOW_K_D"],
         },
         "score_margin": 4.0 if passed else 0.0, "context_count": confirmations,
         "minimum_score": 2.75, "minimum_confirmations": 2,
