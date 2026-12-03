@@ -1310,6 +1310,7 @@ async def _process_delayed_entries(user_id: str, state: dict, session: BrokerSes
             and chosen_direction in {"CALL", "PUT"}
             and final_passed
             and _entry_status_approved(final_status)
+            and float(analysis.get("confidence") or 0) >= float(state.get("min_confidence") or 0)
         )
         if not confirmed:
             review.update({
@@ -1459,7 +1460,8 @@ async def _prepare_manual_entries(user_id: str, state: dict, session: BrokerSess
             and direction == expected_direction
             and direction in {"CALL", "PUT"}
             and final_passed
-            and final_status in {"APPROVED", "CONFIRMED_AFTER_OPPOSING_FORCE", "FUSION_APPROVED", "PRICE_ACTION_APPROVED"}
+            and _entry_status_approved(final_status)
+            and float(analysis.get("confidence") or 0) >= float(state.get("min_confidence") or 0)
         )
 
         current = doc.get("entry_preparation") or {}
@@ -2009,7 +2011,7 @@ async def _scan_loop(user_id: str) -> None:
                                 and direction in {"CALL", "PUT"}
                                 and bool(candle_confirmation.get("confirmation_passed"))
                                 and final_passed
-                                and final_status in {"APPROVED", "CONFIRMED_AFTER_OPPOSING_FORCE", "FUSION_APPROVED", "PRICE_ACTION_APPROVED"}
+                                and _entry_status_approved(final_status)
                             )
                             if is_confirmed:
                                 batch_diagnostics["confirmed"] += 1
