@@ -2725,7 +2725,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         "ema21": round(ma21_value, 6),
         "ema50": round(ma50_value, 6),
         "ema_confirmation": ema_direction,
-        "ema_confirmation_role": "NON_BLOCKING_CONFIDENCE_ONLY",
+        "ema_confirmation_role": "DISPLAY_ONLY_NO_TRIGGER_NO_CONFIDENCE",
         "ema_confirmation_passed": bool(
             ma_bull if candidate_direction == "CALL"
             else ma_bear if candidate_direction == "PUT"
@@ -3520,9 +3520,9 @@ def analyze_candles(candles: list[dict]) -> dict:
         "fusion_confidence_is_probability": False,
         "ema_confirmation_bonus": fusion["ema_confirmation_bonus"],
         "ema_confirmation_role": "NON_BLOCKING_CONFIDENCE_ONLY",
-        "strategy_modules_mode": "SIMULTANEOUS_FUSION_INPUTS",
-        "strategy_modules_contribute_to_direction": True,
-        "strategy_modules_contribute_to_confidence": True,
+        "strategy_modules_mode": "ADVISORY_DIAGNOSTICS_ONLY",
+        "strategy_modules_contribute_to_direction": False,
+        "strategy_modules_contribute_to_confidence": False,
         "strategy_modules_active": fusion["active_modules"],
         "entry_filter_passed": direction in ("CALL", "PUT"),
         "candidate_direction": direction,
