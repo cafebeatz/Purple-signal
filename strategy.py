@@ -3041,8 +3041,144 @@ def _analyze_candles_legacy(candles: list[dict]) -> dict:
 
 
 
+def _simultaneous_fusion(indicators: dict) -> dict:
+    """Funde leituras paralelas em um único escore contínuo, sem votação."""
+    def sign_direction(value: object) -> float:
+        direction = str(value or "NEUTRO").upper()
+        return 1.0 if direction == "CALL" else -1.0 if direction == "PUT" else 0.0
+
+    def mean_available(values: list[float]) -> float:
+        usable = [float(v) for v in values if np.isfinite(v)]
+        return float(np.mean(usable)) if usable else 0.0
+
+    rsi_value = float(indicators.get("rsi", 50.0) or 50.0)
+    rsi_direction = str(indicators.get("rsi_direction", "FLAT")).upper()
+    rsi_slope = 1.0 if rsi_direction == "UP" else -1.0 if rsi_direction == "DOWN" else 0.0
+    rsi_position = float(np.clip((50.0 - rsi_value) / 40.0, -1.0, 1.0))
+    rsi_component = 0.65 * rsi_slope + 0.35 * rsi_position
+
+    kdj_direction = str(
+        indicators.get("kdj_k_direction", indicators.get("kdj_direction", "NEUTRO"))
+    ).upper()
+    if kdj_direction == "UP":
+        kdj_component = 1.0
+    elif kdj_direction == "DOWN":
+        kdj_component = -1.0
+    else:
+        kdj_component = sign_direction(kdj_direction)
+    momentum = float(np.clip(0.55 * rsi_component + 0.45 * kdj_component, -1.0, 1.0))
+
+    adx = float(indicators.get("adx", 0.0) or 0.0)
+    plus_di = float(indicators.get("di_plus", indicators.get("plus_di", 0.0)) or 0.0)
+    minus_di = float(indicators.get("di_minus", indicators.get("minus_di", 0.0)) or 0.0)
+    dmi_component = (
+        float(np.clip((plus_di - minus_di) / max(plus_di + minus_di, 1.0), -1.0, 1.0))
+        if plus_di or minus_di else 0.0
+    )
+    adx_reliability = float(np.clip(adx / 25.0, 0.25, 1.0))
+    dmi = dmi_component * adx_reliability
+
+    ema_component = sign_direction(indicators.get("ema_confirmation"))
+    trend_component = sign_direction(indicators.get("trend_direction"))
+    trend = mean_available([ema_component, trend_component, dmi])
+
+    bos_name = str(indicators.get("bos_choch", "")).upper()
+    bos_component = (
+        1.0 if "BULLISH" in bos_name else
+        -1.0 if "BEARISH" in bos_name else 0.0
+    )
+    structure = mean_available([
+        sign_direction(indicators.get("market_structure_direction")),
+        sign_direction(indicators.get("smc_confluence")),
+        sign_direction(indicators.get("price_action_direction")),
+        bos_component,
+    ])
+
+    # Sweep, OB e FVG são tratados como uma família de contexto de liquidez/zona.
+    liquidity = mean_available([
+        sign_direction(indicators.get("liquidity_sweep_direction")),
+        sign_direction(indicators.get("order_block_direction")),
+        sign_direction(indicators.get("fvg_direction")),
+    ])
+
+    flow_pressure = float(np.clip(
+        float(indicators.get("flow_pressure", 0.0) or 0.0), -1.0, 1.0
+    ))
+    buyer = float(indicators.get("buyer_strength_score", 0.0) or 0.0)
+    seller = float(indicators.get("seller_strength_score", 0.0) or 0.0)
+    candle_pressure = float(np.clip((buyer - seller) / 100.0, -1.0, 1.0))
+    flow = float(np.clip(0.70 * flow_pressure + 0.30 * candle_pressure, -1.0, 1.0))
+
+    pullback_values = []
+    if indicators.get("pullback_detected"):
+        pullback_values.append(sign_direction(indicators.get("pullback_direction")))
+    if indicators.get("fibonacci_confirmation"):
+        pullback_values.append(sign_direction(indicators.get("fibonacci_direction")))
+    mean_reversion = sign_direction(indicators.get("mean_reversion_direction"))
+    if mean_reversion:
+        pullback_values.append(mean_reversion)
+    pullback = mean_available(pullback_values)
+
+    weights = {
+        "momentum_rsi_kdj": 0.24,
+        "trend_ema_dmi": 0.17,
+        "market_structure_bos_smc": 0.18,
+        "liquidity_sweep_ob_fvg": 0.13,
+        "flow_and_candle_pressure": 0.14,
+        "pullback_fibonacci_reversal": 0.09,
+        "dmi_direction": 0.05,
+    }
+    groups = {
+        "momentum_rsi_kdj": momentum,
+        "trend_ema_dmi": trend,
+        "market_structure_bos_smc": structure,
+        "liquidity_sweep_ob_fvg": liquidity,
+        "flow_and_candle_pressure": flow,
+        "pullback_fibonacci_reversal": pullback,
+        "dmi_direction": dmi,
+    }
+
+    # A direção é uma fusão contínua de características, não uma contagem de votos.
+    score = float(sum(groups[name] * weights[name] for name in weights))
+    score = float(np.clip(score, -1.0, 1.0))
+    threshold = 0.16
+    direction = "CALL" if score >= threshold else "PUT" if score <= -threshold else "NEUTRO"
+
+    confidence = 0
+    if direction != "NEUTRO":
+        confidence = int(round(50.0 + abs(score) * 40.0))
+        if bool(indicators.get("volatility_too_low")):
+            confidence -= 4
+        if bool(indicators.get("volatility_spike")):
+            confidence -= 6
+        if adx < 12:
+            confidence -= 4
+        if bool(indicators.get("absorption_detected")):
+            absorption_side = str(indicators.get("candle_strength_direction", "NEUTRO"))
+            if absorption_side not in ("NEUTRO", direction):
+                confidence -= 5
+        confidence = int(np.clip(confidence, 0, 90))
+
+    active_modules = dict(indicators.get("strategy_modules") or {})
+    module_names = [name for name, item in active_modules.items() if item.get("active")]
+    return {
+        "direction": direction,
+        "confidence": confidence,
+        "score": round(score, 4),
+        "threshold": threshold,
+        "groups": {name: round(float(value), 4) for name, value in groups.items()},
+        "weights": weights,
+        "active_modules": module_names,
+        "adx_reliability": round(adx_reliability, 3),
+        "reason": (
+            "FUSAO_SIMULTANEA_DIRECIONAL" if direction != "NEUTRO"
+            else "CONFLUENCIA_INSUFICIENTE_OU_CENARIO_MISTO"
+        ),
+    }
+
+
 def analyze_candles(candles: list[dict]) -> dict:
-    """Estratégia unificada: RSI(14) + inclinação K do KDJ; EMA 9/20 é contexto."""
+    """Motor de fusão simultânea: todas as famílias de estratégia alimentam uma decisão única."""
     if not isinstance(candles, (list, tuple)) or len(candles) < 50:
         return {
             "ready": False,
@@ -3058,129 +3194,42 @@ def analyze_candles(candles: list[dict]) -> dict:
     if not base.get("ready"):
         return base
 
-    frame = pd.DataFrame(candles).copy()
-    for column in ("open", "high", "low", "close"):
-        frame[column] = pd.to_numeric(frame[column], errors="coerce")
-    frame = frame.dropna(subset=["open", "high", "low", "close"]).reset_index(drop=True)
-    valid = (
-        (frame.high >= frame[["open", "close", "low"]].max(axis=1))
-        & (frame.low <= frame[["open", "close", "high"]].min(axis=1))
-    )
-    frame = frame.loc[valid].reset_index(drop=True)
-    if len(frame) < 50:
-        base.update({
-            "ready": False, "reason": "Histórico válido insuficiente: mínimo de 50 velas.",
-            "direction": "NEUTRO", "candidate_direction": "NEUTRO", "confidence": 0,
-        })
-        return base
-
-    close, high, low = frame.close, frame.high, frame.low
-    rsi_values = rsi(close, 14)
-    k_values, d_values, j_values = kdj_custom(high, low, close, period=21, d_period=9)
-    ema9_values, ema20_values = ema(close, 9), ema(close, 20)
-    i, previous = len(frame) - 1, len(frame) - 2
-
-    rsi_now, rsi_prev = float(rsi_values.iloc[i]), float(rsi_values.iloc[previous])
-    k_now, k_prev = float(k_values.iloc[i]), float(k_values.iloc[previous])
-    d_now, j_now = float(d_values.iloc[i]), float(j_values.iloc[i])
-    e9_now, e20_now = float(ema9_values.iloc[i]), float(ema20_values.iloc[i])
-    e9_prev, e20_prev = float(ema9_values.iloc[previous]), float(ema20_values.iloc[previous])
-
-    rsi_up, rsi_down = rsi_now > rsi_prev, rsi_now < rsi_prev
-    k_up, k_down = k_now > k_prev, k_now < k_prev
-    call_trigger = bool(rsi_now <= 50 and rsi_up and k_up)
-    put_trigger = bool(rsi_now >= 50 and rsi_down and k_down)
-
-    ema_call = bool(e9_now > e20_now and e9_now >= e9_prev and e20_now >= e20_prev)
-    ema_put = bool(e9_now < e20_now and e9_now <= e9_prev and e20_now <= e20_prev)
-    ema_direction = "CALL" if ema_call else "PUT" if ema_put else "NEUTRO"
-
-    direction = "CALL" if call_trigger else "PUT" if put_trigger else "NEUTRO"
     indicators = dict(base.get("indicators") or {})
-    modules = dict(indicators.get("strategy_modules") or {})
-    modules.pop("adx_dmi", None)
-    modules.pop("ema_9_21", None)
-    modules["ema_9_20"] = {
-        "direction": ema_direction, "active": ema_direction != "NEUTRO",
-        "ema9": round(e9_now, 8), "ema20": round(e20_now, 8),
-        "alignment": "9>20" if ema_direction == "CALL" else "9<20" if ema_direction == "PUT" else "MIXED",
-    }
-    adx_value = float(indicators.get("adx", 0) or 0)
-    modules["adx_strength"] = {
-        "direction": "NEUTRO", "active": adx_value >= 20,
-        "adx": round(adx_value, 2), "role": "FORCA_SEM_DIRECAO",
-    }
-
-    confidence = 0
-    if direction != "NEUTRO":
-        confidence = 60
-        confidence += 12 if ema_direction == direction else -8 if ema_direction not in ("NEUTRO", direction) else 0
-        flow_direction = str(indicators.get("flow_direction") or "NEUTRO").upper()
-        confidence += 8 if flow_direction == direction else -5 if flow_direction not in ("NEUTRO", direction) else 0
-        candle_key = "buyer_strength_score" if direction == "CALL" else "seller_strength_score"
-        confidence += int(max(0, min(10, float(indicators.get(candle_key, 0) or 0) / 10)))
-        confidence = max(0, min(90, confidence))
-
-    overbought_j = bool(104 <= j_now <= 134)
-    oversold_j = bool(j_now <= 2)
+    fusion = _simultaneous_fusion(indicators)
+    direction = fusion["direction"]
     indicators.update({
-        "strategy_version": "V10_UNIFIED_RSI_KDJ_EMA920",
-        "primary_strategy": "RSI14_KDJ_K_SLOPE_EMA9_20_CONTEXT",
-        "strategy_modules": modules,
-        "strategy_modules_mode": "ADVISORY_SCORING",
-        "strategy_modules_auto_connected": True,
-        "strategy_modules_active": [name for name, item in modules.items() if item.get("active")],
-        "rsi": round(rsi_now, 2), "rsi_period": 14,
-        "rsi_direction": "UP" if rsi_up else "DOWN" if rsi_down else "FLAT",
-        "rsi_status": "COMPRA" if rsi_now <= 50 and rsi_up else "VENDA" if rsi_now >= 50 and rsi_down else "NEUTRO",
-        "rsi_buy_reversal_zone": bool(20 <= rsi_now <= 28 and rsi_up),
-        "rsi_sell_direction_zone": bool(rsi_now >= 50 and rsi_down),
-        "kdj_k": round(k_now, 2), "kdj_d": round(d_now, 2), "kdj_j": round(j_now, 2),
-        "kdj_k_period": 21, "kdj_k_smoothing": 3, "kdj_d_period": 9,
-        "kdj_direction_source": "K_SLOPE",
-        "kdj_direction": "CALL" if k_up else "PUT" if k_down else "NEUTRO",
-        "kdj_k_direction": "UP" if k_up else "DOWN" if k_down else "FLAT",
-        "kdj_j_overbought": overbought_j, "kdj_j_oversold": oversold_j,
-        "kdj_overbought_range": [104, 134], "kdj_oversold_level": 2,
-        "rsi_kdj_call_trigger": call_trigger, "rsi_kdj_put_trigger": put_trigger,
-        "rsi_kdj_trigger_authorized": bool(call_trigger or put_trigger),
-        "ema9": round(e9_now, 8), "ema20": round(e20_now, 8),
-        "ema_confirmation": ema_direction, "ema_confirmation_passed": ema_direction == direction,
-        "adx": round(adx_value, 2), "adx_role": "FORCA_SEM_DIRECAO",
+        "strategy_version": "V11_SIMULTANEOUS_MULTI_STRATEGY_FUSION",
+        "primary_strategy": "SIMULTANEOUS_FEATURE_FUSION",
+        "fusion_model": "CONTINUOUS_NORMALIZED_MULTI_GROUP",
+        "fusion_mode": "SIMULTANEOUS_NO_VOTING_NO_FIXED_GATE",
+        "fusion_score": fusion["score"],
+        "fusion_threshold": fusion["threshold"],
+        "fusion_group_scores": fusion["groups"],
+        "fusion_group_weights": fusion["weights"],
+        "fusion_active_modules": fusion["active_modules"],
+        "fusion_adx_reliability": fusion["adx_reliability"],
+        "fusion_reason": fusion["reason"],
+        "fusion_confidence_is_probability": False,
+        "strategy_modules_mode": "SIMULTANEOUS_FUSION_INPUTS",
+        "strategy_modules_contribute_to_direction": True,
+        "strategy_modules_contribute_to_confidence": True,
+        "strategy_modules_active": fusion["active_modules"],
         "entry_filter_passed": direction in ("CALL", "PUT"),
         "candidate_direction": direction,
-        "final_entry_confirmation": "APPROVED" if direction != "NEUTRO" else "NO_CANDIDATE",
+        "final_entry_confirmation": "FUSION_APPROVED" if direction != "NEUTRO" else "NO_CONFLUENCE",
         "final_entry_confirmation_passed": direction != "NEUTRO",
-        "final_entry_confirmation_reason": "RSI_KDJ_ALINHADOS" if direction != "NEUTRO" else "RSI_KDJ_SEM_ALINHAMENTO",
-        "entry_filter_reasons": [],
-        "entry_context_warnings": [
-            "EMA_DIVERGENTE_PENALIZADA" if direction != "NEUTRO" and ema_direction not in ("NEUTRO", direction) else ""
-        ],
-        "strength_inputs_are_soft_scores": True,
-        "trigger_precision_affects_direction": False,
-        "trigger_precision_affects_confidence": False,
+        "final_entry_confirmation_reason": fusion["reason"],
+        "entry_filter_reasons": [] if direction != "NEUTRO" else ["FUSAO_SEM_DIRECAO_FORTE"],
+        "trigger_precision_affects_direction": True,
+        "trigger_precision_affects_confidence": True,
         "trigger_precision_blocks_entry": False,
     })
-    indicators["entry_context_warnings"] = [w for w in indicators["entry_context_warnings"] if w]
-    for key in ("di_plus", "di_minus", "plus_di", "minus_di", "adx_dmi", "ema21", "ma21"):
-        indicators.pop(key, None)
-    indicators.update({
-        "ema_periods": [9, 20],
-        "ema_confirmation": ema_direction,
-        "ema_confirmation_passed": ema_direction == direction,
-        "rsi_overbought": 90,
-        "rsi_oversold": 10,
-        "rsi_overbought_range": [90, 100],
-        "rsi_oversold_range": [0, 10],
-        "strategy_modules_active": [name for name, item in modules.items() if item.get("active")],
-        "strategy_modules_active_count": sum(bool(item.get("active")) for item in modules.values()),
-        "strategy_modules_call_count": sum(item.get("direction") == "CALL" for item in modules.values()),
-        "strategy_modules_put_count": sum(item.get("direction") == "PUT" for item in modules.values()),
-        "entry_filter_reasons": [],
-    })
+
     base.update({
-        "direction": direction, "candidate_direction": direction,
-        "confidence": confidence, "price": float(close.iloc[i]),
+        "direction": direction,
+        "candidate_direction": direction,
+        "confidence": fusion["confidence"],
+        "price": float(base.get("price", 0.0) or 0.0),
         "indicators": indicators,
     })
     return base
