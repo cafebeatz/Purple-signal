@@ -3229,7 +3229,7 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     candidates = []
     for side in ("CALL", "PUT"):
         sign = 1.0 if side == "CALL" else -1.0
-        trend_ok = trend == side or (trend == "NEUTRO" and structure == side)
+        trend_ok = trend == side or (trend == "NEUTRO" and price_action == side)
         flow_ok = (
             flow_direction == side
             and sign * market_flow >= 0.05
@@ -3250,7 +3250,6 @@ def _price_action_primary_gate(indicators: dict) -> dict:
             or (side == "CALL" and near_support)
             or (side == "PUT" and near_resistance)
             or price_action == side
-            or structure == side
         )
         if trend_ok and flow_ok and previous_candle_ok and volume_ok and retracement_context:
             candidates.append(side)
@@ -3303,6 +3302,7 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         "near_resistance": near_resistance,
         "price_action_direction": price_action,
         "market_structure_direction": structure,
+        "structure_confirmation": bool(direction != "NEUTRO" and structure == direction),
         "rsi_kdj_confirmation": indicator_confirmation,
         "rsi": round(rsi_value, 2),
         "kdj_k": round(k, 2),
@@ -3436,6 +3436,8 @@ def _simultaneous_fusion(indicators: dict) -> dict:
         confidence = int(round(48.0 + 0.30 * previous_strength + 0.20 * flow_strength))
         if trigger_gate.get("rsi_kdj_confirmation"):
             confidence += 5
+        if trigger_gate.get("structure_confirmation"):
+            confidence += 3
         if bool(indicators.get("volatility_too_low")):
             confidence -= 3
         if bool(indicators.get("volatility_spike")):
@@ -3499,6 +3501,10 @@ def analyze_candles(candles: list[dict]) -> dict:
         "fusion_active_modules": fusion["active_modules"],
         "fusion_adx_reliability": fusion["adx_reliability"],
         "fusion_reason": fusion["reason"],
+        "price_action_primary_gate": fusion["trigger_gate"],
+        "price_action_primary_gate_passed": bool(fusion["trigger_gate"].get("passed")),
+        "price_action_primary_gate_reason": fusion["trigger_gate"].get("reason"),
+        # Campos antigos preservados para compatibilidade com a interface.
         "rsi_kdj_flow_gate": fusion["trigger_gate"],
         "rsi_kdj_flow_gate_passed": bool(fusion["trigger_gate"].get("passed")),
         "rsi_kdj_flow_gate_reason": fusion["trigger_gate"].get("reason"),
