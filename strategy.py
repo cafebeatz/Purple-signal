@@ -690,11 +690,15 @@ def analyze_candles(candles: list[dict]) -> dict:
     kdj_bear = (j_now >= 90 or (d_now < 80 and j_now < d_now)) and slow_stoch_val < 80
     kdj_direction = "CALL" if kdj_bull else ("PUT" if kdj_bear else "NEUTRO")
 
-    # EMAs não participam da contagem mínima de gatilhos.
-    # Elas serão avaliadas separadamente como confirmação não bloqueante.
     confirms_for = {
-        "CALL": [rsi_bull, adx_confirms, kdj_bull],
-        "PUT": [rsi_bear, adx_confirms, kdj_bear],
+        "CALL": [
+            rsi_bull, adx_confirms,
+            kdj_bull, ma_bull, ema50_bull,
+        ],
+        "PUT": [
+            rsi_bear, adx_confirms,
+            kdj_bear, ma_bear, ema50_bear,
+        ],
     }
     confirm_count = (
         sum(bool(x) for x in confirms_for[direction])
@@ -837,21 +841,7 @@ def analyze_candles(candles: list[dict]) -> dict:
     )
     market_structure = _market_structure_analysis(df, atr_value)
     brain_score = 0
-    ema_confirmation_score = 0
     if direction != "NEUTRO":
-        # Alinhamento das EMAs agrega confiança, mas divergência não veta a entrada.
-        if ema_direction == direction:
-            ema_confirmation_score += 4
-            entry_context_warnings.append("EMA9_21_ALINHADAS_CONFIRMAM")
-        elif ema_direction in ("CALL", "PUT"):
-            entry_context_warnings.append("EMA9_21_DIVERGENTES_SEM_BLOQUEIO")
-
-        if ema50_direction == direction:
-            ema_confirmation_score += 3
-            entry_context_warnings.append("EMA50_ALINHADA_CONFIRMADA")
-        elif ema50_direction in ("CALL", "PUT"):
-            entry_context_warnings.append("EMA50_DIVERGENTE_SEM_BLOQUEIO")
-
         brain_score = (
             35
             + min(20, flow_strength // 3)
@@ -863,7 +853,6 @@ def analyze_candles(candles: list[dict]) -> dict:
             0
         )
         brain_score += structure_bonus
-        brain_score += ema_confirmation_score
         if market_structure["direction"] == direction:
             brain_score += 5
         elif market_structure["direction"] in ("CALL", "PUT"):
@@ -910,7 +899,7 @@ def analyze_candles(candles: list[dict]) -> dict:
             if trend_direction != direction:
                 entry_context_warnings.append("REVERSAO_CONTRA_TENDENCIA")
             if ema50_direction != direction:
-                entry_context_warnings.append("EMA50_CONTRARIA_SEM_BLOQUEIO")
+                entry_context_warnings.append("EMA50_DIVERGENTE_SEM_BLOQUEIO")
             if flow * direction_sign <= -0.35:
                 entry_filter_reasons.append("FLUXO_FORTE_CONTRA_REVERSAO")
         else:
@@ -1008,7 +997,7 @@ def analyze_candles(candles: list[dict]) -> dict:
     confidence = int(brain_score) if direction != "NEUTRO" else 0
 
     indicators = {
-        "strategy_version": "V6_EMA_CONFIRMATION_ONLY",
+        "strategy_version": "V5_WITHOUT_DIDI_INDEX",
         "price_action_pattern": advanced_structure["price_action_pattern"],
         "price_action_direction": advanced_structure["price_action_direction"],
         "bos_choch": advanced_structure["bos_choch"],
@@ -1084,9 +1073,6 @@ def analyze_candles(candles: list[dict]) -> dict:
         "ema21": round(ma21_value, 6),
         "ema50": round(ma50_value, 6),
         "ema_confirmation": ema_direction,
-        "ema_confirmation_role": "NON_BLOCKING",
-        "ema_confirmation_score": int(ema_confirmation_score),
-        "ema9_21_aligned": bool(ema_direction == direction and direction in ("CALL", "PUT")),
         "ema50_direction": ema50_direction,
         "ema50_filter": ema50_direction,
         "kdj_k": round(k_now, 2),
@@ -2236,21 +2222,10 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     kdj_bear = kdj_flow_bear
     kdj_direction = "CALL" if kdj_bull else ("PUT" if kdj_bear else "NEUTRO")
 
+    # EMAs ficam fora da contagem de gatilhos; serão usadas só na confirmação.
     confirms_for = {
-        "CALL": [
-            rsi_bull,
-            adx_confirms,
-            kdj_bull,
-            ma_bull,
-            ema50_bull,
-        ],
-        "PUT": [
-            rsi_bear,
-            adx_confirms,
-            kdj_bear,
-            ma_bear,
-            ema50_bear,
-        ],
+        "CALL": [rsi_bull, adx_confirms, kdj_bull],
+        "PUT": [rsi_bear, adx_confirms, kdj_bear],
     }
     confirm_count = (
         sum(bool(x) for x in confirms_for[direction])
@@ -2373,27 +2348,21 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     flow_call_conditions = {
         "rsi_pointing_up": bool(rsi_rising),
         "kdj_j_pointing_up": bool(j_rising),
-        "ema9_21_turning_up": bool(ema_flow_bull),
-        "ema50_uptrend": bool(ema50_bull),
         "not_exhausted_overbought": bool(not exhaustion_overbought),
     }
     flow_put_conditions = {
         "rsi_pointing_down": bool(rsi_falling),
         "kdj_j_pointing_down": bool(j_falling),
-        "ema9_21_turning_down": bool(ema_flow_bear),
-        "ema50_downtrend": bool(ema50_bear),
         "not_exhausted_oversold": bool(not exhaustion_oversold),
     }
     flow_call_confirmations = sum(flow_call_conditions.values())
     flow_put_confirmations = sum(flow_put_conditions.values())
     # Quatro leituras de fluxo passam a compor a confiança, não um veto.
     flow_call = (
-        rsi_rising and j_rising and not exhaustion_overbought
-        and flow_call_confirmations >= 3
+        rsi_rising and j_rising and flow_call_confirmations >= 2
     )
     flow_put = (
-        rsi_falling and j_falling and not exhaustion_oversold
-        and flow_put_confirmations >= 3
+        rsi_falling and j_falling and flow_put_confirmations >= 2
     )
 
     # Reversão por exaustão: J e RSI precisam virar na mesma direção.
@@ -2406,20 +2375,18 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         "kdj_j_pointing_down": kdj_reversal_put,
         "rsi_pointing_down": rsi_reversal_put,
         "overbought_exhaustion": bool(exhaustion_overbought),
-        "ema9_still_above_ema21": bool(ma9_value > ma21_value),
         "resistance_or_lower_high": bool(near_resistance or market_structure["lower_high"]),
     }
     reversal_call_conditions = {
         "kdj_j_pointing_up": kdj_reversal_call,
         "rsi_pointing_up": rsi_reversal_call,
         "oversold_exhaustion": bool(exhaustion_oversold),
-        "ema9_still_below_ema21": bool(ma9_value < ma21_value),
         "support_or_higher_low": bool(near_support or market_structure["higher_low"]),
     }
     reversal_put_confirmations = sum(reversal_put_conditions.values())
     reversal_call_confirmations = sum(reversal_call_conditions.values())
-    reversal_put = reversal_put_confirmations == 5
-    reversal_call = reversal_call_confirmations == 5
+    reversal_put = reversal_put_confirmations >= 3
+    reversal_call = reversal_call_confirmations >= 3
 
     mean_reversion_direction = "NEUTRO"
     mean_reversion_confirmations = 0
@@ -2524,16 +2491,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         if sideways:
             brain_score -= 4
 
-        # Expansão do afastamento EMA 9/21 confirma aceleração na direção.
-        gap_aligned = ema_gap_signed_atr * (1 if direction == "CALL" else -1)
-        if gap_aligned > 0 and ema_gap_expansion_atr > 0.015:
-            brain_score += min(7, max(1, int(ema_gap_expansion_atr * 100)))
-        elif gap_aligned > 0 and ema_gap_expansion_atr < -0.015:
-            brain_score -= 3
-        else:
-            brain_score -= 2
-
-        # Corpo e sombras do candle entram como evidência direcional.
+active EMA gap score        # Corpo e sombras do candle entram como evidência direcional.
         candle_balance = (
             diagnostics["buyer_strength_score"] - diagnostics["seller_strength_score"]
         ) * (1 if direction == "CALL" else -1)
@@ -2734,6 +2692,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         "ema21": round(ma21_value, 6),
         "ema50": round(ma50_value, 6),
         "ema_confirmation": ema_direction,
+        "ema_confirmation_role": "NON_BLOCKING_CONFIDENCE_ONLY",
         "ema_confirmation_passed": bool(
             ma_bull if candidate_direction == "CALL"
             else ma_bear if candidate_direction == "PUT"
@@ -3097,9 +3056,8 @@ def _simultaneous_fusion(indicators: dict) -> dict:
     adx_reliability = float(np.clip(adx / 25.0, 0.25, 1.0))
     dmi = dmi_component * adx_reliability
 
-    ema_component = sign_direction(indicators.get("ema_confirmation"))
     trend_component = sign_direction(indicators.get("trend_direction"))
-    trend = mean_available([ema_component, trend_component])
+    trend = trend_component
 
     bos_name = str(indicators.get("bos_choch", "")).upper()
     bos_component = (
@@ -3140,7 +3098,7 @@ def _simultaneous_fusion(indicators: dict) -> dict:
 
     weights = {
         "momentum_rsi_kdj": 0.24,
-        "trend_ema_slope": 0.17,
+        "trend_slope_context": 0.17,
         "market_structure_bos_smc": 0.18,
         "liquidity_sweep_ob_fvg": 0.13,
         "flow_and_candle_pressure": 0.14,
@@ -3149,7 +3107,7 @@ def _simultaneous_fusion(indicators: dict) -> dict:
     }
     groups = {
         "momentum_rsi_kdj": momentum,
-        "trend_ema_slope": trend,
+        "trend_slope_context": trend,
         "market_structure_bos_smc": structure,
         "liquidity_sweep_ob_fvg": liquidity,
         "flow_and_candle_pressure": flow,
@@ -3164,8 +3122,14 @@ def _simultaneous_fusion(indicators: dict) -> dict:
     direction = "CALL" if score >= threshold else "PUT" if score <= -threshold else "NEUTRO"
 
     confidence = 0
+    ema_confirmation_bonus = 0
     if direction != "NEUTRO":
-        confidence = int(round(50.0 + abs(score) * 40.0))
+        # EMA 9/21 e EMA50 só aumentam confiança quando alinhadas.
+        if sign_direction(indicators.get("ema_confirmation")) == sign_direction(direction):
+            ema_confirmation_bonus += 2
+        if sign_direction(indicators.get("ema50_direction")) == sign_direction(direction):
+            ema_confirmation_bonus += 1
+        confidence = int(round(50.0 + abs(score) * 40.0)) + ema_confirmation_bonus
         if bool(indicators.get("volatility_too_low")):
             confidence -= 4
         if bool(indicators.get("volatility_spike")):
@@ -3183,6 +3147,7 @@ def _simultaneous_fusion(indicators: dict) -> dict:
     return {
         "direction": direction,
         "confidence": confidence,
+        "ema_confirmation_bonus": ema_confirmation_bonus,
         "score": round(score, 4),
         "threshold": threshold,
         "groups": {name: round(float(value), 4) for name, value in groups.items()},
@@ -3229,6 +3194,8 @@ def analyze_candles(candles: list[dict]) -> dict:
         "fusion_adx_reliability": fusion["adx_reliability"],
         "fusion_reason": fusion["reason"],
         "fusion_confidence_is_probability": False,
+        "ema_confirmation_bonus": fusion["ema_confirmation_bonus"],
+        "ema_confirmation_role": "NON_BLOCKING_CONFIDENCE_ONLY",
         "strategy_modules_mode": "SIMULTANEOUS_FUSION_INPUTS",
         "strategy_modules_contribute_to_direction": True,
         "strategy_modules_contribute_to_confidence": True,
