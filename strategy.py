@@ -3192,10 +3192,11 @@ def _simultaneous_fusion(indicators: dict) -> dict:
     threshold = 0.16
     fusion_direction = "CALL" if score >= threshold else "PUT" if score <= -threshold else "NEUTRO"
     trigger_gate = _rsi_kdj_flow_gate(indicators)
+    # RSI/KDJ + vela/volume formam o gatilho obrigatório; a fusão permanece
+    # como contexto de confiança, sem impor um segundo voto direcional.
     direction = (
-        fusion_direction
-        if fusion_direction == trigger_gate.get("direction")
-        and trigger_gate.get("passed")
+        trigger_gate.get("direction", "NEUTRO")
+        if trigger_gate.get("passed")
         else "NEUTRO"
     )
 
@@ -3207,7 +3208,8 @@ def _simultaneous_fusion(indicators: dict) -> dict:
             ema_confirmation_bonus += 2
         if sign_direction(indicators.get("ema50_direction")) == sign_direction(direction):
             ema_confirmation_bonus += 1
-        confidence = int(round(50.0 + abs(score) * 40.0)) + ema_confirmation_bonus
+        directional_score = max(0.0, score if direction == "CALL" else -score)
+        confidence = int(round(50.0 + directional_score * 40.0)) + ema_confirmation_bonus
         if bool(indicators.get("volatility_too_low")):
             confidence -= 4
         if bool(indicators.get("volatility_spike")):
