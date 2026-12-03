@@ -3594,7 +3594,20 @@ def _simultaneous_fusion(indicators: dict) -> dict:
     if direction in ("CALL", "PUT"):
         previous_strength = float(trigger_gate.get("previous_candle_strength", 0.0) or 0.0)
         flow_strength = float(indicators.get("flow_strength", 0.0) or 0.0)
-        confidence = int(round(48.0 + 0.30 * previous_strength + 0.20 * flow_strength))
+        directional_score = float(
+            (trigger_gate.get("directional_scores") or {}).get(direction, 0.0) or 0.0
+        )
+        independent_confirmations = int(
+            (trigger_gate.get("directional_confirmations") or {}).get(direction, 0) or 0
+        )
+        # Confiança é um índice heurístico de confluência, não probabilidade de ganho.
+        confidence = int(round(
+            48.0
+            + min(directional_score, 7.0) * 4.0
+            + min(independent_confirmations, 4) * 1.5
+            + min(previous_strength, 40.0) * 0.05
+            + min(flow_strength, 40.0) * 0.05
+        ))
         if trigger_gate.get("rsi_kdj_confirmation"):
             confidence += 5
         if trigger_gate.get("structure_confirmation"):
