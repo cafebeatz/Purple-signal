@@ -2296,19 +2296,22 @@ async def _start_scan_with_config(
 
     supported_assets = [
         asset for asset in session.assets
-        if _m1_operable_modes(session, asset)
+        if _m1_confirmed_modes(session, asset)
     ]
     if not supported_assets:
-        expected_modes = (
-            "Binary (simulado)" if session.simulated else
-            "Turbo" if str(session.broker).lower() == "iqoption" else
-            "Binary"
-        )
         raise HTTPException(
             status_code=409,
             detail=(
-                f"A corretora conectou, mas não confirmou ativos operáveis em M1 "
-                f"na(s) modalidade(s) {expected_modes}. Atualize a lista de ativos e tente novamente."
+                "A corretora conectou, mas não confirmou nenhum ativo Binary ou Turbo "
+                "para análise. Atualize a lista de ativos e tente novamente."
+            ),
+        )
+    if auto_trade and not any(_m1_operable_modes(session, asset) for asset in supported_assets):
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "A varredura pode analisar os ativos Binary/Turbo confirmados, mas não há "
+                "modalidade compatível para executar ordens M1 nesta sessão."
             ),
         )
 
