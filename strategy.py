@@ -3117,8 +3117,8 @@ def _price_action_primary_gate(indicators: dict) -> dict:
 
     # Faixa central: J acima de K e D aponta compra; abaixo de ambos aponta venda.
     central_rsi = 45.0 <= rsi_value <= 55.0
-    central_call = bool(central_rsi and j_above_both and rsi_direction == "UP")
-    central_put = bool(central_rsi and j_below_both and rsi_direction == "DOWN")
+    central_call = bool(central_rsi and j_above_both)
+    central_put = bool(central_rsi and j_below_both)
 
     # Fora da faixa central/extremos, inclinação do RSI e cruzamento de J/K precisam coincidir.
     directional_call = bool(rsi_direction == "UP" and j_cross_up)
