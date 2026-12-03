@@ -3141,7 +3141,7 @@ def _rsi_kdj_flow_gate(indicators: dict) -> dict:
         "candidate_direction": candidate,
         "reason": reason,
         "rsi": round(rsi_value, 2),
-        "rsi_call_threshold": 51.0,
+        "rsi_call_threshold": 41.0,
         "rsi_put_threshold": 41.0,
         "rsi_confirmed_call": rsi_call,
         "rsi_confirmed_put": rsi_put,
