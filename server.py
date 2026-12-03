@@ -2755,6 +2755,54 @@ async def admin_set_member_status(user_id: str, payload: MemberStatusIn, user=De
     return {"ok": True, "user_id": user_id, "membership_status": status}
 
 
+@api.post("/admin/members/{user_id}/affiliate-decision")
+async def admin_decide_member_affiliate(user_id: str, request: Request, user=Depends(get_current_user)):
+    """Aceita ou recusa um cadastro afiliado após revisão do administrador."""
+    if not _member_admin(user):
+        raise HTTPException(status_code=403, detail="Acesso exclusivo do administrador.")
+    member = await db.users.find_one({"id": user_id, "role": {"$ne": "admin"}})
+    if not member:
+        raise HTTPException(status_code=404, detail="Membro não encontrado.")
+    click = await db.affiliate_clicks.find_one({"user_id": user_id})
+    if not click:
+        raise HTTPException(status_code=409, detail="Este membro ainda não possui registro de clique ou conversão afiliada.")
+    try:
+        payload = await request.json()
+    except Exception:
+        payload = {}
+    decision = str(payload.get("decision", "")).strip().lower()
+    if decision not in {"approve", "reject"}:
+        raise HTTPException(status_code=422, detail="Decisão inválida. Use approve ou reject.")
+    now = iso_now()
+    if decision == "approve":
+        await db.users.update_one({"id": user_id}, {"$set": {
+            "affiliate_verified": True,
+            "affiliate_verified_at": now,
+            "affiliate_verification_method": "admin_review",
+            "affiliate_verified_by": user["id"],
+            "affiliate_review_status": "approved",
+        }})
+        status = "approved"
+        message = "Cadastro aprovado e áreas do Purple Signal liberadas."
+    else:
+        await db.users.update_one({"id": user_id}, {"$set": {
+            "affiliate_verified": False,
+            "affiliate_reviewed_at": now,
+            "affiliate_review_status": "rejected",
+            "affiliate_rejected_by": user["id"],
+        }})
+        status = "rejected"
+        message = "Cadastro recusado. O acesso às áreas permanece restrito."
+    await db.affiliate_clicks.update_one({"user_id": user_id}, {"$set": {
+        "status": status, "reviewed_at": now, "reviewed_by": user["id"],
+    }})
+    await db.affstore_events.update_many(
+        {"purple_signal_user_id": user_id},
+        {"$set": {"status": status, "reviewed_at": now, "reviewed_by": user["id"]}},
+    )
+    return {"ok": True, "user_id": user_id, "status": status, "message": message}
+
+
 @api.post("/admin/members/{user_id}/affiliate-release")
 async def admin_release_member_affiliate(user_id: str, user=Depends(get_current_user)):
     """Liberação manual das áreas do robô após conferência administrativa do cadastro afiliado."""
