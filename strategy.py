@@ -3231,6 +3231,9 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     # Zona de aproximação: não abrir CALL quando o RSI já está chegando
     # ao extremo superior (70). Aguarda o RSI aliviar antes de liberar compra.
     rsi_near_overbought_exhaustion = rsi_value >= 65.0
+    # Espelho preventivo para PUT: aguarda o RSI aliviar quando está em/chegando
+    # à sobrevenda (limite 23; faixa de aproximação até 28).
+    rsi_near_oversold_exhaustion = rsi_value <= 28.0
     exhaustion_reversal_put = bool(
         overbought_exhaustion and rsi_direction == "DOWN" and kdj_j_direction == "DOWN"
     )
@@ -3251,14 +3254,34 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     buyer_strength = float(indicators.get("buyer_strength_score", 0.0) or 0.0)
     seller_strength = float(indicators.get("seller_strength_score", 0.0) or 0.0)
     candle_pressure = (buyer_strength - seller_strength) / 100.0
+    candle_strength_direction = str(
+        indicators.get("candle_strength_direction", "NEUTRO")
+    ).upper()
+    candle_body_flow = float(indicators.get("candle_body_flow", 0.0) or 0.0)
 
     k = float(indicators.get("kdj_k", 50.0) or 50.0)
     d = float(indicators.get("kdj_d", 50.0) or 50.0)
     j = float(indicators.get("kdj_j", 50.0) or 50.0)
     kdj_j_previous = float(indicators.get("kdj_j_previous", j))
     kdj_j_previous_previous = float(indicators.get("kdj_j_previous_previous", kdj_j_previous))
+    kdj_k_previous = float(indicators.get("kdj_k_previous", k))
+    kdj_d_previous = float(indicators.get("kdj_d_previous", d))
     j_turning_up = bool(j > kdj_j_previous and kdj_j_previous <= kdj_j_previous_previous)
     j_turning_down = bool(j < kdj_j_previous and kdj_j_previous >= kdj_j_previous_previous)
+
+    # Cruzamento confirmado do J através das duas linhas no mesmo candle fechado.
+    j_crossed_up_both = bool(
+        kdj_j_previous <= kdj_k_previous
+        and kdj_j_previous <= kdj_d_previous
+        and j > k
+        and j > d
+    )
+    j_crossed_down_both = bool(
+        kdj_j_previous >= kdj_k_previous
+        and kdj_j_previous >= kdj_d_previous
+        and j < k
+        and j < d
+    )
     oversold_exhaustion = bool(rsi_value <= 23.0 and j <= -13.0)
     exhaustion_reversal_call = bool(oversold_exhaustion)
     # Gatilhos: exaustão conjunta, alinhamento completo ou virada direcional de J.
@@ -3267,8 +3290,15 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     kdj_call_exhaustion = bool(rsi_value <= 23.0 and j <= -13.0)
     kdj_call_turn = bool(j_turning_up and rsi_value > 31.0)
     kdj_put_turn = bool(j_turning_down and rsi_value < 41.0)
-    call_primary_setup = bool(kdj_call_exhaustion or kdj_call_alignment or kdj_call_turn)
-    put_primary_setup = bool(kdj_put_alignment or kdj_put_turn)
+
+    # O cruzamento J acima/abaixo de K e D é um gatilho adicional de entrada.
+    # A força direcional da vela é validada separadamente antes de autorizar.
+    call_primary_setup = bool(
+        j_crossed_up_both or kdj_call_exhaustion or kdj_call_alignment or kdj_call_turn
+    )
+    put_primary_setup = bool(
+        j_crossed_down_both or kdj_put_alignment or kdj_put_turn
+    )
     rsi_momentum = "CALL" if call_primary_setup else "PUT" if put_primary_setup else "NEUTRO"
     kdj_momentum = "CALL" if call_primary_setup else "PUT" if put_primary_setup else "NEUTRO"
     rsi_kdj_candidate = (
@@ -3470,6 +3500,38 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         required_score, required_confirms, required_context = 3.20, 2, 2
         mode = "MULTI_STRATEGY_FALLBACK"
 
+    crossover_strength_confirmed = bool(
+        (j_crossed_up_both
+         and buyer_strength >= 25
+         and buyer_strength >= seller_strength + 5
+         and (
+             candle_strength_direction == "CALL"
+             or candle_pressure >= 0.05
+             or candle_body_flow >= 0.08
+         ))
+        or
+        (j_crossed_down_both
+         and seller_strength >= 25
+         and seller_strength >= buyer_strength + 5
+         and (
+             candle_strength_direction == "PUT"
+             or candle_pressure <= -0.05
+             or candle_body_flow <= -0.08
+         ))
+    )
+
+    crossed_without_strength = bool(
+        (j_crossed_up_both and not (
+            buyer_strength >= 25 and buyer_strength >= seller_strength + 5
+            and (candle_strength_direction == "CALL" or candle_pressure >= 0.05 or candle_body_flow >= 0.08)
+        ))
+        or
+        (j_crossed_down_both and not (
+            seller_strength >= 25 and seller_strength >= buyer_strength + 5
+            and (candle_strength_direction == "PUT" or candle_pressure <= -0.05 or candle_body_flow <= -0.08)
+        ))
+    )
+
     passed = bool(
         selected in {"CALL", "PUT"}
         and selected_score >= required_score
@@ -3479,6 +3541,8 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         and not selected_data.get("strong_opposing_flow")
         # Bloqueio preventivo: KDJ em compra não autoriza CALL se RSI >= 65.
         and not (selected == "CALL" and rsi_near_overbought_exhaustion)
+        and not (selected == "PUT" and rsi_near_oversold_exhaustion)
+        and not crossed_without_strength
         and not ((overbought_exhaustion and selected == "CALL") or (oversold_exhaustion and selected == "PUT"))
     )
     direction = selected if passed else "NEUTRO"
@@ -3489,6 +3553,10 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         reason = "GATILHO_ALTERNATIVO_CONFIRMADO_POR_MULTIPLAS_ESTRATEGIAS"
     elif selected == "CALL" and rsi_near_overbought_exhaustion:
         reason = "AGUARDANDO_RSI_ALIVIAR_ZONA_DE_EXAUSTAO"
+    elif selected == "PUT" and rsi_near_oversold_exhaustion:
+        reason = "AGUARDANDO_RSI_ALIVIAR_ZONA_DE_SOBREVENDA"
+    elif crossed_without_strength:
+        reason = "CRUZAMENTO_J_K_D_SEM_FORCA_DIRECIONAL"
     elif selected in {"CALL", "PUT"} and selected_data.get("strong_opposing_flow"):
         reason = "BLOQUEADO_POR_FLUXO_FORTE_CONTRARIO"
     elif not primary_trigger and selected in {"CALL", "PUT"} and selected_confirms < required_confirms:
@@ -3554,7 +3622,13 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         "rsi_overbought_exhaustion": overbought_exhaustion,
         "rsi_near_overbought_exhaustion": rsi_near_overbought_exhaustion,
         "rsi_call_waiting_exhaustion": bool(selected == "CALL" and rsi_near_overbought_exhaustion and not passed),
+        "rsi_near_oversold_exhaustion": rsi_near_oversold_exhaustion,
+        "rsi_put_waiting_exhaustion": bool(selected == "PUT" and rsi_near_oversold_exhaustion and not passed),
         "rsi_oversold_exhaustion": oversold_exhaustion,
+        "kdj_j_crossed_up_both": bool(j_crossed_up_both),
+        "kdj_j_crossed_down_both": bool(j_crossed_down_both),
+        "kdj_crossover_strength_confirmed": crossover_strength_confirmed,
+        "kdj_crossover_entry_timing": "NEXT_CANDLE_AFTER_CLOSED_CROSS",
         "exhaustion_priority": (
             "REVERSAL_SELL_PRIORITY" if overbought_exhaustion else
             "REVERSAL_BUY_PRIORITY" if oversold_exhaustion else "NORMAL"
