@@ -2554,8 +2554,7 @@ active EMA gap score        # Corpo e sombras do candle entram como evidência d
             if trend_direction != direction:
                 entry_context_warnings.append("REVERSAO_CONTRA_TENDENCIA")
             if ema50_direction != direction:
-                brain_score -= 5
-                entry_context_warnings.append("EMA100_CONTRARIA_A_REVERSAO")
+                entry_context_warnings.append("EMA50_DIVERGENTE_SEM_BLOQUEIO")
             if flow * direction_sign <= -0.35:
                 brain_score -= 8
                 entry_context_warnings.append("FLUXO_CONTRARIO_A_REVERSAO_PENALIZADO")
@@ -2564,8 +2563,7 @@ active EMA gap score        # Corpo e sombras do candle entram como evidência d
                 brain_score -= 8
                 entry_context_warnings.append("TENDENCIA_DIVERGENTE_PENALIZADA")
             if ema50_direction != direction:
-                brain_score -= 5
-                entry_context_warnings.append("EMA100_DIVERGENTE_PENALIZADA")
+                entry_context_warnings.append("EMA50_DIVERGENTE_SEM_BLOQUEIO")
             aligned_flow_pressure = flow * direction_sign
             if aligned_flow_pressure <= -0.20:
                 brain_score -= 10
