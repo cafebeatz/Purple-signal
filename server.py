@@ -598,7 +598,7 @@ def _analyze_last_three_closed(candles: list[dict]) -> dict:
         indicators.get("final_entry_confirmation", "NO_CANDIDATE")
     ).upper()
     final_passed = bool(indicators.get("final_entry_confirmation_passed"))
-    final_approved = final_status in {"APPROVED", "CONFIRMED_AFTER_OPPOSING_FORCE", "FUSION_APPROVED"}
+    final_approved = final_status in {"APPROVED", "CONFIRMED_AFTER_OPPOSING_FORCE", "FUSION_APPROVED", "PRICE_ACTION_APPROVED"}
 
     # Os módulos paralelos são consultivos. A confirmação direcional considera
     # a leitura das velas, mas não exige que três janelas de análise concordem.
@@ -1277,25 +1277,20 @@ async def _process_delayed_entries(user_id: str, state: dict, session: BrokerSes
             or "NEUTRO"
         ).upper()
 
-        # Só uma confirmação final explícita em análise atualizada libera a ordem.
-        # WAIT, NEUTRO ou divergência continuam aguardando; não há cancelamento por
-        # simplesmente terem passado duas velas.
+        # Price action/fluxo definem a entrada. RSI e KDJ ficam como confirmação
+        # secundária e divergência é registrada, mas não veta o gatilho principal.
         rsi_direction = str(indicators.get("rsi_direction", "FLAT")).upper()
         kdj_direction = str(indicators.get("kdj_fast_direction", "FLAT")).upper()
         rsi_kdj_j_priority = bool(indicators.get("rsi_kdj_j_cross_priority"))
         opposing_momentum = bool(
-            not rsi_kdj_j_priority
-            and (
-                (chosen_direction == "CALL" and rsi_direction == "DOWN" and kdj_direction == "DOWN")
-                or (chosen_direction == "PUT" and rsi_direction == "UP" and kdj_direction == "UP")
-            )
+            (chosen_direction == "CALL" and rsi_direction == "DOWN" and kdj_direction == "DOWN")
+            or (chosen_direction == "PUT" and rsi_direction == "UP" and kdj_direction == "UP")
         )
         confirmed = (
             bool(analysis.get("ready"))
             and chosen_direction in {"CALL", "PUT"}
             and final_passed
-            and final_status in {"APPROVED", "CONFIRMED_AFTER_OPPOSING_FORCE", "FUSION_APPROVED"}
-            and not opposing_momentum
+            and final_status in {"APPROVED", "CONFIRMED_AFTER_OPPOSING_FORCE", "FUSION_APPROVED", "PRICE_ACTION_APPROVED"}
         )
         if not confirmed:
             review.update({
