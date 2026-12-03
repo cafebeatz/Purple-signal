@@ -1819,12 +1819,11 @@ Direction = Literal["CALL", "PUT", "NEUTRO"]
 
 
 def _analyze_breakout_ma_rsi(candles: list[dict]) -> dict:
-    """Estratégia de rompimento confirmada por médias móveis e RSI.
+    """Estratégia auxiliar de rompimento confirmada por preço e RSI.
 
-    Usa somente candles fechados recebidos pelo chamador. O rompimento é
-    medido contra a máxima/mínima das 20 velas anteriores, sem incluir
-    a vela avaliada. Mantém o contrato de retorno usado pelo server.py.
-    """
+    Médias móveis são apenas contexto e nunca são requisito de entrada.
+    O rompimento é medido contra as 20 velas anteriores. Mantém o contrato
+    de retorno usado pelo server.py."""
     if not isinstance(candles, (list, tuple)) or len(candles) < 50:
         return {
             "ready": False,
@@ -1891,22 +1890,21 @@ def _analyze_breakout_ma_rsi(candles: list[dict]) -> dict:
     bullish_breakout = price > prior_high
     bearish_breakout = price < prior_low
 
+    # Médias móveis ficam somente como contexto visual; não participam do gatilho.
     ma_bull = e9 > e21 and e21 > e50 and e9 > e9_prev and e21 > e21_prev
     ma_bear = e9 < e21 and e21 < e50 and e9 < e9_prev and e21 < e21_prev
-    # RSI confirma momentum, mas evita entradas já muito esticadas.
     rsi_bull = 52.0 <= rsi_value <= 72.0
     rsi_bear = 28.0 <= rsi_value <= 48.0
 
     direction = "NEUTRO"
     breakout = "NONE"
-    if bullish_breakout and ma_bull and rsi_bull:
+    if bullish_breakout and rsi_bull:
         direction, breakout = "CALL", "ROMPIMENTO_ALTA"
-    elif bearish_breakout and ma_bear and rsi_bear:
+    elif bearish_breakout and rsi_bear:
         direction, breakout = "PUT", "ROMPIMENTO_BAIXA"
 
     confirmations = sum((
         bullish_breakout if direction == "CALL" else bearish_breakout if direction == "PUT" else False,
-        ma_bull if direction == "CALL" else ma_bear if direction == "PUT" else False,
         rsi_bull if direction == "CALL" else rsi_bear if direction == "PUT" else False,
     ))
     breakout_distance = (
@@ -1918,7 +1916,6 @@ def _analyze_breakout_ma_rsi(candles: list[dict]) -> dict:
     )
     confidence = (
         min(95, 62 + int(min(max(breakout_distance, 0.0), 20) * 0.8)
-            + (8 if abs(e9 - e21) > 0 else 0)
             + (5 if (58 <= rsi_value <= 68 if direction == "CALL"
                      else 32 <= rsi_value <= 42) else 0))
         if direction != "NEUTRO" else 0
@@ -1948,11 +1945,11 @@ def _analyze_breakout_ma_rsi(candles: list[dict]) -> dict:
         "final_entry_confirmation": "APPROVED" if direction in ("CALL", "PUT") else "NO_CANDIDATE",
         "final_entry_confirmation_passed": direction in ("CALL", "PUT"),
         "final_entry_confirmation_reason": (
-            "ROMPIMENTO_MA_RSI_CONFIRMADOS" if direction in ("CALL", "PUT")
-            else "AGUARDANDO_ROMPIMENTO_COM_TENDENCIA_E_RSI_ALINHADOS"
+            "ROMPIMENTO_PRECO_RSI_CONFIRMADOS" if direction in ("CALL", "PUT")
+            else "AGUARDANDO_ROMPIMENTO_E_RSI_ALINHADOS"
         ),
         "entry_filter_reasons": [] if direction in ("CALL", "PUT") else [
-            "ROMPIMENTO_MA_RSI_NAO_ALINHADOS"
+            "ROMPIMENTO_PRECO_RSI_NAO_ALINHADOS"
         ],
         "flow_direction": "NAO_UTILIZADO",
         "signal_mode": "BREAKOUT" if direction in ("CALL", "PUT") else "NONE",
@@ -3643,7 +3640,7 @@ def analyze_candles(candles: list[dict]) -> dict:
         "fusion_direction_before_trigger_gate": fusion["fusion_direction"],
         "fusion_confidence_is_probability": False,
         "ema_confirmation_bonus": fusion["ema_confirmation_bonus"],
-        "ema_confirmation_role": "NON_BLOCKING_CONFIDENCE_ONLY",
+        "ema_confirmation_role": "CONTEXT_ONLY_NO_TRIGGER_NO_CONFIDENCE",
         "strategy_modules_mode": "ADVISORY_DIAGNOSTICS_ONLY",
         "strategy_modules_contribute_to_direction": False,
         "strategy_modules_contribute_to_confidence": False,
