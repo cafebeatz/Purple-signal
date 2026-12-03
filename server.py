@@ -397,11 +397,11 @@ def _m1_operable_modes(session: BrokerSession, asset: str) -> list[str]:
         supported = {"binary"}
     elif str(session.broker).lower() == "iqoption":
         # Na integração IQ Option, expiração M1 é roteada como Turbo.
-        supported = {"turbo", "digital"}
+        supported = {"turbo"}
     else:
         # A integração Polarium envia operações M1 como Binary.
         supported = {"binary"}
-    return [mode for mode in ("turbo", "digital", "binary") if mode in available and mode in supported]
+    return [mode for mode in ("turbo", "binary") if mode in available and mode in supported]
 
 
 def _session_out(session: BrokerSession) -> dict:
@@ -416,7 +416,6 @@ def _session_out(session: BrokerSession) -> dict:
         "assets_count": len(session.assets),
         "asset_mode_counts": {
             "binary": sum("binary" in modes for modes in session.asset_modes.values()),
-            "digital": sum("digital" in modes for modes in session.asset_modes.values()),
             "turbo": sum("turbo" in modes for modes in session.asset_modes.values()),
         },
         "asset_counts": {
@@ -1940,9 +1939,7 @@ async def _scan_loop(user_id: str) -> None:
                                 },
                                 **analysis,
                             }
-                            # Um mesmo ativo pode estar disponível em Binary,
-                            # Digital ou nas duas modalidades. Mantemos cada opção
-                            # separada para o envio/validação usar o tipo correto.
+                            # Mantém separadas apenas as modalidades operáveis Binary/Turbo.
                             available_modes = _m1_operable_modes(session, asset)
                             for option_type in available_modes:
                                 mode_item = {**item, "option_type": option_type}
@@ -2179,7 +2176,7 @@ async def _start_scan_with_config(
     if not supported_assets:
         expected_modes = (
             "Binary (simulado)" if session.simulated else
-            "Turbo/Digital" if str(session.broker).lower() == "iqoption" else
+            "Turbo" if str(session.broker).lower() == "iqoption" else
             "Binary"
         )
         raise HTTPException(
@@ -3071,10 +3068,9 @@ async def robot_start(
             detail="A corretora respondeu à atualização, mas não confirmou ativos disponíveis. Verifique a conexão e atualize o mercado na corretora.",
         )
     logger.info(
-        "Auto-trade: ativos atualizados antes da ativação; total=%s, turbo=%s, digital=%s",
+        "Auto-trade: ativos atualizados antes da ativação; total=%s, turbo=%s",
         asset_counts.get("total", len(session.assets)),
         sum("turbo" in modes for modes in session.asset_modes.values()),
-        sum("digital" in modes for modes in session.asset_modes.values()),
     )
     if state.get("risk_halted"):
         raise HTTPException(status_code=423, detail="Robô bloqueado pela proteção diária: " + state["risk_reason"])
