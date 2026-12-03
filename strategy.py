@@ -3388,42 +3388,92 @@ def _price_action_primary_gate(indicators: dict) -> dict:
 
     call = side_details["CALL"]
     put = side_details["PUT"]
-    score_margin = abs(call["score"] - put["score"])
-    # A direção é definida primeiro pelo alinhamento RSI+KDJ; os demais
-    # grupos apenas qualificam/confirmam esse candidato, não escolhem o lado.
-    selected = rsi_kdj_candidate
-    selected_data = side_details.get(selected, {})
-    context_count = (
-        sum(
-            1 for key in ("trend_direction", "market_structure_direction", "price_action_direction")
-            if str(indicators.get(key, "NEUTRO")).upper() == selected
-        )
-        + int(rsi_momentum == selected)
-        + int(kdj_momentum == selected)
-    ) if selected in {"CALL", "PUT"} else 0
 
-    # Para sair do neutro, precisa de contexto direcional e pelo menos duas
-    # confirmações independentes; não exige todos os filtros em simultâneo.
+    # Se RSI+KDJ não formarem o gatilho principal, calcula uma segunda
+    # rota usando somente a confluência das demais estratégias.
+    def secondary_metrics(side):
+        data = side_details[side]
+        indicator_points = (
+            (1.65 if rsi_momentum == side else 0.0)
+            + (1.85 if kdj_momentum == side else 0.0)
+            + (0.45 if rsi_momentum == side and kdj_momentum == side else 0.0)
+        )
+        indicator_confirms = (
+            int(rsi_momentum == side)
+            + int(kdj_momentum == side)
+            + int(rsi_momentum == side and kdj_momentum == side)
+        )
+        secondary_score = data["score"] - indicator_points
+        secondary_confirms = max(0, data["confirmations"] - indicator_confirms)
+        secondary_context = sum(
+            int(value == side)
+            for value in (trend, structure, price_action, flow_direction, previous_direction)
+        )
+        secondary_context += int(sign_flow_pressure(side, candle_pressure) >= 0.03)
+        return secondary_score, secondary_confirms, secondary_context
+
+    def sign_flow_pressure(side, pressure):
+        return pressure if side == "CALL" else -pressure
+
+    secondary = {
+        side: secondary_metrics(side) for side in ("CALL", "PUT")
+    }
+    secondary_call, secondary_put = secondary["CALL"], secondary["PUT"]
+    secondary_margin = abs(secondary_call[0] - secondary_put[0])
+
+    primary_trigger = rsi_kdj_candidate in {"CALL", "PUT"}
+    if primary_trigger:
+        selected = rsi_kdj_candidate
+        selected_data = side_details[selected]
+        score_margin = abs(call["score"] - put["score"])
+        context_count = (
+            sum(
+                1 for key in ("trend_direction", "market_structure_direction", "price_action_direction")
+                if str(indicators.get(key, "NEUTRO")).upper() == selected
+            )
+            + int(rsi_momentum == selected)
+            + int(kdj_momentum == selected)
+        )
+        required_score, required_confirms, required_context = 2.75, 2, 2
+        selected_score = selected_data["score"]
+        selected_confirms = selected_data["confirmations"]
+        mode = "RSI_KDJ_PRIMARY"
+    else:
+        selected = (
+            "CALL" if secondary_call[0] > secondary_put[0]
+            else "PUT" if secondary_put[0] > secondary_call[0]
+            else "NEUTRO"
+        )
+        selected_data = side_details.get(selected, {})
+        selected_score, selected_confirms, context_count = secondary.get(selected, (0.0, 0, 0))
+        score_margin = secondary_margin
+        # Rota alternativa é deliberadamente mais exigente: exige várias
+        # estratégias independentes apontando para o mesmo lado.
+        required_score, required_confirms, required_context = 3.20, 2, 2
+        mode = "MULTI_STRATEGY_FALLBACK"
+
     passed = bool(
         selected in {"CALL", "PUT"}
-        and selected_data["score"] >= 2.75
+        and selected_score >= required_score
         and score_margin >= 0.65
-        and context_count >= 2
-        and selected_data["confirmations"] >= 2
-        and not selected_data["strong_opposing_flow"]
+        and context_count >= required_context
+        and selected_confirms >= required_confirms
+        and not selected_data.get("strong_opposing_flow")
         and not ((overbought_exhaustion and selected == "CALL") or (oversold_exhaustion and selected == "PUT"))
     )
     direction = selected if passed else "NEUTRO"
 
-    if passed:
-        reason = "OPORTUNIDADE_CONFIRMADA_POR_CONFLUENCIA_COMBINADA"
+    if passed and mode == "RSI_KDJ_PRIMARY":
+        reason = "GATILHO_RSI_KDJ_CONFIRMADO_COM_CONFLUENCIA"
+    elif passed:
+        reason = "GATILHO_ALTERNATIVO_CONFIRMADO_POR_MULTIPLAS_ESTRATEGIAS"
     elif selected in {"CALL", "PUT"} and selected_data.get("strong_opposing_flow"):
         reason = "BLOQUEADO_POR_FLUXO_FORTE_CONTRARIO"
-    elif selected in {"CALL", "PUT"} and context_count == 0:
-        reason = "AGUARDANDO_CONTEXTO_DE_TENDENCIA_ESTRUTURA_OU_PRICE_ACTION"
-    elif selected in {"CALL", "PUT"} and selected_data["confirmations"] < 2:
-        reason = "AGUARDANDO_DUAS_CONFIRMACOES_INDEPENDENTES"
-    elif selected in {"CALL", "PUT"} and selected_data["score"] < 2.75:
+    elif not primary_trigger and selected in {"CALL", "PUT"} and selected_confirms < required_confirms:
+        reason = "FALLBACK_AGUARDANDO_DUAS_CONFIRMACOES_INDEPENDENTES"
+    elif not primary_trigger and selected in {"CALL", "PUT"} and context_count < required_context:
+        reason = "FALLBACK_AGUARDANDO_CONFLUENCIA_DE_CONTEXTO"
+    elif selected in {"CALL", "PUT"} and selected_score < required_score:
         reason = "CONFLUENCIA_AINDA_FRACA"
     elif selected in {"CALL", "PUT"} and score_margin < 0.65:
         reason = "DIRECOES_EM_CONFLITO_SEM_VANTAGEM_CLARA"
@@ -3449,8 +3499,14 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         "passed": direction in {"CALL", "PUT"},
         "direction": direction,
         "candidate_direction": direction if direction != "NEUTRO" else selected,
+        "trigger_mode": mode,
+        "primary_rsi_kdj_aligned": primary_trigger,
+        "fallback_used": mode == "MULTI_STRATEGY_FALLBACK",
+        "fallback_score": round(selected_score, 2),
+        "fallback_confirmations": selected_confirms,
+        "fallback_context_count": context_count if mode == "MULTI_STRATEGY_FALLBACK" else 0,
         "reason": reason,
-        "primary_basis": "RSI14_KDJ933_PRIMARY_TRIGGER_WITH_SECONDARY_CONTEXT_CONFIRMATION",
+        "primary_basis": "RSI14_KDJ933_WITH_MULTI_STRATEGY_FALLBACK",
         "trend_direction": trend,
         "flow_direction": flow_direction,
         "flow_passed": flow_passed,
@@ -3487,7 +3543,7 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         "context_count": context_count,
         "minimum_score": 2.75,
         "minimum_confirmations": 2,
-        "indicator_priority": ["RSI14", "KDJ933", "PRICE_ACTION", "FLOW", "CANDLES", "MARKET_STRUCTURE"],
+        "indicator_priority": ["RSI14", "KDJ933", "THEN_MULTI_STRATEGY_CONFLUENCE", "PRICE_ACTION", "FLOW", "CANDLES", "MARKET_STRUCTURE"],
     }
 
 
@@ -3687,7 +3743,7 @@ def analyze_candles(candles: list[dict]) -> dict:
     direction = fusion["direction"]
     indicators.update({
         "strategy_version": "V16_RSI14_KDJ933_PRIMARY_TRIGGER",
-        "primary_strategy": "RSI14_KDJ933_PRIMARY_TRIGGER",
+        "primary_strategy": "RSI14_KDJ933_PRIMARY_WITH_MULTI_STRATEGY_FALLBACK",
         "fusion_model": "CONTINUOUS_NORMALIZED_MULTI_GROUP",
         "fusion_mode": "SIMULTANEOUS_NO_VOTING_NO_FIXED_GATE",
         "fusion_score": fusion["score"],
@@ -3701,8 +3757,10 @@ def analyze_candles(candles: list[dict]) -> dict:
         "rsi_exhaustion_priority": fusion["trigger_gate"].get("exhaustion_priority", "NORMAL"),
         "rsi_exhaustion_reversal_confirmed": bool(fusion["trigger_gate"].get("exhaustion_reversal_confirmed")),
         "rsi_exhaustion_priority_bonus": 12 if fusion["trigger_gate"].get("exhaustion_reversal_confirmed") else 0,
-        "rsi_kdj_primary_trigger_passed": bool(fusion["trigger_gate"].get("passed")),
+        "rsi_kdj_primary_trigger_passed": bool(fusion["trigger_gate"].get("primary_rsi_kdj_aligned")),
         "rsi_kdj_primary_trigger_reason": fusion["trigger_gate"].get("reason"),
+        "multi_strategy_fallback_used": bool(fusion["trigger_gate"].get("fallback_used")),
+        "entry_trigger_mode": fusion["trigger_gate"].get("trigger_mode", "RSI_KDJ_PRIMARY"),
         # Campos antigos preservados para compatibilidade com a interface.
         "rsi_kdj_flow_gate": fusion["trigger_gate"],
         "rsi_kdj_flow_gate_passed": bool(fusion["trigger_gate"].get("passed")),
@@ -3725,7 +3783,7 @@ def analyze_candles(candles: list[dict]) -> dict:
         "strategy_modules_active": fusion["active_modules"],
         "entry_filter_passed": direction in ("CALL", "PUT"),
         "candidate_direction": direction,
-        "final_entry_confirmation": "RSI_KDJ_TRIGGER_CONFIRMED" if direction != "NEUTRO" else "WAIT_RSI_KDJ_ALIGNMENT_AND_CONTEXT",
+        "final_entry_confirmation": fusion["trigger_gate"].get("trigger_mode", "RSI_KDJ_PRIMARY") + "_CONFIRMED" if direction != "NEUTRO" else "WAIT_PRIMARY_OR_FALLBACK_CONFLUENCE",
         "final_entry_confirmation_passed": direction != "NEUTRO",
         "final_entry_confirmation_reason": (
             fusion["reason"] if direction != "NEUTRO"
