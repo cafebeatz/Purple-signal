@@ -443,6 +443,15 @@ def _analyze_with_confirmed_momentum_reversal(candles: list[dict]) -> dict:
     return analyze_candles(candles)
 
 
+def _entry_status_approved(status: str) -> bool:
+    """Aceita estados legados e os estados dinâmicos do motor V16."""
+    normalized = str(status or "").strip().upper()
+    return normalized in {
+        "APPROVED", "CONFIRMED_AFTER_OPPOSING_FORCE",
+        "FUSION_APPROVED", "PRICE_ACTION_APPROVED",
+    } or normalized.endswith("_CONFIRMED")
+
+
 def _select_parallel_strategy_candidate(analysis: dict) -> dict:
     """Usa os módulos como filtros exploratórios e de prioridade, nunca como travas."""
     result = dict(analysis)
@@ -598,7 +607,7 @@ def _analyze_last_three_closed(candles: list[dict]) -> dict:
         indicators.get("final_entry_confirmation", "NO_CANDIDATE")
     ).upper()
     final_passed = bool(indicators.get("final_entry_confirmation_passed"))
-    final_approved = final_status in {"APPROVED", "CONFIRMED_AFTER_OPPOSING_FORCE", "FUSION_APPROVED", "PRICE_ACTION_APPROVED"}
+    final_approved = _entry_status_approved(final_status)
 
     # Os módulos paralelos são consultivos. A confirmação direcional considera
     # a leitura das velas, mas não exige que três janelas de análise concordem.
@@ -1300,7 +1309,7 @@ async def _process_delayed_entries(user_id: str, state: dict, session: BrokerSes
             bool(analysis.get("ready"))
             and chosen_direction in {"CALL", "PUT"}
             and final_passed
-            and final_status in {"APPROVED", "CONFIRMED_AFTER_OPPOSING_FORCE", "FUSION_APPROVED", "PRICE_ACTION_APPROVED"}
+            and _entry_status_approved(final_status)
         )
         if not confirmed:
             review.update({
@@ -1311,6 +1320,8 @@ async def _process_delayed_entries(user_id: str, state: dict, session: BrokerSes
                 "last_checked_candle_ts": latest_ts,
                 "last_final_confirmation": final_status,
                 "last_final_confirmation_reason": indicators.get("final_entry_confirmation_reason"),
+                "revalidated_confidence": float(analysis.get("confidence") or 0),
+                "required_confidence": float(state.get("min_confidence") or 0),
                 "last_candidate_direction": candidate_direction,
                 "last_analysis_direction": chosen_direction,
                 "rsi_direction": rsi_direction,
@@ -2238,7 +2249,19 @@ async def _scan_loop(user_id: str) -> None:
             state["best"] = signal_results[0] if signal_results else None
 
             best = state["best"]
-            if best and bool(best.get("entry_confirmed")) and float(best.get("confidence") or 0) >= state["min_confidence"]:
+            auto_candidate_ready = bool(
+                state.get("auto_trade")
+                and best
+                and best.get("signal_ready")
+                and str(best.get("direction") or "").upper() in {"CALL", "PUT"}
+                and best.get("execution_available")
+            )
+            confirmed_candidate_ready = bool(
+                best
+                and best.get("entry_confirmed")
+                and float(best.get("confidence") or 0) >= float(state.get("min_confidence") or 0)
+            )
+            if best and (confirmed_candidate_ready or auto_candidate_ready):
                 signal_key = f"{best['asset']}:{best.get('option_type') or 'binary'}"
                 last_candle = state["last_signal_candle"].get(signal_key)
                 same = await db.signals.find_one(
@@ -2261,6 +2284,9 @@ async def _scan_loop(user_id: str) -> None:
                     # O sinal aparece imediatamente; o automático revalida e envia
                     # na mesma iteração do scanner, sem aguardar janela T-20s/T-60s.
                     state["message"] = (
+                        f"Candidato automático {tf} {str(best.get('option_type') or 'binary').upper()}: "
+                        f"{best['asset']} {best['direction']} ({best['confidence']}%) — aguardando revalidação final e confiança mínima."
+                        if auto_candidate_ready and not confirmed_candidate_ready else
                         f"Sinal identificado {tf} {str(best.get('option_type') or 'binary').upper()}: "
                         f"{best['asset']} {best['direction']} ({best['confidence']}%) — preparando entrada."
                     )
@@ -3043,10 +3069,10 @@ async def scan_select_ranked_signal(payload: ScanRankSelectionIn, user=Depends(g
         raise HTTPException(status_code=409, detail="Este item saiu do ranking ou foi atualizado. Selecione o sinal atual.")
     direction = str(candidate.get("direction") or "").upper()
     confidence = float(candidate.get("confidence") or 0)
-    if not bool(candidate.get("entry_confirmed")) or direction not in {"CALL", "PUT"}:
-        raise HTTPException(status_code=409, detail="Este ativo ainda não possui sinal confirmado pela estratégia. Aguarde a confirmação no ranking.")
-    if confidence < float(state.get("min_confidence") or 0):
-        raise HTTPException(status_code=409, detail="Confiança abaixo do mínimo configurado. Nenhuma ordem foi criada.")
+    if not bool(candidate.get("signal_ready")) or direction not in {"CALL", "PUT"}:
+        raise HTTPException(status_code=409, detail="Este ativo ainda não possui um candidato direcional. Aguarde uma leitura CALL/PUT no ranking.")
+    # A seleção semiautomática pode abrir a janela com um candidato em formação.
+    # A ordem continua bloqueada até a pré-validação e a confirmação final com confiança mínima.
     if asset not in session.assets or option_type not in session.asset_modes.get(asset, ["binary"]):
         raise HTTPException(status_code=409, detail="Ativo ou modalidade não confirmado pela corretora.")
 
@@ -3423,7 +3449,8 @@ async def confirm_signal(signal_id: str, user=Depends(get_current_user)):
         and manual_direction == str(pending_doc.get("direction") or "NEUTRO").upper()
         and manual_direction in {"CALL", "PUT"}
         and bool(manual_indicators.get("final_entry_confirmation_passed"))
-        and manual_status in {"APPROVED", "CONFIRMED_AFTER_OPPOSING_FORCE"}
+        and _entry_status_approved(manual_status)
+        and float(fresh_analysis.get("confidence") or 0) >= float(state.get("min_confidence") or 0)
     ):
         # A validação manual declarou explicitamente este sinal perdido:
         # descarta o registro, sem deixar resíduos no histórico ou no recente.
