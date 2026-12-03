@@ -1879,6 +1879,14 @@ async def _settle_pending(user_id: str, session: BrokerSession) -> None:
             state = _state(user_id)
             confirmed_profit = float(update.get("trade.profit") or update.get("profit") or 0)
             _advance_progression(state, result, confirmed_profit, sig.get("asset"), signal=sig)
+            if result == "LOSS" and str(state.get("progression_mode") or "none").lower() == "gale" and int(state.get("progression_level") or 0) == 1:
+                settled_asset_candles = state.get("candles", {}).get(str(sig.get("asset") or "")) or []
+                latest_closed_ts = int(settled_asset_candles[-1].get("ts") or 0) if settled_asset_candles else 0
+                state["gale_after_candle_ts"] = max(
+                    int(state.get("gale_after_candle_ts") or 0),
+                    latest_closed_ts,
+                    int(sig.get("candle_ts") or 0),
+                )
             state["message"] = f"Ordem finalizada: {result}."
             try:
                 await _record_quantum_brain_outcome(sig, result)
