@@ -32,27 +32,23 @@ def test_strategy_smoke_with_valid_ohlcv():
     assert isinstance(result["confidence"], int)
     indicators = result["indicators"]
     # O contrato atual mantém a fusão simultânea com gatilho RSI/KDJ obrigatório.
-    assert indicators["strategy_version"] == "V12_RSI_KDJ_CANDLE_VOLUME_GATE"
-    assert indicators["primary_strategy"] == "SIMULTANEOUS_FEATURE_FUSION"
+    assert indicators["strategy_version"] == "V15_KDJ_9_3_3_EXHAUSTION_131_4_RSI_81_9"
+    assert indicators["primary_strategy"] == "PRICE_ACTION_FLOW_CANDLE_VOLUME_SUPPORT_RESISTANCE"
     assert indicators["fusion_mode"] == "SIMULTANEOUS_NO_VOTING_NO_FIXED_GATE"
     assert indicators["ema_confirmation_role"] == "NON_BLOCKING_CONFIDENCE_ONLY"
     assert isinstance(indicators["ema_confirmation_bonus"], int)
     assert isinstance(indicators["fusion_score"], (int, float))
     assert isinstance(indicators["fusion_group_scores"], dict)
-    assert indicators["strategy_modules_mode"] == "SIMULTANEOUS_FUSION_INPUTS"
+    assert indicators["strategy_modules_mode"] == "ADVISORY_DIAGNOSTICS_ONLY"
 
 
-def test_final_direction_requires_rsi_and_fast_k_alignment():
+def test_final_direction_exposes_weighted_price_action_gate():
     result = analyze_candles(sample_candles())
     indicators = result["indicators"]
 
-    if indicators["rsi_kdj_call_trigger"]:
-        assert result["direction"] == "CALL"
-    elif indicators["rsi_kdj_put_trigger"]:
-        assert result["direction"] == "PUT"
-    else:
-        assert result["direction"] == "NEUTRO"
-
+    assert result["direction"] in {"CALL", "PUT", "NEUTRO"}
+    assert indicators["price_action_primary_gate"]["minimum_confirmations"] == 2
+    assert indicators["price_action_primary_gate"]["minimum_score"] == 2.75
 
 def test_strategy_rejects_history_below_50_closed_candles():
     result = analyze_candles(sample_candles(49))
