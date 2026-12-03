@@ -475,15 +475,27 @@ def _select_parallel_strategy_candidate(analysis: dict) -> dict:
     if base_direction not in {"CALL", "PUT"}:
         base_direction = "NEUTRO"
 
-    # A estratégia principal mantém prioridade. Se estiver neutra, um módulo
-    # estrutural ativo pode descobrir o ativo e colocá-lo no radar do scanner.
+    # A estratégia principal sempre tem prioridade. Quando ela estiver neutra,
+    # os módulos só podem criar um CANDIDATO DE OBSERVAÇÃO (nunca uma entrada).
+    # Exigimos ao menos dois módulos alinhados e pelo menos um gatilho estrutural.
+    structural_modules = {"liquidity_sweep_rsi_kdj", "order_block_fvg", "bos"}
     if base_direction in {"CALL", "PUT"}:
         selected, source = base_direction, "PRIMARY_STRATEGY"
-    elif False:  # Módulos auxiliares não podem criar sinal sem RSI/KDJ alinhados.
-        selected = "CALL" if call_score > put_score else "PUT"
-        source = "PARALLEL_DISCOVERY"
     else:
-        selected, source = "NEUTRO", "NO_DIRECTIONAL_EDGE"
+        discovery_side = "CALL" if call_score > put_score else "PUT" if put_score > call_score else "NEUTRO"
+        discovery_aligned = [
+            name for name, side in votes.items()
+            if side == discovery_side and discovery_side in {"CALL", "PUT"}
+        ]
+        has_structural_trigger = any(name in structural_modules for name in discovery_aligned)
+        if (
+            discovery_side in {"CALL", "PUT"}
+            and len(discovery_aligned) >= 2
+            and has_structural_trigger
+        ):
+            selected, source = discovery_side, "PARALLEL_DISCOVERY"
+        else:
+            selected, source = "NEUTRO", "NO_DIRECTIONAL_EDGE"
 
     aligned = [name for name, side in votes.items()
                if selected in {"CALL", "PUT"} and side == selected]
@@ -524,9 +536,11 @@ def _select_parallel_strategy_candidate(analysis: dict) -> dict:
         "module_filter_source": source,
     })
     if base_direction == "NEUTRO":
+        # Descoberta paralela fica apenas como candidato no ranking.
+        # A direção principal permanece NEUTRO e a confirmação final continua reprovada.
         result["direction"] = "NEUTRO"
-        result["candidate_direction"] = "NEUTRO"
-        indicators["candidate_direction"] = "NEUTRO"
+        result["candidate_direction"] = selected if source == "PARALLEL_DISCOVERY" else "NEUTRO"
+        indicators["candidate_direction"] = result["candidate_direction"]
     else:
         result["candidate_direction"] = base_direction
         indicators["candidate_direction"] = base_direction
@@ -542,14 +556,14 @@ def _analyze_last_three_closed(candles: list[dict]) -> dict:
     A confirmação vem da estratégia aplicada às velas OHLCV e da confirmação
     técnica final; não exige três análises recentes nem consenso 2-de-3.
     """
-    if len(candles) < 100:
+    if len(candles) < 50:
         return {
             "ready": False, "direction": "NEUTRO", "confidence": 0,
             "price": float(candles[-1].get("close", 0)) if candles else 0,
             "indicators": {},
             "candle_confirmation": {
                 "ready": False, "confirmation_passed": False,
-                "reason": "Aguardando histórico suficiente de candles fechados para calcular os indicadores."
+                "reason": "Aguardando mínimo de 50 candles fechados para calcular os indicadores."
             },
         }
 
@@ -560,15 +574,20 @@ def _analyze_last_three_closed(candles: list[dict]) -> dict:
     )
     latest = dict(latest or {})
     indicators = dict(latest.get("indicators") or {})
-    direction = str(
-        latest.get("direction")
-        or latest.get("candidate_direction")
+    primary_direction = str(latest.get("direction") or "NEUTRO").upper()
+    candidate_direction = str(
+        latest.get("candidate_direction")
         or indicators.get("candidate_direction")
-        or "NEUTRO"
+        or primary_direction
     ).upper()
-    if direction not in {"CALL", "PUT"}:
-        direction = "NEUTRO"
+    if primary_direction not in {"CALL", "PUT"}:
+        primary_direction = "NEUTRO"
+    if candidate_direction not in {"CALL", "PUT"}:
+        candidate_direction = "NEUTRO"
 
+    # Um candidato descoberto por módulos paralelos pode aparecer no radar,
+    # mas só a direção aprovada pela estratégia principal pode ser executável.
+    direction = primary_direction if primary_direction in {"CALL", "PUT"} else candidate_direction
     is_ready = bool(latest.get("ready")) and direction in {"CALL", "PUT"}
     final_status = str(
         indicators.get("final_entry_confirmation", "NO_CANDIDATE")
@@ -582,7 +601,10 @@ def _analyze_last_three_closed(candles: list[dict]) -> dict:
     # a leitura das velas, mas não exige que três janelas de análise concordem.
     candle_confirmation_passed = bool(is_ready)
     entry_confirmed = bool(
-        is_ready and final_passed and final_approved
+        is_ready
+        and primary_direction == direction
+        and final_passed
+        and final_approved
     )
 
     indicators["candidate_direction"] = direction
