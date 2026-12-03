@@ -3237,7 +3237,7 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     rsi_value = float(indicators.get("rsi", 50.0) or 50.0)
     rsi_direction = str(indicators.get("rsi_direction", "FLAT")).upper()
     kdj_j_direction = str(indicators.get("kdj_j_direction", "FLAT")).upper()
-    # EMA 9/21 passa a ser confirmação direcional obrigatória junto de RSI+KDJ.
+    # RSI, KDJ e EMA são filtros de confirmação; nunca escolhem o gatilho principal.
     ema_confirmation = str(indicators.get("ema_confirmation", "NEUTRO")).upper()
     ema9_value = float(indicators.get("ema9", 0.0) or 0.0)
     ema21_value = float(indicators.get("ema21", 0.0) or 0.0)
@@ -3247,6 +3247,8 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     moving_averages_confirmed_put = bool(
         ema_confirmation == "PUT" and ema9_value < ema21_value
     )
+    rsi_confirmed_call = bool(rsi_direction == "UP" and rsi_value < 65.0)
+    rsi_confirmed_put = bool(rsi_direction == "DOWN" and rsi_value > 28.0)
 
     overbought_exhaustion = rsi_value >= 70.0
     # Zona de aproximação: não abrir CALL quando o RSI já está chegando
@@ -3511,36 +3513,20 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     secondary_call, secondary_put = secondary["CALL"], secondary["PUT"]
     secondary_margin = abs(secondary_call[0] - secondary_put[0])
 
-    primary_trigger = rsi_kdj_candidate in {"CALL", "PUT"}
-    if primary_trigger:
-        selected = rsi_kdj_candidate
-        selected_data = side_details[selected]
-        score_margin = abs(call["score"] - put["score"])
-        context_count = (
-            sum(
-                1 for key in ("trend_direction", "market_structure_direction", "price_action_direction")
-                if str(indicators.get(key, "NEUTRO")).upper() == selected
-            )
-            + int(rsi_momentum == selected)
-            + int(kdj_momentum == selected)
-        )
-        required_score, required_confirms, required_context = 2.75, 2, 2
-        selected_score = selected_data["score"]
-        selected_confirms = selected_data["confirmations"]
-        mode = "RSI_KDJ_PRIMARY"
-    else:
-        selected = (
-            "CALL" if secondary_call[0] > secondary_put[0]
-            else "PUT" if secondary_put[0] > secondary_call[0]
-            else "NEUTRO"
-        )
-        selected_data = side_details.get(selected, {})
-        selected_score, selected_confirms, context_count = secondary.get(selected, (0.0, 0, 0))
-        score_margin = secondary_margin
-        # Rota alternativa é deliberadamente mais exigente: exige várias
-        # estratégias independentes apontando para o mesmo lado.
-        required_score, required_confirms, required_context = 3.20, 2, 2
-        mode = "MULTI_STRATEGY_FALLBACK"
+    # Gatilho principal vem exclusivamente da confluência das estratégias
+    # independentes (tendência, estrutura, price action, fluxo e candles).
+    # RSI/KDJ/EMAs entram depois, apenas para confirmar ou vetar a direção.
+    primary_trigger = False
+    selected = (
+        "CALL" if secondary_call[0] > secondary_put[0]
+        else "PUT" if secondary_put[0] > secondary_call[0]
+        else "NEUTRO"
+    )
+    selected_data = side_details.get(selected, {})
+    selected_score, selected_confirms, context_count = secondary.get(selected, (0.0, 0, 0))
+    score_margin = secondary_margin
+    required_score, required_confirms, required_context = 3.20, 2, 2
+    mode = "PRICE_ACTION_FLOW_STRUCTURE_PRIMARY"
 
     crossover_strength_confirmed = bool(
         (j_crossed_up_both
@@ -3581,6 +3567,17 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         and context_count >= required_context
         and selected_confirms >= required_confirms
         and (
+            rsi_confirmed_call if selected == "CALL"
+            else rsi_confirmed_put if selected == "PUT"
+            else False
+        )
+        and (
+            (kdj_j_direction == "UP" and j > k and j > d)
+            if selected == "CALL"
+            else (kdj_j_direction == "DOWN" and j < k and j < d)
+            if selected == "PUT" else False
+        )
+        and (
             moving_averages_confirmed_call if selected == "CALL"
             else moving_averages_confirmed_put if selected == "PUT"
             else False
@@ -3594,10 +3591,18 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     )
     direction = selected if passed else "NEUTRO"
 
-    if passed and mode == "RSI_KDJ_PRIMARY":
-        reason = "GATILHO_RSI_KDJ_CONFIRMADO_COM_CONFLUENCIA"
-    elif passed:
-        reason = "GATILHO_ALTERNATIVO_CONFIRMADO_POR_MULTIPLAS_ESTRATEGIAS"
+    if passed:
+        reason = "GATILHO_MULTI_ESTRATEGIA_CONFIRMADO_POR_RSI_KDJ_EMA"
+    elif selected in {"CALL", "PUT"} and not (
+        rsi_confirmed_call if selected == "CALL" else rsi_confirmed_put
+    ):
+        reason = "AGUARDANDO_CONFIRMACAO_DO_RSI"
+    elif selected in {"CALL", "PUT"} and not (
+        (kdj_j_direction == "UP" and j > k and j > d)
+        if selected == "CALL"
+        else (kdj_j_direction == "DOWN" and j < k and j < d)
+    ):
+        reason = "AGUARDANDO_CONFIRMACAO_DO_KDJ"
     elif selected in {"CALL", "PUT"} and not (
         moving_averages_confirmed_call if selected == "CALL"
         else moving_averages_confirmed_put
@@ -3647,13 +3652,15 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         "direction": direction,
         "candidate_direction": direction if direction != "NEUTRO" else selected,
         "trigger_mode": mode,
-        "primary_rsi_kdj_aligned": primary_trigger,
-        "fallback_used": mode == "MULTI_STRATEGY_FALLBACK",
+        "primary_rsi_kdj_aligned": False,
+        "rsi_kdj_used_as_confirmation_only": True,
+        "primary_trigger_source": "TREND_STRUCTURE_PRICE_ACTION_FLOW_CANDLES",
+        "fallback_used": False,
         "fallback_score": round(selected_score, 2),
         "fallback_confirmations": selected_confirms,
         "fallback_context_count": context_count if mode == "MULTI_STRATEGY_FALLBACK" else 0,
         "reason": reason,
-        "primary_basis": "RSI14_KDJ933_WITH_MULTI_STRATEGY_FALLBACK",
+        "primary_basis": "MULTI_STRATEGY_WITH_RSI_KDJ_EMA_CONFIRMATIONS",
         "trend_direction": trend,
         "flow_direction": flow_direction,
         "flow_passed": flow_passed,
@@ -3670,7 +3677,22 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         "price_action_direction": price_action,
         "market_structure_direction": structure,
         "structure_confirmation": bool(direction != "NEUTRO" and structure == direction),
-        "rsi_kdj_confirmation": indicator_confirmation,
+        "rsi_kdj_confirmation": bool(
+            (rsi_confirmed_call and kdj_j_direction == "UP" and j > k and j > d)
+            if direction == "CALL"
+            else (rsi_confirmed_put and kdj_j_direction == "DOWN" and j < k and j < d)
+            if direction == "PUT" else False
+        ),
+        "rsi_confirmation_passed": bool(
+            rsi_confirmed_call if direction == "CALL"
+            else rsi_confirmed_put if direction == "PUT" else False
+        ),
+        "kdj_confirmation_passed": bool(
+            (kdj_j_direction == "UP" and j > k and j > d)
+            if direction == "CALL"
+            else (kdj_j_direction == "DOWN" and j < k and j < d)
+            if direction == "PUT" else False
+        ),
         "moving_averages_confirmation_required": True,
         "moving_averages_confirmation_passed": bool(
             moving_averages_confirmed_call if direction == "CALL"
@@ -3702,7 +3724,8 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         "kdj_k": round(k, 2),
         "kdj_d": round(d, 2),
         "kdj_j": round(j, 2),
-        "ema_role": "CONTEXT_ONLY_NOT_A_TRIGGER",
+        "ema_role": "CONFIRMATION_ONLY_NOT_A_TRIGGER",
+        "indicator_priority": ["TREND_STRUCTURE_PRICE_ACTION_FLOW_CANDLES", "RSI_CONFIRMATION", "KDJ_CONFIRMATION", "EMA9_21_CONFIRMATION", "SENTINELA"],
         "directional_scores": {"CALL": call["score"], "PUT": put["score"]},
         "directional_confirmations": {"CALL": call["confirmations"], "PUT": put["confirmations"]},
         "directional_evidence": {"CALL": call["evidence"], "PUT": put["evidence"]},
@@ -3710,7 +3733,7 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         "context_count": context_count,
         "minimum_score": 2.75,
         "minimum_confirmations": 2,
-        "indicator_priority": ["RSI14", "KDJ933", "THEN_MULTI_STRATEGY_CONFLUENCE", "PRICE_ACTION", "FLOW", "CANDLES", "MARKET_STRUCTURE"],
+        "indicator_confirmation_rule": "RSI_DIRECTION_AND_KDJ_J_POSITION_AND_EMA9_21_DIRECTION_MUST_ALIGN",
     }
 
 
