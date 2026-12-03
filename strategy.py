@@ -3083,12 +3083,18 @@ def _rsi_kdj_flow_gate(indicators: dict) -> dict:
     opposing_strength = float(indicators.get(opposing_key, 0.0) or 0.0)
     candle_direction = str(indicators.get("candle_strength_direction", "NEUTRO")).upper()
 
-    # A vela não precisa atingir 35 pontos nem receber um rótulo direcional
-    # isolado: basta força mínima de 25 e vantagem de 5 sobre a força contrária.
-    # Isso reduz bloqueios por candles equilibrados sem aceitar força oposta.
+    # Mantém força da vela como confirmação, mas evita que o rótulo
+    # NEUTRO de uma única vela bloqueie uma pressão direcional consistente.
+    candle_body_flow = float(indicators.get("candle_body_flow", 0.0) or 0.0)
+    directional_body_flow = (1.0 if candidate == "CALL" else -1.0) * candle_body_flow
     candle_passed = bool(
         aligned_strength >= 25
-        and aligned_strength >= opposing_strength + 5
+        and opposing_strength < aligned_strength + 15
+        and (
+            candle_direction == candidate
+            or aligned_strength >= opposing_strength + 5
+            or directional_body_flow >= 0.08
+        )
     )
 
     volume_available = bool(indicators.get("flow_volume_available", False))
@@ -3341,7 +3347,7 @@ def analyze_candles(candles: list[dict]) -> dict:
     fusion = _simultaneous_fusion(indicators)
     direction = fusion["direction"]
     indicators.update({
-        "strategy_version": "V12_RSI_KDJ_CANDLE_VOLUME_GATE",
+        "strategy_version": "V13_RSI_KDJ_CANDLE_ESTIMATED_FLOW_GATE",
         "primary_strategy": "RSI_KDJ_DIRECTION_WITH_FLOW_CONFIRMATION",
         "fusion_model": "CONTINUOUS_NORMALIZED_MULTI_GROUP",
         "fusion_mode": "SIMULTANEOUS_NO_VOTING_NO_FIXED_GATE",
@@ -3359,6 +3365,7 @@ def analyze_candles(candles: list[dict]) -> dict:
         "entry_requires_kdj_j_position": True,
         "entry_requires_candle_strength": True,
         "entry_requires_directional_volume": True,
+        "entry_flow_fallback": "OHLC_ESTIMATED_WHEN_FEED_VOLUME_UNAVAILABLE",
         "entry_requires_rsi_j_alignment": True,
         "trigger_precision_mode": "MANDATORY_ENTRY_GATE",
         "trigger_precision_blocks_entry": True,
