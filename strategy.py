@@ -3114,22 +3114,27 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     kdj_j_previous_previous = float(indicators.get("kdj_j_previous_previous", kdj_j_previous))
     j_turning_up = bool(j > kdj_j_previous and kdj_j_previous <= kdj_j_previous_previous)
     j_turning_down = bool(j < kdj_j_previous and kdj_j_previous >= kdj_j_previous_previous)
-    oversold_exhaustion = bool(rsi_value <= 23.0 and j <= -13.0)
-    exhaustion_reversal_call = bool(oversold_exhaustion)
-    # Gatilhos: exaustão conjunta, alinhamento completo ou virada direcional de J.
-    kdj_call_alignment = bool(j > k > d)
-    kdj_put_alignment = bool(d > k > j)
-    kdj_call_exhaustion = bool(rsi_value <= 23.0 and j <= -13.0)
-    kdj_call_turn = bool(j_turning_up and rsi_value > 31.0)
-    kdj_put_turn = bool(j_turning_down and rsi_value < 41.0)
-    call_primary_setup = bool(kdj_call_exhaustion or kdj_call_alignment or kdj_call_turn)
-    put_primary_setup = bool(kdj_put_alignment or kdj_put_turn)
-    rsi_momentum = "CALL" if call_primary_setup else "PUT" if put_primary_setup else "NEUTRO"
-    kdj_momentum = "CALL" if call_primary_setup else "PUT" if put_primary_setup else "NEUTRO"
-    rsi_kdj_candidate = (
-        rsi_momentum if rsi_momentum == kdj_momentum and rsi_momentum in {"CALL", "PUT"}
+    # RSI define a direção; KDJ J apenas confirma se acompanha a inclinação do RSI.
+    rsi_momentum = (
+        "CALL" if rsi_direction == "UP"
+        else "PUT" if rsi_direction == "DOWN"
         else "NEUTRO"
     )
+    kdj_momentum = (
+        "CALL" if kdj_j_direction == "UP"
+        else "PUT" if kdj_j_direction == "DOWN"
+        else "NEUTRO"
+    )
+    kdj_call_alignment = bool(j > k > d)
+    kdj_put_alignment = bool(d > k > j)
+    kdj_follows_rsi = bool(
+        rsi_momentum in {"CALL", "PUT"} and kdj_momentum == rsi_momentum
+    )
+    oversold_exhaustion = bool(
+        rsi_value <= 23.0 and rsi_momentum == "CALL" and kdj_follows_rsi
+    )
+    exhaustion_reversal_call = oversold_exhaustion
+    rsi_kdj_candidate = rsi_momentum if kdj_follows_rsi else "NEUTRO"
 
     side_details = {}
     for side in ("CALL", "PUT"):
@@ -3212,18 +3217,17 @@ def _price_action_primary_gate(indicators: dict) -> dict:
             context_points += 0.55
             evidence.append("ZONA_DE_NIVEL")
 
-        # RSI e KDJ lideram a hierarquia direcional, acima do Price Action.
+        # RSI comanda a direção; KDJ tem peso auxiliar e só confirma alinhamento.
         if rsi_momentum == side:
-            context_points += 1.65
+            context_points += 2.00
             confirmations += 1
-            evidence.append("RSI_PRIORITARIO")
-        if kdj_momentum == side:
-            context_points += 1.85
+            evidence.append("RSI_DIRECAO_PRINCIPAL")
+        if kdj_follows_rsi and kdj_momentum == side:
+            context_points += 0.65
             confirmations += 1
-            evidence.append("KDJ_PRIORITARIO")
-        if rsi_momentum == side and kdj_momentum == side:
-            context_points += 0.45
-            confirmations += 1
+            evidence.append("KDJ_J_ACOMPANHA_RSI")
+        if rsi_momentum == side and kdj_follows_rsi:
+            context_points += 0.35
             evidence.append("RSI_KDJ_ALINHADOS")
 
         exhaustion_reversal = (
@@ -3262,68 +3266,27 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     call = side_details["CALL"]
     put = side_details["PUT"]
 
-    # Se RSI+KDJ não formarem o gatilho principal, calcula uma segunda
-    # rota usando somente a confluência das demais estratégias.
-    def secondary_metrics(side):
-        data = side_details[side]
-        indicator_points = (
-            (1.65 if rsi_momentum == side else 0.0)
-            + (1.85 if kdj_momentum == side else 0.0)
-            + (0.45 if rsi_momentum == side and kdj_momentum == side else 0.0)
-        )
-        indicator_confirms = (
-            int(rsi_momentum == side)
-            + int(kdj_momentum == side)
-            + int(rsi_momentum == side and kdj_momentum == side)
-        )
-        secondary_score = data["score"] - indicator_points
-        secondary_confirms = max(0, data["confirmations"] - indicator_confirms)
-        secondary_context = sum(
-            int(value == side)
-            for value in (trend, structure, price_action, flow_direction, previous_direction)
-        )
-        secondary_context += int(sign_flow_pressure(side, candle_pressure) >= 0.03)
-        return secondary_score, secondary_confirms, secondary_context
+    call = side_details["CALL"]
+    put = side_details["PUT"]
 
-    def sign_flow_pressure(side, pressure):
-        return pressure if side == "CALL" else -pressure
-
-    secondary = {
-        side: secondary_metrics(side) for side in ("CALL", "PUT")
-    }
-    secondary_call, secondary_put = secondary["CALL"], secondary["PUT"]
-    secondary_margin = abs(secondary_call[0] - secondary_put[0])
-
+    # Não existe rota alternativa direcional: sem RSI definido e KDJ J alinhado,
+    # o scanner aguarda. Tendência, fluxo e estrutura nunca escolhem CALL/PUT.
     primary_trigger = rsi_kdj_candidate in {"CALL", "PUT"}
-    if primary_trigger:
-        selected = rsi_kdj_candidate
-        selected_data = side_details[selected]
-        score_margin = abs(call["score"] - put["score"])
-        context_count = (
-            sum(
-                1 for key in ("trend_direction", "market_structure_direction", "price_action_direction")
-                if str(indicators.get(key, "NEUTRO")).upper() == selected
-            )
-            + int(rsi_momentum == selected)
-            + int(kdj_momentum == selected)
+    selected = rsi_kdj_candidate if primary_trigger else "NEUTRO"
+    selected_data = side_details.get(selected, {})
+    score_margin = abs(call["score"] - put["score"])
+    context_count = (
+        sum(
+            1 for key in ("trend_direction", "market_structure_direction", "price_action_direction")
+            if str(indicators.get(key, "NEUTRO")).upper() == selected
         )
-        required_score, required_confirms, required_context = 2.75, 2, 2
-        selected_score = selected_data["score"]
-        selected_confirms = selected_data["confirmations"]
-        mode = "RSI_KDJ_PRIMARY"
-    else:
-        selected = (
-            "CALL" if secondary_call[0] > secondary_put[0]
-            else "PUT" if secondary_put[0] > secondary_call[0]
-            else "NEUTRO"
-        )
-        selected_data = side_details.get(selected, {})
-        selected_score, selected_confirms, context_count = secondary.get(selected, (0.0, 0, 0))
-        score_margin = secondary_margin
-        # Rota alternativa é deliberadamente mais exigente: exige várias
-        # estratégias independentes apontando para o mesmo lado.
-        required_score, required_confirms, required_context = 3.20, 2, 2
-        mode = "MULTI_STRATEGY_FALLBACK"
+        + int(rsi_momentum == selected)
+        + int(kdj_follows_rsi and kdj_momentum == selected)
+    ) if primary_trigger else 0
+    required_score, required_confirms, required_context = 2.75, 2, 2
+    selected_score = selected_data.get("score", 0.0)
+    selected_confirms = selected_data.get("confirmations", 0)
+    mode = "RSI_DIRECTION_KDJ_CONFIRMATION"
 
     passed = bool(
         selected in {"CALL", "PUT"}
@@ -3336,16 +3299,16 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     )
     direction = selected if passed else "NEUTRO"
 
-    if passed and mode == "RSI_KDJ_PRIMARY":
-        reason = "GATILHO_RSI_KDJ_CONFIRMADO_COM_CONFLUENCIA"
+    if passed and mode == "RSI_DIRECTION_KDJ_CONFIRMATION":
+        reason = "RSI_DIRECIONAL_KDJ_CONFIRMOU_E_CONFLUENCIA_APROVADA"
     elif passed:
-        reason = "GATILHO_ALTERNATIVO_CONFIRMADO_POR_MULTIPLAS_ESTRATEGIAS"
+        reason = "ROTA_ALTERNATIVA_DESATIVADA"
     elif selected in {"CALL", "PUT"} and selected_data.get("strong_opposing_flow"):
         reason = "BLOQUEADO_POR_FLUXO_FORTE_CONTRARIO"
     elif not primary_trigger and selected in {"CALL", "PUT"} and selected_confirms < required_confirms:
-        reason = "FALLBACK_AGUARDANDO_DUAS_CONFIRMACOES_INDEPENDENTES"
+        reason = "AGUARDANDO_RSI_E_KDJ_ALINHADOS"
     elif not primary_trigger and selected in {"CALL", "PUT"} and context_count < required_context:
-        reason = "FALLBACK_AGUARDANDO_CONFLUENCIA_DE_CONTEXTO"
+        reason = "AGUARDANDO_CONFLUENCIA_DE_CONTEXTO"
     elif selected in {"CALL", "PUT"} and selected_score < required_score:
         reason = "CONFLUENCIA_AINDA_FRACA"
     elif selected in {"CALL", "PUT"} and score_margin < 0.65:
@@ -3379,12 +3342,12 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         "candidate_direction": direction if direction != "NEUTRO" else selected,
         "trigger_mode": mode,
         "primary_rsi_kdj_aligned": primary_trigger,
-        "fallback_used": mode == "MULTI_STRATEGY_FALLBACK",
+        "fallback_used": mode == "DISABLED_NO_RSI_DIRECTION",
         "fallback_score": round(selected_score, 2),
         "fallback_confirmations": selected_confirms,
         "fallback_context_count": context_count if mode == "MULTI_STRATEGY_FALLBACK" else 0,
         "reason": reason,
-        "primary_basis": "RSI14_KDJ933_WITH_MULTI_STRATEGY_FALLBACK",
+        "primary_basis": "RSI14_DIRECTION_KDJ933_CONFIRMATION_ONLY",
         "trend_direction": trend,
         "flow_direction": flow_direction,
         "flow_passed": flow_passed,
@@ -3421,7 +3384,7 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         "context_count": context_count,
         "minimum_score": 2.75,
         "minimum_confirmations": 2,
-        "indicator_priority": ["RSI14", "KDJ933", "THEN_MULTI_STRATEGY_CONFLUENCE", "PRICE_ACTION", "FLOW", "CANDLES", "MARKET_STRUCTURE"],
+        "indicator_priority": ["RSI14_DIRECTION", "KDJ933_CONFIRMATION_ONLY", "PRICE_ACTION", "FLOW", "CANDLES", "MARKET_STRUCTURE"],
     }
 
 
@@ -3455,7 +3418,7 @@ def _simultaneous_fusion(indicators: dict) -> dict:
     slow_stoch = float(indicators.get("slow_stochastic", 50.0) or 50.0)
     stochastic_component = float(np.clip((50.0 - (fast_stoch + slow_stoch) / 2.0) / 50.0, -1.0, 1.0))
     momentum = float(np.clip(
-        0.50 * rsi_component + 0.35 * kdj_component + 0.15 * stochastic_component,
+        0.80 * rsi_component + 0.10 * kdj_component + 0.10 * stochastic_component,
         -1.0, 1.0
     ))
 
