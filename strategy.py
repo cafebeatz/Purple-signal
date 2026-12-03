@@ -633,7 +633,7 @@ def analyze_candles(candles: list[dict]) -> dict:
     volatility_too_low = bool(atr_median > 0 and atr_ratio < 0.35)
     volatility_spike = bool(atr_median > 0 and atr_ratio > 2.50)
 
-    rsi_bull = rsi_value <= 23 or (rsi_value < 45 and cog_value > 0)
+    rsi_bull = rsi_value <= 20 or (rsi_value < 45 and cog_value > 0)
     rsi_bear = rsi_value >= 80 or (rsi_value > 55 and cog_value < 0)
 
     ma_bull = (
@@ -1077,14 +1077,14 @@ def analyze_candles(candles: list[dict]) -> dict:
         "rsi": round(rsi_value, 2),
         "rsi_status": (
             "SOBRECOMPRA" if rsi_value >= 80 else
-            "SOBREVENDA" if rsi_value <= 23 else
+            "SOBREVENDA" if rsi_value <= 20 else
             "COMPRA" if rsi_bull else
             "VENDA" if rsi_bear else
             "NEUTRO"
         ),
         "rsi_period": 14,
         "rsi_overbought": 80,
-        "rsi_oversold": 23,
+        "rsi_oversold": 20,
         "entry_confirmations": int(confirm_count),
         "brain_score": int(brain_score),
         "signal_mode": signal_mode if direction != "NEUTRO" else "NONE",
@@ -2032,7 +2032,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     j_turning_down = bool(j_now < j_previous and j_previous >= j_before_previous)
     kdj_call_alignment = bool(j_now > k_now > d_now)
     kdj_put_alignment = bool(d_now > k_now > j_now)
-    rsi_oversold = rsi_value <= 23
+    rsi_oversold = rsi_value <= 20
     kdj_oversold = j_now <= -13
     kdj_call_exhaustion = bool(rsi_oversold and kdj_oversold)
     kdj_call_trigger = bool(kdj_call_exhaustion or kdj_call_alignment or (j_turning_up and rsi_value > 31))
@@ -2047,7 +2047,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         recent_rsi_extremes.max() >= 80 or recent_j_extremes.max() >= 131
     )
     exhaustion_oversold = bool(
-        recent_rsi_extremes.min() <= 23 and recent_j_extremes.min() <= -13
+        recent_rsi_extremes.min() <= 20 and recent_j_extremes.min() <= -13
     )
     fast_stoch_val, slow_stoch_val = float(fast_stoch.iloc[i]), float(
         slow_stoch.iloc[i]
@@ -2651,7 +2651,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
             "SOBRECOMPRA"
             if rsi_value >= 80
             else "SOBREVENDA"
-            if rsi_value <= 23
+            if rsi_value <= 20
             else "COMPRA"
             if rsi_bull
             else "VENDA"
@@ -2660,9 +2660,9 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         ),
         "rsi_period": 14,
         "rsi_overbought": 80,
-        "rsi_oversold": 23,
+        "rsi_oversold": 20,
         "rsi_overbought_range": [80, 100],
-        "rsi_oversold_range": [0, 23],
+        "rsi_oversold_range": [0, 20],
         "entry_confirmations": int(confirm_count),
         "brain_score": int(brain_score),
         "signal_mode": signal_mode if direction != "NEUTRO" else "NONE",
@@ -2742,7 +2742,7 @@ def _independent_strategy_modules(df: pd.DataFrame) -> dict:
     recent_rsi = rsi_series.tail(6)
     recent_j = j_series.tail(6)
     call_exhaustion = bool(
-        float(recent_rsi.min()) <= 10.0 or float(recent_j.min()) <= 4.0
+        float(recent_rsi.min()) <= 20.0 or float(recent_j.min()) <= 4.0
     )
     put_exhaustion = bool(
         float(recent_rsi.max()) >= 80.0 or float(recent_j.max()) >= 131.0
@@ -3133,7 +3133,7 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         rsi_momentum in {"CALL", "PUT"} and kdj_momentum == rsi_momentum
     )
     oversold_exhaustion = bool(
-        rsi_value <= 23.0 and rsi_momentum == "CALL" and kdj_follows_rsi
+        rsi_value <= 20.0 and rsi_momentum == "CALL" and kdj_follows_rsi
     )
     exhaustion_reversal_call = oversold_exhaustion
     rsi_kdj_candidate = rsi_momentum if kdj_follows_rsi else "NEUTRO"
@@ -3317,7 +3317,7 @@ def _price_action_primary_gate(indicators: dict) -> dict:
 
     indicator_confirmation = bool(
         (direction == "CALL" and (
-            (rsi_value <= 23 and j <= -13) or j > k > d
+            (rsi_value <= 20 and j <= -13) or j > k > d
             or (j_turning_up and rsi_value > 31)
         ))
         or (direction == "PUT" and (
