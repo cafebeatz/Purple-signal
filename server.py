@@ -79,6 +79,12 @@ mongo_url = os.environ["MONGO_URL"]
 client = AsyncIOMotorClient(mongo_url)
 db = client[os.environ["DB_NAME"]]
 
+
+async def _robot_maintenance_enabled() -> bool:
+    setting = await db.app_settings.find_one({"_id": "robot_control"}, {"maintenance": 1})
+    return bool((setting or {}).get("maintenance", False))
+
+
 JWT_SECRET = os.environ["JWT_SECRET"]
 JWT_ALG = "HS256"
 ACCESS_MIN = 60 * 24
@@ -1034,6 +1040,10 @@ async def _auto_trade_locked(
     manual_confirmation: bool = False,
 ) -> bool:
     """Executa ordem somente após autorização manual ou modo automático autenticado."""
+    if await _robot_maintenance_enabled():
+        state["message"] = "Robô em manutenção. Novas ordens estão temporariamente bloqueadas."
+        _mark_order_blocked(doc, "ROBO_EM_MANUTENCAO", state["message"])
+        return False
     if not state.get("auto_trade") and not manual_confirmation:
         _mark_order_blocked(doc, "AUTO_TRADE_DESLIGADO", "Modo automático está desligado.")
         return False
@@ -2586,6 +2596,8 @@ async def _start_scan_with_config(
     soros_steps: int = 1,
     auto_authorized: bool = False,
 ) -> dict:
+    if await _robot_maintenance_enabled():
+        raise HTTPException(status_code=503, detail="Robô em manutenção. Tente novamente mais tarde.")
     if timeframe != "M1":
         raise HTTPException(status_code=422, detail="O Purple Signal opera exclusivamente no timeframe M1.")
     if auto_trade and not auto_authorized:
@@ -2997,6 +3009,48 @@ async def admin_users_profit_ranking(user=Depends(get_current_user)):
             "winrate": round(int(row.get("wins") or 0) * 100 / decisive, 1) if decisive else 0,
         })
     return {"items": items, "source": "real_broker_confirmed", "simulated_included": False}
+
+
+@api.get("/robot/status")
+async def robot_public_status():
+    maintenance = await _robot_maintenance_enabled()
+    return {
+        "maintenance": maintenance,
+        "message": "Robô em manutenção" if maintenance else "Robô disponível",
+    }
+
+
+@api.get("/admin/robot-control")
+async def admin_robot_control(user=Depends(get_current_user)):
+    if not _member_admin(user):
+        raise HTTPException(status_code=403, detail="Acesso exclusivo do administrador.")
+    maintenance = await _robot_maintenance_enabled()
+    return {"maintenance": maintenance, "enabled": not maintenance}
+
+
+@api.post("/admin/robot-control")
+async def admin_set_robot_control(request: Request, user=Depends(get_current_user)):
+    if not _member_admin(user):
+        raise HTTPException(status_code=403, detail="Acesso exclusivo do administrador.")
+    payload = await request.json()
+    maintenance = bool(payload.get("maintenance", False))
+    await db.app_settings.update_one(
+        {"_id": "robot_control"},
+        {"$set": {"maintenance": maintenance, "updated_at": iso_now(), "updated_by": user.get("email", "")}},
+        upsert=True,
+    )
+    if maintenance:
+        for user_id, state in list(_SCAN_STATE.items()):
+            state["running"] = False
+            state["auto_trade"] = False
+            state["paused"] = False
+            state["message"] = "Robô em manutenção. O administrador desativou temporariamente o sistema."
+    return {
+        "ok": True,
+        "maintenance": maintenance,
+        "enabled": not maintenance,
+        "message": "Robô em manutenção ativada." if maintenance else "Robô reativado.",
+    }
 
 
 @api.get("/admin/members")
@@ -3570,6 +3624,8 @@ async def robot_start(
     user=Depends(get_current_user),
 ):
     user_id = user["id"]
+    if await _robot_maintenance_enabled():
+        raise HTTPException(status_code=503, detail="Robô em manutenção. Novas ativações estão temporariamente bloqueadas.")
     configured_password = os.environ.get("AUTO_TRADE_PASSWORD", "")
     if _member_admin(user):
         if not configured_password:
