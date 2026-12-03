@@ -3043,10 +3043,10 @@ def _analyze_candles_legacy(candles: list[dict]) -> dict:
 
 def analyze_candles(candles: list[dict]) -> dict:
     """Estratégia unificada: RSI(14) + inclinação K do KDJ; EMA 9/20 é contexto."""
-    if not isinstance(candles, (list, tuple)) or len(candles) < 100:
+    if not isinstance(candles, (list, tuple)) or len(candles) < 50:
         return {
             "ready": False,
-            "reason": "Histórico insuficiente: são necessárias pelo menos 100 velas fechadas.",
+            "reason": "Histórico insuficiente: são necessárias pelo menos 50 velas fechadas.",
             "direction": "NEUTRO",
             "candidate_direction": "NEUTRO",
             "confidence": 0,
@@ -3067,9 +3067,9 @@ def analyze_candles(candles: list[dict]) -> dict:
         & (frame.low <= frame[["open", "close", "high"]].min(axis=1))
     )
     frame = frame.loc[valid].reset_index(drop=True)
-    if len(frame) < 100:
+    if len(frame) < 50:
         base.update({
-            "ready": False, "reason": "Histórico válido insuficiente: mínimo de 100 velas.",
+            "ready": False, "reason": "Histórico válido insuficiente: mínimo de 50 velas.",
             "direction": "NEUTRO", "candidate_direction": "NEUTRO", "confidence": 0,
         })
         return base
