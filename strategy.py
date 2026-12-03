@@ -3237,6 +3237,16 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     rsi_value = float(indicators.get("rsi", 50.0) or 50.0)
     rsi_direction = str(indicators.get("rsi_direction", "FLAT")).upper()
     kdj_j_direction = str(indicators.get("kdj_j_direction", "FLAT")).upper()
+    # EMA 9/21 passa a ser confirmação direcional obrigatória junto de RSI+KDJ.
+    ema_confirmation = str(indicators.get("ema_confirmation", "NEUTRO")).upper()
+    ema9_value = float(indicators.get("ema9", 0.0) or 0.0)
+    ema21_value = float(indicators.get("ema21", 0.0) or 0.0)
+    moving_averages_confirmed_call = bool(
+        ema_confirmation == "CALL" and ema9_value > ema21_value
+    )
+    moving_averages_confirmed_put = bool(
+        ema_confirmation == "PUT" and ema9_value < ema21_value
+    )
 
     overbought_exhaustion = rsi_value >= 70.0
     # Zona de aproximação: não abrir CALL quando o RSI já está chegando
@@ -3570,6 +3580,11 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         and score_margin >= 0.65
         and context_count >= required_context
         and selected_confirms >= required_confirms
+        and (
+            moving_averages_confirmed_call if selected == "CALL"
+            else moving_averages_confirmed_put if selected == "PUT"
+            else False
+        )
         and not selected_data.get("strong_opposing_flow")
         # Bloqueio preventivo: KDJ em compra não autoriza CALL se RSI >= 65.
         and not (selected == "CALL" and rsi_near_overbought_exhaustion)
@@ -3583,6 +3598,11 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         reason = "GATILHO_RSI_KDJ_CONFIRMADO_COM_CONFLUENCIA"
     elif passed:
         reason = "GATILHO_ALTERNATIVO_CONFIRMADO_POR_MULTIPLAS_ESTRATEGIAS"
+    elif selected in {"CALL", "PUT"} and not (
+        moving_averages_confirmed_call if selected == "CALL"
+        else moving_averages_confirmed_put
+    ):
+        reason = "AGUARDANDO_CONFIRMACAO_DAS_MEDIAS_EMA_9_21"
     elif selected == "CALL" and rsi_near_overbought_exhaustion:
         reason = "AGUARDANDO_RSI_ALIVIAR_ZONA_DE_EXAUSTAO"
     elif selected == "PUT" and rsi_near_oversold_exhaustion:
@@ -3651,6 +3671,14 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         "market_structure_direction": structure,
         "structure_confirmation": bool(direction != "NEUTRO" and structure == direction),
         "rsi_kdj_confirmation": indicator_confirmation,
+        "moving_averages_confirmation_required": True,
+        "moving_averages_confirmation_passed": bool(
+            moving_averages_confirmed_call if direction == "CALL"
+            else moving_averages_confirmed_put if direction == "PUT"
+            else False
+        ),
+        "moving_averages_confirmation_direction": ema_confirmation,
+        "moving_averages_confirmation_rule": "EMA9_ABOVE_EMA21_AND_BOTH_RISING_FOR_CALL; EMA9_BELOW_EMA21_AND_BOTH_FALLING_FOR_PUT",
         "rsi_overbought_exhaustion": overbought_exhaustion,
         "rsi_near_overbought_exhaustion": rsi_near_overbought_exhaustion,
         "rsi_call_waiting_exhaustion": bool(selected == "CALL" and rsi_near_overbought_exhaustion and not passed),
