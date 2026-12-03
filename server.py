@@ -300,7 +300,7 @@ def _state(user_id: str) -> dict:
             "candles": {},
             "live_candles": {},
             "candle_fetch_ts": {},
-            "scan_progress": {"total": 0, "fetched": 0, "analyzed": 0, "remaining": 0, "errors": 0},
+            "scan_progress": {"total": 0, "fetched": 0, "analyzed": 0, "remaining": 0, "errors": 0, "empty": 0, "broker_errors": 0, "not_active": 0, "missing": 0},
             "last_signal_candle": {},
             "message": "Aguardando início do scanner",
             "session_id": new_session_id(),
@@ -1794,24 +1794,28 @@ async def _scan_loop(user_id: str) -> None:
                     logger.warning("Falha no lote de candles: %s", batch_exc)
                     batch_data = {}
                     batch_diagnostics = {"error": len(batch), "empty": 0, "not_active": 0, "details": []}
+                    detail_by_asset = {str(asset): "error" for asset in batch}
                 else:
                     batch_diagnostics = getattr(session, "last_candle_diagnostics", {}) or {}
-                detail_by_asset = {
-                    str(detail.get("asset")): str(detail.get("status") or "error")
-                    for detail in batch_diagnostics.get("details", [])
-                }
+                if "detail_by_asset" not in locals():
+                    detail_by_asset = {
+                        str(detail.get("asset")): str(detail.get("status") or "error")
+                        for detail in batch_diagnostics.get("details", [])
+                    }
                 fetched_at = utc_now().timestamp()
                 progress["fetched"] += len(batch)
 
                 for asset in batch:
                     incoming = batch_data.get(asset) or []
                     if not incoming:
-                        candle_status = detail_by_asset.get(asset, "empty")
+                        candle_status = detail_by_asset.get(asset, "missing" if asset not in batch_data else "empty")
                         if candle_status == "not_active":
                             progress["not_active"] += 1
                         elif candle_status == "error":
                             progress["errors"] += 1
                             progress["broker_errors"] += 1
+                        elif candle_status == "missing":
+                            progress["missing"] += 1
                         else:
                             progress["empty"] += 1
                         state.setdefault("live_candles", {}).pop(asset, None)
@@ -2935,7 +2939,8 @@ async def scan_rescan(user=Depends(get_current_user)):
     state["best"] = None
     state["scan_progress"] = {
         "total": len(session.assets), "fetched": 0, "analyzed": 0,
-        "remaining": len(session.assets), "errors": 0,
+        "remaining": len(session.assets), "errors": 0, "empty": 0,
+        "broker_errors": 0, "not_active": 0, "missing": 0,
     }
     state["message"] = "Nova varredura solicitada; atualizando e reavaliando os ativos disponíveis."
 
