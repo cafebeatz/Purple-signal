@@ -2892,6 +2892,63 @@ async def member_auto_request(user=Depends(get_current_user)):
     return {"ok": True, "request_id": doc["id"], "status": doc["status"]}
 
 
+@api.get("/admin/users/profit-ranking")
+async def admin_users_profit_ranking(user=Depends(get_current_user)):
+    """Ranking de lucro líquido realizado em operações REAIS confirmadas."""
+    if not _member_admin(user):
+        raise HTTPException(status_code=403, detail="Acesso exclusivo do administrador.")
+
+    pipeline = [
+        {"$match": {
+            "account_type": {"$in": ["real", "REAL"]},
+            "simulated": {"$ne": True},
+            "trade.order_id": {"$nin": [None, ""]},
+            "trade.status": "FECHADA",
+            "trade.profit": {"$ne": None},
+            "settled_at": {"$ne": None},
+            "result": {"$in": ["WIN", "LOSS", "EMPATE"]},
+            "user_id": {"$exists": True, "$ne": None},
+        }},
+        {"$group": {
+            "_id": "$user_id",
+            "profit": {"$sum": "$trade.profit"},
+            "trades": {"$sum": 1},
+            "wins": {"$sum": {"$cond": [{"$eq": ["$result", "WIN"]}, 1, 0]}},
+            "losses": {"$sum": {"$cond": [{"$eq": ["$result", "LOSS"]}, 1, 0]}},
+        }},
+        {"$match": {"profit": {"$gt": 0}}},
+        {"$sort": {"profit": -1}},
+        {"$limit": 100},
+    ]
+    rows = await db.signals.aggregate(pipeline).to_list(length=100)
+    if not rows:
+        return {"items": [], "source": "real_broker_confirmed", "simulated_included": False}
+
+    user_ids = [row["_id"] for row in rows]
+    members = await db.users.find(
+        {"id": {"$in": user_ids}, "role": {"$ne": "admin"}},
+        {"_id": 0, "id": 1, "name": 1, "email": 1},
+    ).to_list(length=100)
+    members_by_id = {member["id"]: member for member in members}
+    items = []
+    for row in rows:
+        member = members_by_id.get(row["_id"])
+        if not member:
+            continue
+        decisive = int(row.get("wins", 0)) + int(row.get("losses", 0))
+        items.append({
+            "user_id": row["_id"],
+            "name": member.get("name") or "Usuário",
+            "email": member.get("email") or "",
+            "profit": round(float(row.get("profit") or 0), 2),
+            "trades": int(row.get("trades") or 0),
+            "wins": int(row.get("wins") or 0),
+            "losses": int(row.get("losses") or 0),
+            "winrate": round(int(row.get("wins") or 0) * 100 / decisive, 1) if decisive else 0,
+        })
+    return {"items": items, "source": "real_broker_confirmed", "simulated_included": False}
+
+
 @api.get("/admin/members")
 async def admin_members(user=Depends(get_current_user)):
     if not _member_admin(user):
