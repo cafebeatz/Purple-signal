@@ -223,15 +223,16 @@ def _pullback_analysis(
         reversal = bearish_reversal and price < previous_close
 
     fib_retest = fib_zone in ("38.2", "50.0", "61.8")
+    # O toque na EMA21 fica apenas como contexto; não dispara entrada.
     zone = (
-        "EMA21_FIBONACCI" if ema_retest and fib_retest else
-        "EMA21" if ema_retest else
+        "EMA21_CONTEXT_FIBONACCI" if ema_retest and fib_retest else
         "FIBONACCI" if fib_retest else
+        "EMA21_CONTEXT" if ema_retest else
         "NONE"
     )
-    detected = zone != "NONE" and reversal
+    detected = fib_retest and reversal
     if detected:
-        strength = 55 + (20 if ema_retest else 0) + (15 if fib_retest else 0)
+        strength = 55 + (15 if fib_retest else 0)
         return {
             "detected": True, "direction": trend_direction,
             "zone": zone, "strength": min(100, strength),
@@ -689,15 +690,11 @@ def analyze_candles(candles: list[dict]) -> dict:
     kdj_bear = (j_now >= 90 or (d_now < 80 and j_now < d_now)) and slow_stoch_val < 80
     kdj_direction = "CALL" if kdj_bull else ("PUT" if kdj_bear else "NEUTRO")
 
+    # EMAs não participam da contagem mínima de gatilhos.
+    # Elas serão avaliadas separadamente como confirmação não bloqueante.
     confirms_for = {
-        "CALL": [
-            rsi_bull, adx_confirms,
-            kdj_bull, ma_bull, ema50_bull,
-        ],
-        "PUT": [
-            rsi_bear, adx_confirms,
-            kdj_bear, ma_bear, ema50_bear,
-        ],
+        "CALL": [rsi_bull, adx_confirms, kdj_bull],
+        "PUT": [rsi_bear, adx_confirms, kdj_bear],
     }
     confirm_count = (
         sum(bool(x) for x in confirms_for[direction])
@@ -840,7 +837,21 @@ def analyze_candles(candles: list[dict]) -> dict:
     )
     market_structure = _market_structure_analysis(df, atr_value)
     brain_score = 0
+    ema_confirmation_score = 0
     if direction != "NEUTRO":
+        # Alinhamento das EMAs agrega confiança, mas divergência não veta a entrada.
+        if ema_direction == direction:
+            ema_confirmation_score += 4
+            entry_context_warnings.append("EMA9_21_ALINHADAS_CONFIRMAM")
+        elif ema_direction in ("CALL", "PUT"):
+            entry_context_warnings.append("EMA9_21_DIVERGENTES_SEM_BLOQUEIO")
+
+        if ema50_direction == direction:
+            ema_confirmation_score += 3
+            entry_context_warnings.append("EMA50_ALINHADA_CONFIRMADA")
+        elif ema50_direction in ("CALL", "PUT"):
+            entry_context_warnings.append("EMA50_DIVERGENTE_SEM_BLOQUEIO")
+
         brain_score = (
             35
             + min(20, flow_strength // 3)
@@ -852,6 +863,7 @@ def analyze_candles(candles: list[dict]) -> dict:
             0
         )
         brain_score += structure_bonus
+        brain_score += ema_confirmation_score
         if market_structure["direction"] == direction:
             brain_score += 5
         elif market_structure["direction"] in ("CALL", "PUT"):
@@ -898,8 +910,7 @@ def analyze_candles(candles: list[dict]) -> dict:
             if trend_direction != direction:
                 entry_context_warnings.append("REVERSAO_CONTRA_TENDENCIA")
             if ema50_direction != direction:
-                brain_score -= 5
-                entry_context_warnings.append("EMA100_CONTRARIA_A_REVERSAO")
+                entry_context_warnings.append("EMA50_CONTRARIA_SEM_BLOQUEIO")
             if flow * direction_sign <= -0.35:
                 entry_filter_reasons.append("FLUXO_FORTE_CONTRA_REVERSAO")
         else:
@@ -907,8 +918,7 @@ def analyze_candles(candles: list[dict]) -> dict:
                 brain_score -= 8
                 entry_context_warnings.append("TENDENCIA_DIVERGENTE_PENALIZADA")
             if ema50_direction != direction:
-                brain_score -= 5
-                entry_context_warnings.append("EMA100_DIVERGENTE_PENALIZADA")
+                entry_context_warnings.append("EMA50_DIVERGENTE_SEM_BLOQUEIO")
             aligned_flow_pressure = flow * direction_sign
             if aligned_flow_pressure <= -0.20:
                 brain_score -= 10
@@ -998,7 +1008,7 @@ def analyze_candles(candles: list[dict]) -> dict:
     confidence = int(brain_score) if direction != "NEUTRO" else 0
 
     indicators = {
-        "strategy_version": "V5_WITHOUT_DIDI_INDEX",
+        "strategy_version": "V6_EMA_CONFIRMATION_ONLY",
         "price_action_pattern": advanced_structure["price_action_pattern"],
         "price_action_direction": advanced_structure["price_action_direction"],
         "bos_choch": advanced_structure["bos_choch"],
@@ -1074,6 +1084,9 @@ def analyze_candles(candles: list[dict]) -> dict:
         "ema21": round(ma21_value, 6),
         "ema50": round(ma50_value, 6),
         "ema_confirmation": ema_direction,
+        "ema_confirmation_role": "NON_BLOCKING",
+        "ema_confirmation_score": int(ema_confirmation_score),
+        "ema9_21_aligned": bool(ema_direction == direction and direction in ("CALL", "PUT")),
         "ema50_direction": ema50_direction,
         "ema50_filter": ema50_direction,
         "kdj_k": round(k_now, 2),
