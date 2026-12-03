@@ -3260,9 +3260,6 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     j_turning_up = bool(j > kdj_j_previous and kdj_j_previous <= kdj_j_previous_previous)
     j_turning_down = bool(j < kdj_j_previous and kdj_j_previous >= kdj_j_previous_previous)
     oversold_exhaustion = bool(rsi_value <= 23.0 and j <= -13.0)
-    # Espelho da proteção de CALL: aguarda o RSI sair da faixa próxima
-    # à exaustão inferior antes de liberar uma entrada PUT.
-    rsi_near_oversold_exhaustion = rsi_value <= 28.0
     exhaustion_reversal_call = bool(oversold_exhaustion)
     # Gatilhos: exaustão conjunta, alinhamento completo ou virada direcional de J.
     kdj_call_alignment = bool(j > k > d)
@@ -3482,8 +3479,6 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         and not selected_data.get("strong_opposing_flow")
         # Bloqueio preventivo: KDJ em compra não autoriza CALL se RSI >= 65.
         and not (selected == "CALL" and rsi_near_overbought_exhaustion)
-        # Bloqueio preventivo: KDJ em venda não autoriza PUT se RSI <= 28.
-        and not (selected == "PUT" and rsi_near_oversold_exhaustion)
         and not ((overbought_exhaustion and selected == "CALL") or (oversold_exhaustion and selected == "PUT"))
     )
     direction = selected if passed else "NEUTRO"
@@ -3494,8 +3489,6 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         reason = "GATILHO_ALTERNATIVO_CONFIRMADO_POR_MULTIPLAS_ESTRATEGIAS"
     elif selected == "CALL" and rsi_near_overbought_exhaustion:
         reason = "AGUARDANDO_RSI_ALIVIAR_ZONA_DE_EXAUSTAO"
-    elif selected == "PUT" and rsi_near_oversold_exhaustion:
-        reason = "AGUARDANDO_RSI_SAIR_DA_EXAUSTAO_INFERIOR"
     elif selected in {"CALL", "PUT"} and selected_data.get("strong_opposing_flow"):
         reason = "BLOQUEADO_POR_FLUXO_FORTE_CONTRARIO"
     elif not primary_trigger and selected in {"CALL", "PUT"} and selected_confirms < required_confirms:
@@ -3562,8 +3555,6 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         "rsi_near_overbought_exhaustion": rsi_near_overbought_exhaustion,
         "rsi_call_waiting_exhaustion": bool(selected == "CALL" and rsi_near_overbought_exhaustion and not passed),
         "rsi_oversold_exhaustion": oversold_exhaustion,
-        "rsi_near_oversold_exhaustion": rsi_near_oversold_exhaustion,
-        "rsi_put_waiting_exhaustion": bool(selected == "PUT" and rsi_near_oversold_exhaustion and not passed),
         "exhaustion_priority": (
             "REVERSAL_SELL_PRIORITY" if overbought_exhaustion else
             "REVERSAL_BUY_PRIORITY" if oversold_exhaustion else "NORMAL"
