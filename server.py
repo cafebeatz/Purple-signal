@@ -291,6 +291,8 @@ def _state(user_id: str) -> dict:
             "progression_level": 0,
             "progression_profit_pool": 0.0,
             "gale_asset": None,
+            "gale_parent_signal_id": None,
+            "gale_after_candle_ts": 0,
             "risk_halted": False,
             "risk_reason": "",
             "daily_profit": 0.0,
@@ -1505,16 +1507,20 @@ def _next_progression_amount(state: dict) -> float:
     return round(base, 2)
 
 
-def _advance_progression(state: dict, result: str, profit: float, asset: str | None = None) -> None:
+def _advance_progression(state: dict, result: str, profit: float, asset: str | None = None, signal: dict | None = None) -> None:
     mode = str(state.get("progression_mode") or "none").lower()
     level = int(state.get("progression_level") or 0)
     if mode == "gale":
         if result == "LOSS" and level == 0:
             state["progression_level"] = 1
             state["gale_asset"] = str(asset or "").strip() or None
+            state["gale_parent_signal_id"] = (signal or {}).get("id")
+            state["gale_after_candle_ts"] = int((signal or {}).get("candle_ts") or 0)
         else:
             state["progression_level"] = 0
             state["gale_asset"] = None
+            state["gale_parent_signal_id"] = None
+            state["gale_after_candle_ts"] = 0
         state["progression_profit_pool"] = 0.0
     elif mode == "soros":
         steps = max(1, min(3, int(state.get("soros_steps") or 1)))
@@ -1527,6 +1533,160 @@ def _advance_progression(state: dict, result: str, profit: float, asset: str | N
     else:
         state["progression_level"] = 0
         state["progression_profit_pool"] = 0.0
+
+
+async def _process_semiauto_gale(user_id: str, state: dict, session: BrokerSession) -> None:
+    """Após LOSS semiautomático, reavalia e envia no máximo um Gale no mesmo ativo."""
+    if (
+        not state.get("running")
+        or state.get("auto_trade")
+        or state.get("paused")
+        or str(state.get("progression_mode") or "none").lower() != "gale"
+        or int(state.get("progression_level") or 0) != 1
+        or not session.connected
+    ):
+        return
+
+    parent_id = state.get("gale_parent_signal_id")
+    asset = str(state.get("gale_asset") or "").strip()
+    if not parent_id or not asset:
+        return
+    parent = await db.signals.find_one({
+        "id": parent_id,
+        "user_id": user_id,
+        "result": "LOSS",
+        "broker": session.broker,
+        "account_type": session.account_type,
+        "simulated": bool(session.simulated),
+    }, {"_id": 0})
+    if not parent:
+        return
+
+    # Se já existe um Gale derivado desta perda, nunca tenta enviar outro.
+    existing_gale = await db.signals.find_one(
+        {"user_id": user_id, "gale_parent_signal_id": parent_id},
+        {"_id": 1, "id": 1, "approval_status": 1, "result": 1},
+    )
+    if existing_gale:
+        return
+    if str(parent.get("gale_auto_status") or "").upper() in {"PROCESSING", "SENT", "FAILED", "INDETERMINATE"}:
+        return
+
+    await _refresh_risk_state(user_id)
+    if state.get("risk_halted") or asset not in session.assets:
+        return
+    option_type = str(parent.get("option_type") or "binary").lower()
+    if option_type not in _m1_operable_modes(session, asset):
+        state["message"] = f"Gale aguardando modalidade M1 disponível no mesmo ativo: {asset}."
+        return
+
+    candles = state.get("candles", {}).get(asset) or []
+    if len(candles) < 50:
+        return
+    latest_candle_ts = int(candles[-1].get("ts") or 0)
+    if latest_candle_ts <= int(state.get("gale_after_candle_ts") or parent.get("candle_ts") or 0):
+        return
+
+    # Reavaliação completa em candles fechados: não reutiliza a direção do LOSS.
+    analysis = _analyze_last_three_closed(candles)
+    indicators = analysis.get("indicators") or {}
+    direction = str(analysis.get("direction") or "NEUTRO").upper()
+    final_status = str(indicators.get("final_entry_confirmation") or "").upper()
+    confidence = float(analysis.get("confidence") or 0)
+    if not (
+        bool(analysis.get("ready"))
+        and bool(analysis.get("entry_confirmed"))
+        and direction in {"CALL", "PUT"}
+        and bool(indicators.get("final_entry_confirmation_passed"))
+        and _entry_status_approved(final_status)
+        and confidence >= float(state.get("min_confidence") or 0)
+    ):
+        state["message"] = f"Gale aguardando nova confirmação técnica em {asset}; nenhuma ordem foi enviada."
+        return
+
+    # Reserva a tentativa no registro original antes de criar/enviar a ordem.
+    claimed = await db.signals.update_one(
+        {"id": parent_id, "user_id": user_id, "result": "LOSS",
+         "gale_auto_status": {"$nin": ["PROCESSING", "SENT", "FAILED", "INDETERMINATE"]}},
+        {"$set": {"gale_auto_status": "PROCESSING", "gale_auto_started_at": iso_now()}},
+    )
+    if claimed.modified_count != 1:
+        return
+
+    now = utc_now()
+    best = {
+        "asset": asset,
+        "option_type": option_type,
+        "market_type": parent.get("market_type") or market_type_for_asset(asset),
+        "direction": direction,
+        "confidence": confidence,
+        "learning_score": analysis.get("learning_score", confidence),
+        "price": float(analysis.get("price") or candles[-1].get("close") or 0),
+        "candle_ts": latest_candle_ts,
+        "candle_close_at": int(now.timestamp()) + TIMEFRAME_SECONDS["M1"],
+        "indicators": indicators,
+        "scanner_snapshot": {"source": "SEMIAUTO_GALE_REVALIDATED", "parent_signal_id": parent_id},
+        "brain_snapshot": analysis.get("brain_snapshot"),
+    }
+    gale_doc = _signal_doc(user_id, best, "M1", session, state)
+    gale_doc.update({
+        "manual_rank_selection": True,
+        "semiauto_gale": True,
+        "gale_parent_signal_id": parent_id,
+        "gale_level": 1,
+        "trade_amount": _next_progression_amount(state),
+        "approval_status": "EXECUTANDO",
+        "entry_review": {
+            "status": "GALE_REVALIDADO_AUTOMATICAMENTE",
+            "final_direction": direction,
+            "final_confirmation": final_status,
+            "confidence": confidence,
+            "parent_signal_id": parent_id,
+            "last_checked_candle_ts": latest_candle_ts,
+        },
+    })
+    await db.signals.insert_one(gale_doc)
+
+    executed = await _auto_trade(user_id, state, session, gale_doc, manual_confirmation=True)
+    trade = gale_doc.get("trade") or {"order_id": None, "status": "FALHA"}
+    if executed and trade.get("order_id"):
+        gale_doc["expires_at"] = (utc_now() + timedelta(seconds=TIMEFRAME_SECONDS["M1"])).isoformat()
+        approval = "CONFIRMADO"
+        parent_status = "SENT"
+        state["message"] = (
+            f"GALE enviado automaticamente em {asset}: {direction}, "
+            f"valor {session.currency} {float(trade.get('amount') or 0):.2f}."
+        )
+    else:
+        trade_status = str(trade.get("status") or "").upper()
+        uncertain = trade_status == "ENVIO_INDETERMINADO"
+        approval = "ENVIO_INDETERMINADO" if uncertain else "FALHA"
+        parent_status = "INDETERMINATE" if uncertain else "FAILED"
+        state["message"] = (
+            f"Gale não confirmado em {asset}. Nenhuma nova tentativa automática será feita "
+            "para evitar duplicidade; verifique o estado da ordem na corretora."
+        )
+        if not uncertain:
+            state["progression_level"] = 0
+            state["gale_asset"] = None
+            state["gale_parent_signal_id"] = None
+            state["gale_after_candle_ts"] = 0
+
+    await db.signals.update_one(
+        {"id": gale_doc["id"], "user_id": user_id},
+        {"$set": {
+            "trade": trade,
+            "approval_status": approval,
+            "result": "PENDENTE" if approval == "CONFIRMADO" else "FALHA",
+            "expires_at": gale_doc.get("expires_at"),
+            "approved_at": iso_now(),
+        }},
+    )
+    await db.signals.update_one(
+        {"id": parent_id, "user_id": user_id},
+        {"$set": {"gale_auto_status": parent_status, "gale_auto_finished_at": iso_now(),
+                  "gale_signal_id": gale_doc["id"]}},
+    )
 
 
 async def _settle_pending(user_id: str, session: BrokerSession) -> None:
@@ -1718,7 +1878,7 @@ async def _settle_pending(user_id: str, session: BrokerSession) -> None:
         if saved.modified_count == 1:
             state = _state(user_id)
             confirmed_profit = float(update.get("trade.profit") or update.get("profit") or 0)
-            _advance_progression(state, result, confirmed_profit, sig.get("asset"))
+            _advance_progression(state, result, confirmed_profit, sig.get("asset"), signal=sig)
             state["message"] = f"Ordem finalizada: {result}."
             try:
                 await _record_quantum_brain_outcome(sig, result)
@@ -2313,6 +2473,7 @@ async def _scan_loop(user_id: str) -> None:
 
             # Liquida resultados e processa entradas normais aguardando confirmação.
             await _settle_pending(user_id, session)
+            await _process_semiauto_gale(user_id, state, session)
             await _process_delayed_entries(user_id, state, session)
             await _prepare_manual_entries(user_id, state, session)
             await asyncio.sleep(1.0)
