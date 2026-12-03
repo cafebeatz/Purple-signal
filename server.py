@@ -706,10 +706,12 @@ def _signal_doc(
     now = utc_now()
     tf_seconds = TIMEFRAME_SECONDS[tf]
     candle_close_ts = int(best.get("candle_close_at") or (now.timestamp() + tf_seconds))
-    # No automático, aguarda o fechamento da vela que estava em formação
-    # quando o candidato foi identificado. Mantém uma janela curta para a
-    # reavaliação final após o fechamento, sem deixar sinal antigo executar.
-    prepare_ts = now.timestamp()
+    # Semiautomático: libera a pré-validação nos 20 segundos finais da vela.
+    # Automático: reavalia durante a formação, mas só autoriza após o fechamento.
+    prepare_ts = (
+        max(now.timestamp(), candle_close_ts - 20)
+        if not state.get("auto_trade") else now.timestamp()
+    )
     candle_close_iso = datetime.fromtimestamp(candle_close_ts, timezone.utc).isoformat()
     expires_ts = candle_close_ts + tf_seconds if state.get("auto_trade") else candle_close_ts
     expires_iso = datetime.fromtimestamp(expires_ts, timezone.utc).isoformat()
@@ -743,7 +745,7 @@ def _signal_doc(
         "prepare_at": prepare_iso,
         "entry_preparation": {
             "status": "PRONTA_PARA_REVALIDACAO_IMEDIATA",
-            "seconds_before_close": 0,
+            "seconds_before_close": 20 if not state.get("auto_trade") else 0,
             "prepared_at": None,
         },
         "expires_at": expires_iso,
@@ -2511,8 +2513,8 @@ async def _scan_loop(user_id: str) -> None:
 
                     await db.signals.insert_one(doc)
 
-                    # O sinal aparece imediatamente; o automático revalida e envia
-                    # na mesma iteração do scanner, sem aguardar janela T-20s/T-60s.
+                    # O sinal é enfileirado para revalidação: automático somente após o
+                    # fechamento da vela; semiautomático prepara em T-20s.
                     state["message"] = (
                         f"Candidato automático {tf} {str(best.get('option_type') or 'binary').upper()}: "
                         f"{best['asset']} {best['direction']} ({best['confidence']}%) — aguardando revalidação final e confiança mínima."
