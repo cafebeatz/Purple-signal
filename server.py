@@ -2407,6 +2407,13 @@ async def _scan_loop(user_id: str) -> None:
                 state["best"] = partial_signals[0] if partial_signals else None
                 state["candles"] = candle_cache
 
+                # Processa ordens e confirmações a cada lote, sem aguardar a varredura
+                # completa de todos os ativos. As rotinas são idempotentes por sinal/ordem.
+                await _settle_pending(user_id, session)
+                await _process_semiauto_gale(user_id, state, session)
+                await _process_delayed_entries(user_id, state, session)
+                await _prepare_manual_entries(user_id, state, session)
+
             state["candles"] = candle_cache
             # A memória é única para DEMO e REAL. A origem é anotada, mas
             # todos os resultados válidos contribuem para a estatística conjunta.
@@ -2532,11 +2539,6 @@ async def _scan_loop(user_id: str) -> None:
                     if ranking_results else "Aguardando candles confirmados da corretora..."
                 )
 
-            # Liquida resultados e processa entradas normais aguardando confirmação.
-            await _settle_pending(user_id, session)
-            await _process_semiauto_gale(user_id, state, session)
-            await _process_delayed_entries(user_id, state, session)
-            await _prepare_manual_entries(user_id, state, session)
             await asyncio.sleep(1.0)
 
         except asyncio.CancelledError:
