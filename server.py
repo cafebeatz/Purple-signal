@@ -309,9 +309,33 @@ async def _claim_device_control(user_id: str, device_id: str, transfer: bool = F
 
 
 def _validated_device_id(request: Request) -> str:
-    device_id = str(request.headers.get("x-purple-device-id") or "").strip()
-    if not re.fullmatch(r"[A-Za-z0-9._:-]{8,128}", device_id):
-        raise HTTPException(status_code=428, detail="Identificação deste aparelho ausente. Atualize a página e tente novamente.")
+    # O cookie persistente permite compatibilidade com versões antigas do PWA
+    # que ainda não enviam X-Purple-Device-Id.
+    valid = lambda value: bool(re.fullmatch(r"[A-Za-z0-9._:-]{8,128}", str(value or "").strip()))
+    cookie_id = str(request.cookies.get("ps_device_id") or "").strip()
+    header_id = str(request.headers.get("x-purple-device-id") or "").strip()
+    if valid(cookie_id):
+        return cookie_id
+    if valid(header_id):
+        return header_id
+    raise HTTPException(status_code=428, detail="Identificação deste aparelho ausente. Entre novamente para atualizar a identificação do dispositivo.")
+
+
+def set_device_cookie(response: Response, request: Request) -> str:
+    existing = str(request.cookies.get("ps_device_id") or "").strip()
+    header_id = str(request.headers.get("x-purple-device-id") or "").strip()
+    device_id = existing if re.fullmatch(r"[A-Za-z0-9._:-]{8,128}", existing) else (
+        header_id if re.fullmatch(r"[A-Za-z0-9._:-]{8,128}", header_id) else uuid.uuid4().hex
+    )
+    response.set_cookie(
+        key="ps_device_id",
+        value=device_id,
+        httponly=True,
+        secure=True,
+        samesite="none",
+        max_age=60 * 60 * 24 * 365,
+        path="/",
+    )
     return device_id
 
 
@@ -3252,7 +3276,7 @@ async def admin_grant_member_auto(user_id: str, payload: MemberAutoGrantIn, user
 
 
 @api.post("/auth/register")
-async def register(payload: RegisterIn, response: Response):
+async def register(payload: RegisterIn, request: Request, response: Response):
     email = payload.email.lower()
     if await db.users.find_one({"email": email}):
         raise HTTPException(status_code=400, detail="E-mail já cadastrado")
@@ -3273,6 +3297,7 @@ async def register(payload: RegisterIn, response: Response):
 
     token = make_token(user["id"], user["email"])
     set_auth_cookie(response, token)
+    set_device_cookie(response, request)
     return {
         "token": token,
         "user": {
@@ -3285,7 +3310,7 @@ async def register(payload: RegisterIn, response: Response):
 
 
 @api.post("/auth/login")
-async def login(payload: LoginIn, response: Response):
+async def login(payload: LoginIn, request: Request, response: Response):
     email = payload.email.lower()
     user = await db.users.find_one({"email": email})
 
@@ -3295,6 +3320,7 @@ async def login(payload: LoginIn, response: Response):
     await _member_record_today(user["id"])
     token = make_token(user["id"], user["email"])
     set_auth_cookie(response, token)
+    set_device_cookie(response, request)
 
     return {
         "token": token,
@@ -3314,8 +3340,9 @@ async def logout(response: Response):
 
 
 @api.get("/auth/me")
-async def me(user=Depends(get_current_user)):
+async def me(request: Request, response: Response, user=Depends(get_current_user)):
     await _member_record_today(user["id"])
+    set_device_cookie(response, request)
     return {"user": user}
 
 
