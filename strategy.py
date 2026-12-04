@@ -2054,7 +2054,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     rsi_overbought = rsi_value >= 80
     kdj_overbought = j_now >= 131
     # Guarda a exaustão somente na vela atual; a linha J deve confirmar a virada nela.
-    exhaustion_window = 1
+    exhaustion_window = 2
     recent_rsi_extremes = rsi14.tail(exhaustion_window)
     recent_j_extremes = j.tail(exhaustion_window)
     overbought_positions = [
@@ -3144,11 +3144,11 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     overbought_age = int(indicators.get("exhaustion_overbought_age", -1) or 0)
     oversold_age = int(indicators.get("exhaustion_oversold_age", -1) or 0)
     exhaustion_put = bool(
-        overbought_exhaustion and 0 <= overbought_age < 1
+        overbought_exhaustion and 0 <= overbought_age < 2
         and rsi_direction == "DOWN" and j_cross_down
     )
     exhaustion_call = bool(
-        oversold_exhaustion and 0 <= oversold_age < 1
+        oversold_exhaustion and 0 <= oversold_age < 2
         and rsi_direction == "UP" and j_cross_up
     )
 
