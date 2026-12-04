@@ -1000,6 +1000,8 @@ def _analyze_candles_v5_legacy(candles: list[dict]) -> dict:
         "signal_candle_close": round(float(df.iloc[-1].close), 8),
         "signal_candle_high": round(float(df.iloc[-1].high), 8),
         "signal_candle_low": round(float(df.iloc[-1].low), 8),
+        "previous_candle_high": round(float(df.iloc[-2].high), 8),
+        "previous_candle_low": round(float(df.iloc[-2].low), 8),
         "previous_candle_direction": previous_direction,
         "previous_candle_strength": previous_candle_strength,
         "previous_candle_body_ratio": round(previous_body_ratio, 3),
@@ -3130,12 +3132,28 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     j_direction = "UP" if j > j_prev else "DOWN" if j < j_prev else "FLAT"
     j_cross_up_into_band = bool(k > d and j_prev <= d_prev and d < j < k)
     j_cross_down_into_band = bool(k < d and j_prev >= d_prev and k < j < d)
-    kdj_call = j_direction == "UP"
-    kdj_put = j_direction == "DOWN"
-    rsi_call = rsi_value > 50.0 and rsi_direction == "UP"
-    rsi_put = rsi_value < 50.0 and rsi_direction == "DOWN"
+    # Regra nova: a posição ordenada completa do KDJ é obrigatória.
+    # CALL: J > K > D. PUT: J < K < D.
+    kdj_call = bool(j > k > d)
+    kdj_put = bool(j < k < d)
+    rsi_call = rsi_value > 50.0
+    rsi_put = rsi_value < 50.0
     call_trigger = bool(rsi_call and kdj_call)
     put_trigger = bool(rsi_put and kdj_put)
+
+    # As duas médias devem estar inteiramente de um lado da vela anterior.
+    ema9_value = float(indicators.get("ema9", 0.0) or 0.0)
+    ema20_value = float(indicators.get("ema20", 0.0) or 0.0)
+    previous_candle_high = float(indicators.get("previous_candle_high", 0.0) or 0.0)
+    previous_candle_low = float(indicators.get("previous_candle_low", 0.0) or 0.0)
+    ma9_20_above_previous_candle = bool(
+        ema9_value > 0 and ema20_value > 0 and previous_candle_high > 0
+        and ema9_value > previous_candle_high and ema20_value > previous_candle_high
+    )
+    ma9_20_below_previous_candle = bool(
+        ema9_value > 0 and ema20_value > 0 and previous_candle_low > 0
+        and ema9_value < previous_candle_low and ema20_value < previous_candle_low
+    )
 
     primary_flow = 0.60 * float(indicators.get("market_flow", 0.0) or 0.0) + 0.40 * float(indicators.get("candle_flow", 0.0) or 0.0)
     flow_volume_available = bool(indicators.get("flow_volume_available", False))
@@ -3247,6 +3265,9 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     elif oversold_zone:
         candidate = "NEUTRO"
         protection_reason = "EXAUSTAO_VENDA_RSI22_19_AGUARDANDO_SAIDA_E_1_CANDLE_PARA_COMPRA"
+    # Depois de respeitar a prioridade das zonas de exaustão,
+    # a reversão pode ser candidata; a ordenação J/K/D e MA9/20
+    # ainda serão exigidas abaixo antes de liberar a ordem.
     elif overbought_pullback_confirmed:
         candidate = "PUT"
     elif oversold_pullback_confirmed:
@@ -3288,17 +3309,22 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     )
     rsi_kdj_confirmed = bool(
         (candidate == "CALL" and (
-            call_trigger or oversold_pullback_confirmed
+            kdj_call and (rsi_call or oversold_pullback_confirmed)
         ))
         or (candidate == "PUT" and (
-            put_trigger or overbought_pullback_confirmed
+            kdj_put and (rsi_put or overbought_pullback_confirmed)
         ))
+    )
+    ma9_20_position_confirmed = bool(
+        (candidate == "CALL" and ma9_20_below_previous_candle)
+        or (candidate == "PUT" and ma9_20_above_previous_candle)
     )
     opposing_flow = candidate in ("CALL", "PUT") and directional_flow <= -0.18
     opposing_trend = candidate in ("CALL", "PUT") and trend_direction in ("CALL", "PUT") and trend_direction != candidate
     strong_opposition = bool(opposing_flow and opposing_trend)
     passed = bool(
         candidate in ("CALL", "PUT")
+        and ma9_20_position_confirmed
         and rsi_kdj_confirmed
         and candle_primary_confirmed
         and not strong_opposition
@@ -3326,6 +3352,8 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         "BLOQUEADO_POR_FLUXO_E_TENDENCIA_FORTEMENTE_CONTRARIOS" if strong_opposition else
         protection_reason if protection_reason else
         rsi_j_alert_reason if rsi_j_alert_reason else
+        "AGUARDANDO_MA9_20_FORA_DA_VELA_ANTERIOR" if candidate in ("CALL", "PUT") and not ma9_20_position_confirmed else
+        "AGUARDANDO_ORDENACAO_KDJ_J_K_D_E_RSI" if candidate in ("CALL", "PUT") and not rsi_kdj_confirmed else
         "AGUARDANDO_GATILHO_RSI_KDJ" if candidate == "NEUTRO" else
         "RSI_KDJ_REVERSAO_J_CONFIRMADA" if j_cross_up_into_band and direction == "CALL" or j_cross_down_into_band and direction == "PUT" else
         "RSI_KDJ_DIRECAO_CONFIRMADA"
@@ -3350,6 +3378,15 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         "primary_volume_value": round(primary_volume, 3),
         "primary_candle_confirmed": candle_primary_confirmed,
         "primary_rsi_kdj_confirmed": rsi_kdj_confirmed,
+        "ma9_20_position_confirmed": ma9_20_position_confirmed,
+        "ma9_20_above_previous_candle": ma9_20_above_previous_candle,
+        "ma9_20_below_previous_candle": ma9_20_below_previous_candle,
+        "ma9_value": round(ema9_value, 8),
+        "ma20_value": round(ema20_value, 8),
+        "previous_candle_high": round(previous_candle_high, 8),
+        "previous_candle_low": round(previous_candle_low, 8),
+        "kdj_order_call_j_k_d": bool(j > k > d),
+        "kdj_order_put_j_k_d": bool(j < k < d),
         "primary_basis": "FLOW_AND_VOLUME_TRIGGER_THEN_CANDLE_STRENGTH_THEN_RSI_KDJ_CONFIRMATION",
         "liquidity_role": "FIRST_STAGE_ASSET_SELECTION",
         "flow_direction": flow_direction, "flow_confirmed": flow_confirmed,
