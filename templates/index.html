@@ -1489,10 +1489,45 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
     if(result==='ORDEM ABERTA')return 'text-sky-300';
     return 'text-amber-200';
   }
+  // Alerta sonoro: dispara somente quando a API confirma um identificador real de ordem.
+  let knownOpenedOrderIds=null;
+  let orderAlertAudioContext=null;
+  function playOrderOpenedAlert(){
+    try{
+      const AudioContextClass=window.AudioContext||window.webkitAudioContext;
+      if(!AudioContextClass)return;
+      orderAlertAudioContext=orderAlertAudioContext||new AudioContextClass();
+      if(orderAlertAudioContext.state==='suspended')orderAlertAudioContext.resume().catch(()=>{});
+      const ctx=orderAlertAudioContext;
+      const now=ctx.currentTime;
+      [880,1175].forEach((frequency,index)=>{
+        const oscillator=ctx.createOscillator();
+        const gain=ctx.createGain();
+        oscillator.type='sine';
+        oscillator.frequency.setValueAtTime(frequency,now+index*.16);
+        gain.gain.setValueAtTime(.0001,now+index*.16);
+        gain.gain.exponentialRampToValueAtTime(.16,now+index*.16+.018);
+        gain.gain.exponentialRampToValueAtTime(.0001,now+index*.16+.19);
+        oscillator.connect(gain);gain.connect(ctx.destination);
+        oscillator.start(now+index*.16);oscillator.stop(now+index*.16+.21);
+      });
+    }catch(error){console.debug('Alerta sonoro indisponível:',error)}
+  }
+  function detectNewlyOpenedOrders(items){
+    const current=new Set((Array.isArray(items)?items:[])
+      .map(item=>item?.trade?.order_id)
+      .filter(id=>id!==undefined&&id!==null&&String(id).trim()!=='')
+      .map(String));
+    if(knownOpenedOrderIds===null){knownOpenedOrderIds=current;return}
+    let opened=false;
+    current.forEach(id=>{if(!knownOpenedOrderIds.has(id))opened=true});
+    knownOpenedOrderIds=current;
+    if(opened)playOrderOpenedAlert();
+  }
   async function refreshHistory(){
     try{
       const data=await api('/signals/history?limit=50');
-      const items=Array.isArray(data.items)?data.items:[];historyItems=items;
+      const items=Array.isArray(data.items)?data.items:[];detectNewlyOpenedOrders(items);historyItems=items;
       $('history-stats').textContent=data.stats?`${data.stats.wins??0} vitórias · ${data.stats.losses??0} perdas · ${data.stats.pending??0} pendentes · ${fmt(data.stats.winrate??0,1)}% acerto · lucro ${fmt(data.stats.profit??0,2)}`:'';
       if(!items.length){$('history-body').innerHTML='<tr><td colspan="7" class="skeleton">Nenhum sinal ou operação registrado nesta sessão.</td></tr>';drawMarketChart();checkPendingApproval(Array.isArray(data.pending_approvals)?data.pending_approvals:items);return}
       $('history-body').innerHTML=items.map(x=>{
