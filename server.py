@@ -793,6 +793,11 @@ def _signal_doc(
         "market_type": best.get("market_type") or market_type_for_asset(best["asset"]),
         "direction": best["direction"],
         "confidence": best["confidence"],
+        # Persiste os estados de prontidão junto com o snapshot técnico.
+        # Sem estes campos, a fila semiautomática lia False por padrão e nunca
+        # marcava o sinal como PREPARADA, mesmo quando o scanner o confirmou.
+        "ready": bool(best.get("ready", best.get("signal_ready", False))),
+        "signal_ready": bool(best.get("signal_ready", best.get("ready", False))),
         "learning_score": best.get("learning_score", best["confidence"]),
         "learning_adjustment": best.get("learning_adjustment", 0.0),
         "learning_sample_size": best.get("learning_sample_size", 0),
