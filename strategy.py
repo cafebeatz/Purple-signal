@@ -2051,15 +2051,15 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     kdj_put_trigger = bool(kdj_put_alignment or (j_turning_down and rsi_value < 41))
     entry_call_trigger = kdj_call_trigger
     entry_put_trigger = kdj_put_trigger
-    rsi_overbought = rsi_value >= 80
+    rsi_overbought = 78 <= rsi_value <= 90
     kdj_overbought = j_now >= 131
-    # Guarda a exaustão somente na vela atual; a linha J deve confirmar a virada nela.
+    # Guarda a exaustão por duas velas; a linha J deve confirmar a virada nesse intervalo.
     exhaustion_window = 2
     recent_rsi_extremes = rsi14.tail(exhaustion_window)
     recent_j_extremes = j.tail(exhaustion_window)
     overbought_positions = [
         pos for pos, value in enumerate(recent_rsi_extremes.tolist())
-        if pd.notna(value) and float(value) >= 80.0
+        if pd.notna(value) and 78.0 <= float(value) <= 90.0
     ]
     oversold_positions = [
         pos for pos, value in enumerate(recent_rsi_extremes.tolist())
@@ -2675,7 +2675,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         "rsi": round(rsi_value, 2),
         "rsi_status": (
             "SOBRECOMPRA"
-            if rsi_value >= 80
+            if 78 <= rsi_value <= 90
             else "SOBREVENDA"
             if rsi_value <= 20
             else "COMPRA"
@@ -2685,9 +2685,9 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
             else "NEUTRO"
         ),
         "rsi_period": 14,
-        "rsi_overbought": 80,
+        "rsi_overbought": 78,
         "rsi_oversold": 20,
-        "rsi_overbought_range": [80, 100],
+        "rsi_overbought_range": [78, 90],
         "rsi_oversold_range": [10, 24],
         "entry_confirmations": int(confirm_count),
         "brain_score": int(brain_score),
@@ -3131,7 +3131,7 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         and j_turning_down_previous and j < j_prev and candle_put_confirmed
     )
 
-    # Exaustão vale somente por uma vela após o RSI entrar na região extrema.
+    # Exaustão vale por até duas velas após o RSI entrar na região extrema.
     # A entrada só dispara quando RSI vira e J cruza K na direção contrária.
     overbought_exhaustion = bool(
         indicators.get("exhaustion_overbought_recent", False)
