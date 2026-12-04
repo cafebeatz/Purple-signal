@@ -2068,7 +2068,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     recent_j_extremes = j.tail(exhaustion_window)
     overbought_positions = [
         pos for pos, value in enumerate(recent_rsi_extremes.tolist())
-        if pd.notna(value) and 70.0 <= float(value) <= 100.0
+        if pd.notna(value) and 75.0 <= float(value) <= 100.0
     ]
     oversold_positions = [
         pos for pos, value in enumerate(recent_rsi_extremes.tolist())
@@ -3209,18 +3209,18 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     oversold_recent = bool(indicators.get(
         "exhaustion_oversold_recent", indicators.get("exhaustion_oversold", False)
     ))
-    exhaustion_call = bool(rsi_value >= 70.0 or overbought_recent)
-    exhaustion_put = bool(rsi_value <= 25.33 or oversold_recent)
+    exhaustion_call = bool(rsi_value >= 75.0 or overbought_recent)
+    exhaustion_put = bool(rsi_value <= 23.0 or oversold_recent)
     confirmation_candle = str(indicators.get("signal_candle_direction", "NEUTRO")).upper()
 
-    # RSI em 70+ com J abaixo de K e D: suspende compra e procura reversão
+    # RSI em 75+ com J abaixo de K e D: suspende compra e procura reversão
     # vendedora. A venda só é liberada com RSI e J descendentes e candle PUT.
     overbought_pullback_confirmed = bool(
         exhaustion_call and j_below_both
         and rsi_direction == "DOWN" and j_direction == "DOWN"
         and confirmation_candle == "PUT"
     )
-    # RSI em 25,33 ou menos com J acima de K e D: muda a busca para compra.
+    # RSI em 23 ou menos com J acima de K e D: muda a busca para compra.
     # CALL só é liberada com RSI e J ascendentes e candle CALL.
     oversold_pullback_confirmed = bool(
         exhaustion_put and j_above_both
@@ -3232,11 +3232,11 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     if exhaustion_call:
         candidate = "PUT" if overbought_pullback_confirmed else "NEUTRO"
         if not overbought_pullback_confirmed:
-            protection_reason = "SOBRECOMPRA_RSI70_J_ABAIXO_AGUARDANDO_DIRECAO_VENDEDORA"
+            protection_reason = "ZONA_RSI75_80_OU_SUPERIOR_AGUARDANDO_VENDA"
     elif exhaustion_put:
         candidate = "CALL" if oversold_pullback_confirmed else "NEUTRO"
         if not oversold_pullback_confirmed:
-            protection_reason = "SOBREVENDA_RSI25_33_J_ACIMA_AGUARDANDO_DIRECAO_COMPRADORA"
+            protection_reason = "ZONA_RSI23_18_OU_INFERIOR_AGUARDANDO_COMPRA"
 
     flow_direction = str(indicators.get("flow_direction", "NEUTRO")).upper()
     trend_direction = str(indicators.get("trend_direction", "NEUTRO")).upper()
