@@ -2008,7 +2008,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         }
 
     close, high, low = df.close, df.high, df.low
-    ma9, ma20, ma100 = ema(close, 9), ema(close, 20), ema(close, 100)
+    ma9, ma20, ma50 = ema(close, 9), ema(close, 20), ema(close, 50)
 
     rsi14 = rsi(close, 14)
     cog_series = center_of_gravity(close, period=10)
@@ -2023,10 +2023,10 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         float(atr_series.iloc[i]) if pd.notna(atr_series.iloc[i]) else 0.0
     )
 
-    ma9_value, ma20_value, ma100_value = (
+    ma9_value, ma20_value, ma50_value = (
         float(ma9.iloc[i]),
         float(ma20.iloc[i]),
-        float(ma100.iloc[i]),
+        float(ma50.iloc[i]),
     )
     rsi_value = float(rsi14.iloc[i])
     rsi_previous = float(rsi14.iloc[ip])
@@ -2116,16 +2116,16 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     ma9_previous = float(ma9.iloc[i - 3])
     ma20_previous = float(ma20.iloc[i - 3])
 
-    ema100_previous = float(ma100.iloc[i - 3])
-    ema100_direction = (
+    ema50_previous = float(ma50.iloc[i - 3])
+    ema50_direction = (
         "CALL"
-        if price > ma100_value and ma100_value > ema100_previous
+        if price > ma50_value and ma50_value > ema50_previous
         else "PUT"
-        if price < ma100_value and ma100_value < ema100_previous
+        if price < ma50_value and ma50_value < ema50_previous
         else "NEUTRO"
     )
-    ema100_bull = ema100_direction == "CALL"
-    ema100_bear = ema100_direction == "PUT"
+    ema50_bull = ema50_direction == "CALL"
+    ema50_bear = ema50_direction == "PUT'
 
     ema_spread_atr = (
         abs(ma9_value - ma20_value) / atr_value if atr_value > 0 else 0.0
@@ -2146,6 +2146,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
 
     ma9_previous_bar = float(ma9.iloc[ip])
     ma20_previous_bar = float(ma20.iloc[ip])
+    ma50_previous_bar = float(ma50.iloc[ip])
     ema_gap_now = ma9_value - ma20_value
     ema_gap_previous = ma9_previous_bar - ma20_previous_bar
     ema_gap_signed_atr = ema_gap_now / atr_value if atr_value > 0 else 0.0
@@ -2154,14 +2155,16 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         if atr_value > 0 else 0.0
     )
     ma_bull = (
-        ma9_value > ma20_value
+        ma9_value > ma20_value > ma50_value
         and ma9_value > ma9_previous_bar
         and ma20_value >= ma20_previous_bar
+        and ma50_value >= ma50_previous_bar
     )
     ma_bear = (
-        ma9_value < ma20_value
+        ma9_value < ma20_value < ma50_value
         and ma9_value < ma9_previous_bar
         and ma20_value <= ma20_previous_bar
+        and ma50_value <= ma50_previous_bar
     )
     ema_flow_bull = (
         ma9_value > ma9_previous_bar
@@ -2501,8 +2504,8 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         if signal_mode == "MEAN_REVERSION":
             if trend_direction != direction:
                 entry_context_warnings.append("REVERSAO_CONTRA_TENDENCIA")
-            if ema100_direction != direction:
-                entry_context_warnings.append("EMA100_DIVERGENTE_SEM_BLOQUEIO")
+            if ema50_direction != direction:
+                entry_context_warnings.append("EMA50_DIVERGENTE_SEM_BLOQUEIO")
             if flow * direction_sign <= -0.35:
                 brain_score -= 8
                 entry_context_warnings.append("FLUXO_CONTRARIO_A_REVERSAO_PENALIZADO")
@@ -2638,16 +2641,21 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         "ema_slope_atr": round(ema_slope_atr, 3),
         "ema9": round(ma9_value, 6),
         "ema20": round(ma20_value, 6),
-        "ema100": round(ma100_value, 6),
+        "ema50": round(ma50_value, 6),
+        "ema100": round(ma50_value, 6),  # alias legado para compatibilidade
         "ema_confirmation": ema_direction,
-        "ema_confirmation_role": "ADDITIONAL_CONFIRMATION_NOT_TRIGGER",
+        "ema_confirmation_role": "TREND_CONFIRMATION_ONLY_NOT_TRIGGER",
+        "ema_trend_periods": [9, 20, 50],
+        "ema_trend_alignment": "9>20>50" if ma_bull else "9<20<50" if ma_bear else "MIXED",
         "ema_confirmation_passed": bool(
             ma_bull if candidate_direction == "CALL"
             else ma_bear if candidate_direction == "PUT"
             else False
         ),
-        "ema100_direction": ema100_direction,
-        "ema100_filter": ema100_direction,
+        "ema50_direction": ema50_direction,
+        "ema50_filter": ema50_direction,
+        "ema100_direction": ema50_direction,  # alias legado
+        "ema100_filter": ema50_direction,
         "kdj_k": round(k_now, 2),
         "kdj_d": round(d_now, 2),
         "kdj_j": round(j_now, 2),
@@ -3433,7 +3441,7 @@ def analyze_candles(candles: list[dict]) -> dict:
     fusion = _simultaneous_fusion(indicators)
     direction = fusion["direction"]
     indicators.update({
-        "strategy_version": "V19_KDJ_DIRECTION_RSI_DIRECTION_J_BAND_REVERSAL_EMA920100_CONFIRMATION",
+        "strategy_version": "V20_PRICE_ACTION_KDJ_RSI_J_REVERSAL_EMA_9_20_50_TREND_CONFIRMATION",
         "primary_strategy": "PRICE_ACTION_PRIMARY_KDJ_RSI_CONFIRMATION_J_REVERSAL",
         "fusion_model": "CONTINUOUS_NORMALIZED_MULTI_GROUP",
         "fusion_mode": "SIMULTANEOUS_NO_VOTING_NO_FIXED_GATE",
@@ -3471,7 +3479,7 @@ def analyze_candles(candles: list[dict]) -> dict:
         "fusion_direction_before_trigger_gate": fusion["fusion_direction"],
         "fusion_confidence_is_probability": False,
         "ema_confirmation_bonus": fusion["ema_confirmation_bonus"],
-        "ema_confirmation_role": "CONFIRMATION_ONLY_NO_TRIGGER",
+        "ema_confirmation_role": "TREND_CONFIRMATION_ONLY_NOT_TRIGGER",
         "strategy_modules_mode": "ADVISORY_DIAGNOSTICS_ONLY",
         "strategy_modules_contribute_to_direction": False,
         "strategy_modules_contribute_to_confidence": False,
