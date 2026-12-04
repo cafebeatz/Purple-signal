@@ -2513,8 +2513,8 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
             if trend_direction != direction:
                 brain_score -= 8
                 entry_context_warnings.append("TENDENCIA_DIVERGENTE_PENALIZADA")
-            if ema100_direction != direction:
-                entry_context_warnings.append("EMA100_DIVERGENTE_SEM_BLOQUEIO")
+            if ema50_direction != direction:
+                entry_context_warnings.append("EMA50_DIVERGENTE_SEM_BLOQUEIO")
             aligned_flow_pressure = flow * direction_sign
             if aligned_flow_pressure <= -0.20:
                 brain_score -= 10
@@ -2695,8 +2695,8 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         "rsi_period": 14,
         "rsi_overbought": 70,
         "rsi_oversold": 23,
-        "rsi_overbought_range": [80, 100],
-        "rsi_oversold_range": [10, 24],
+        "rsi_overbought_range": [70, 100],
+        "rsi_oversold_range": [0, 23],
         "entry_confirmations": int(confirm_count),
         "brain_score": int(brain_score),
         "signal_mode": signal_mode if direction != "NEUTRO" else "NONE",
