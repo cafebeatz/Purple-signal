@@ -1322,6 +1322,127 @@ async def _process_delayed_entries(user_id: str, state: dict, session: BrokerSes
 
     for doc in waiting:
         asset = doc.get("asset")
+
+        # Sinal já confirmado no ranking: no automático, aguarda somente o
+        # fechamento da vela associada ao sinal e segue direto para o envio.
+        # Não recalcula estratégia, RSI, KDJ, fluxo ou confirmação direcional.
+        if bool(doc.get("entry_confirmed")) and state.get("auto_trade"):
+            review = doc.get("entry_review") or {}
+            tf_seconds = TIMEFRAME_SECONDS.get(
+                doc.get("timeframe", "M1"), TIMEFRAME_SECONDS["M1"]
+            )
+            try:
+                target_close_ts = int(
+                    parse_iso(doc.get("candle_close_at")).timestamp()
+                )
+            except (TypeError, ValueError):
+                target_close_ts = int(doc.get("candle_ts") or 0) + tf_seconds
+
+            if not target_close_ts or utc_now().timestamp() < target_close_ts:
+                review.update({
+                    "status": "AGUARDANDO_FECHAMENTO_DA_VELA",
+                    "required_wait": "SOMENTE_FECHAMENTO_DA_VELA_ATUAL",
+                })
+                await db.signals.update_one(
+                    {"id": doc["id"], "user_id": user_id,
+                     "approval_status": "AGUARDANDO_REAVALIACAO"},
+                    {"$set": {"entry_review": review}},
+                )
+                continue
+
+            closed_candles = state.get("candles", {}).get(asset) or []
+            target_candle_ts = target_close_ts - tf_seconds
+            closed_candle = next(
+                (c for c in reversed(closed_candles)
+                 if int(c.get("ts", 0)) == target_candle_ts),
+                None,
+            )
+            if not closed_candle:
+                review.update({
+                    "status": "AGUARDANDO_CANDLE_FECHADO_DA_CORRETORA",
+                    "required_wait": "SOMENTE_CONFIRMACAO_DE_FECHAMENTO",
+                })
+                await db.signals.update_one(
+                    {"id": doc["id"], "user_id": user_id,
+                     "approval_status": "AGUARDANDO_REAVALIACAO"},
+                    {"$set": {"entry_review": review}},
+                )
+                continue
+
+            direction = str(doc.get("direction") or "").upper()
+            confidence = float(doc.get("confidence") or 0)
+            minimum = float(state.get("min_confidence") or 0)
+            if direction not in {"CALL", "PUT"} or confidence < minimum:
+                review.update({
+                    "status": "NAO_AUTORIZADO",
+                    "reason": (
+                        "DIRECAO_INVALIDA" if direction not in {"CALL", "PUT"}
+                        else "ABAIXO_DA_CONFIANCA_MINIMA"
+                    ),
+                })
+                await db.signals.update_one(
+                    {"id": doc["id"], "user_id": user_id,
+                     "approval_status": "AGUARDANDO_REAVALIACAO"},
+                    {"$set": {
+                        "approval_status": "REAVALIACAO_REPROVADA",
+                        "result": "FALHA",
+                        "failure_reason": review["reason"],
+                        "entry_review": review,
+                        "settled_at": iso_now(),
+                    }},
+                )
+                continue
+
+            if state.get("paused") or not session.connected:
+                review.update({
+                    "status": (
+                        "ROBO_PAUSADO" if state.get("paused")
+                        else "CORRETORA_DESCONECTADA"
+                    ),
+                })
+                await db.signals.update_one(
+                    {"id": doc["id"], "user_id": user_id,
+                     "approval_status": "AGUARDANDO_REAVALIACAO"},
+                    {"$set": {"entry_review": review}},
+                )
+                continue
+
+            review.update({
+                "status": "CONFIRMADO_PARA_ENVIO",
+                "final_direction": direction,
+                "confidence_at_ranking": confidence,
+                "minimum_confidence": minimum,
+                "required_wait": "SOMENTE_FECHAMENTO_DA_VELA_ATUAL",
+                "order_flow": "ENVIO_DIRETO_SEM_REAVALIACAO_TECNICA",
+            })
+            doc["direction"] = direction
+            doc["price"] = float(
+                closed_candle.get("close", doc.get("price", 0))
+                or doc.get("price", 0)
+            )
+            doc["candle_ts"] = target_candle_ts
+            doc["expires_at"] = (
+                utc_now() + timedelta(seconds=tf_seconds)
+            ).isoformat()
+            doc["entry_review"] = review
+
+            claimed = await db.signals.update_one(
+                {"id": doc["id"], "user_id": user_id,
+                 "approval_status": "AGUARDANDO_REAVALIACAO"},
+                {"$set": {
+                    "approval_status": "EXECUTANDO_REAVALIACAO",
+                    "direction": direction,
+                    "price": doc["price"],
+                    "candle_ts": target_candle_ts,
+                    "expires_at": doc["expires_at"],
+                    "entry_review": review,
+                }},
+            )
+            if claimed.modified_count == 1:
+                await _execute_revaluation_order(
+                    user_id, state, session, doc, review
+                )
+            continue
         # Quando a vela em formação fecha, o scanner remove live_candles.
         # Usar somente esse cache fazia a reavaliação parar antes de alcançar
         # candles fechados, deixando sinais automáticos pendentes para sempre.
