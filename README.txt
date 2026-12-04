@@ -1,4 +1,4 @@
-PURPLE SIGNAL ANALYST — pacote de teste
+PURPLE ANALYST — pacote de teste
 
 ESTRUTURA
 - index.html: interface web.
