@@ -2895,7 +2895,7 @@ def _analyze_candles_legacy(candles: list[dict]) -> dict:
         "rsi_exhaustion_upper": 80,
         "rsi_exhaustion_lower": 9,
         "kdj_direction_source": "J_SLOPE",
-        "entry_requires_rsi_j_alignment": False,
+        "entry_requires_rsi_j_alignment": True,
         "exhaustion_requires_directional_turn": True,
         "kdj_k_period": 9,
         "kdj_k_smoothing": 9,
@@ -3125,8 +3125,8 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     d_prev = float(indicators.get("kdj_d_previous", d) or d)
     j_prev = float(indicators.get("kdj_j_previous", j) or j)
 
-    # Gatilho direcional: RSI define o lado pela faixa de 50 e o J precisa
-    # apontar na mesma direção (inclinação atual versus candle anterior).
+    # Fluxo e volume escolhem primeiro o lado da varredura.
+    # RSI e KDJ/J entram depois como confirmação da entrada.
     j_direction = "UP" if j > j_prev else "DOWN" if j < j_prev else "FLAT"
     j_cross_up_into_band = bool(k > d and j_prev <= d_prev and d < j < k)
     j_cross_down_into_band = bool(k < d and j_prev >= d_prev and k < j < d)
@@ -3134,10 +3134,26 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     kdj_put = j_direction == "DOWN"
     rsi_call = rsi_value > 50.0 and rsi_direction == "UP"
     rsi_put = rsi_value < 50.0 and rsi_direction == "DOWN"
+    call_trigger = bool(rsi_call and kdj_call)
+    put_trigger = bool(rsi_put and kdj_put)
 
-    call_trigger = bool(rsi_call and j_direction == "UP")
-    put_trigger = bool(rsi_put and j_direction == "DOWN")
-    candidate = "CALL" if call_trigger and not put_trigger else "PUT" if put_trigger and not call_trigger else "NEUTRO"
+    primary_flow = 0.60 * float(indicators.get("market_flow", 0.0) or 0.0) + 0.40 * float(indicators.get("candle_flow", 0.0) or 0.0)
+    flow_volume_available = bool(indicators.get("flow_volume_available", False))
+    raw_market_volume = float(indicators.get("market_volume_flow", 0.0) or 0.0)
+    raw_candle_volume = float(indicators.get("candle_volume_flow", 0.0) or 0.0)
+    primary_volume = (
+        0.60 * raw_market_volume + 0.40 * raw_candle_volume
+        if flow_volume_available else primary_flow
+    )
+    primary_candle = str(indicators.get("candle_strength_direction", "NEUTRO")).upper()
+    primary_buyer = float(indicators.get("buyer_strength_score", 0.0) or 0.0)
+    primary_seller = float(indicators.get("seller_strength_score", 0.0) or 0.0)
+    flow_candidate = (
+        "CALL" if primary_flow >= 0.08 and primary_volume >= 0.05 else
+        "PUT" if primary_flow <= -0.08 and primary_volume <= -0.05 else
+        "NEUTRO"
+    )
+    candidate = flow_candidate
 
     # Posição do J em relação a K/D é usada especificamente para reconhecer
     # extremos de exaustão, não para definir a direção normal.
@@ -3245,11 +3261,30 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     else:
         directional_volume = 0.0
 
-    # Contexto contrário só veta quando fluxo e tendência discordam juntos do gatilho.
+    # O fluxo/volume são o gatilho principal; candle forte confirma o lado.
+    # RSI e J precisam confirmar esse mesmo lado antes de liberar a entrada.
+    aligned_strength = (
+        primary_buyer - primary_seller if candidate == "CALL"
+        else primary_seller - primary_buyer if candidate == "PUT" else 0.0
+    )
+    candle_primary_confirmed = bool(
+        candidate in ("CALL", "PUT")
+        and primary_candle == candidate
+        and aligned_strength >= 10
+    )
+    rsi_kdj_confirmed = bool(
+        (candidate == "CALL" and call_trigger)
+        or (candidate == "PUT" and put_trigger)
+    )
     opposing_flow = candidate in ("CALL", "PUT") and directional_flow <= -0.18
     opposing_trend = candidate in ("CALL", "PUT") and trend_direction in ("CALL", "PUT") and trend_direction != candidate
     strong_opposition = bool(opposing_flow and opposing_trend)
-    passed = candidate in ("CALL", "PUT") and not strong_opposition
+    passed = bool(
+        candidate in ("CALL", "PUT")
+        and rsi_kdj_confirmed
+        and candle_primary_confirmed
+        and not strong_opposition
+    )
     direction = candidate if passed else "NEUTRO"
 
     buyer_strength = float(indicators.get("buyer_strength_score", 0.0) or 0.0)
@@ -3290,9 +3325,14 @@ def _price_action_primary_gate(indicators: dict) -> dict:
 
     return {
         "passed": passed, "direction": direction, "candidate_direction": candidate,
-        "trigger_mode": "RSI_KDJ_PRIMARY_J_REVERSAL" if j_cross_up_into_band or j_cross_down_into_band else "RSI_KDJ_PRIMARY_DIRECTION",
-        "primary_rsi_kdj_aligned": bool(call_trigger or put_trigger),
-        "primary_basis": "LIQUIDITY_THEN_FLOW_TREND_VOLUME_THEN_RSI_KDJ_TRIGGER",
+        "trigger_mode": "FLOW_VOLUME_PRIMARY_RSI_KDJ_CONFIRMATION",
+        "primary_rsi_kdj_aligned": bool(rsi_kdj_confirmed),
+        "primary_flow_candidate": flow_candidate,
+        "primary_flow_value": round(primary_flow, 3),
+        "primary_volume_value": round(primary_volume, 3),
+        "primary_candle_confirmed": candle_primary_confirmed,
+        "primary_rsi_kdj_confirmed": rsi_kdj_confirmed,
+        "primary_basis": "FLOW_AND_VOLUME_TRIGGER_THEN_CANDLE_STRENGTH_THEN_RSI_KDJ_CONFIRMATION",
         "liquidity_role": "FIRST_STAGE_ASSET_SELECTION",
         "flow_direction": flow_direction, "flow_confirmed": flow_confirmed,
         "trend_direction": trend_direction, "trend_confirmed": trend_confirmed,
@@ -3342,8 +3382,8 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         "strong_opposing_context": strong_opposition,
         "reason": reason, "fallback_used": False,
         "minimum_score": 0, "minimum_confirmations": 0,
-        "indicator_priority": ["LIQUIDITY_SELECTION", "FLOW_CONTEXT", "TREND_CONTEXT", "VOLUME_CONTEXT",
-                               "RSI_DIRECTION_TRIGGER", "KDJ_DIRECTION_OR_J_REVERSAL_TRIGGER",
+        "indicator_priority": ["LIQUIDITY_SELECTION", "FLOW_AND_VOLUME_PRIMARY_TRIGGER",
+                               "CANDLE_STRENGTH_CONFIRMATION", "RSI_DIRECTION_CONFIRMATION", "KDJ_J_DIRECTION_OR_REVERSAL_CONFIRMATION",
                                "MA9_20_100_CONFIRMATION", "PRICE_ACTION_AND_STRUCTURE_CONFIRMATION"],
     }
 
@@ -3538,18 +3578,20 @@ def analyze_candles(candles: list[dict]) -> dict:
         "rsi_kdj_flow_gate_passed": bool(fusion["trigger_gate"].get("passed")),
         "rsi_kdj_flow_gate_reason": fusion["trigger_gate"].get("reason"),
         "entry_requires_rsi_direction_confirmation": True,
+        "entry_requires_flow_volume_primary_trigger": True,
+        "entry_requires_candle_strength_confirmation": True,
         "entry_requires_price_action_primary_trigger": False,
         "entry_requires_kdj_direction_confirmation": True,
         "entry_requires_kdj_j_position": True,
-        "entry_requires_candle_strength": False,
-        "entry_requires_directional_volume": False,
-        "candle_strength_role": "CONFIRMATION_REFERENCE",
-        "volume_role": "CONFIRMATION_REFERENCE",
+        "entry_requires_candle_strength": True,
+        "entry_requires_directional_volume": True,
+        "candle_strength_role": "REQUIRED_CONFIRMATION_AFTER_FLOW_VOLUME",
+        "volume_role": "PRIMARY_TRIGGER_WITH_FLOW",
         "candle_volume_affect_direction": False,
         "candle_volume_affect_confidence": True,
         "entry_flow_fallback": "OHLC_ESTIMATED_WHEN_FEED_VOLUME_UNAVAILABLE",
         "entry_requires_rsi_j_alignment": False,
-        "trigger_precision_mode": "LIQUIDITY_FLOW_TREND_VOLUME_RSI_KDJ_PRIMARY",
+        "trigger_precision_mode": "FLOW_VOLUME_PRIMARY_RSI_KDJ_CONFIRMATION",
         "trigger_precision_blocks_entry": False,
         "fusion_direction_before_trigger_gate": fusion["fusion_direction"],
         "fusion_confidence_is_probability": False,
