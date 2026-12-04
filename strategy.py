@@ -1058,6 +1058,7 @@ def analyze_candles(candles: list[dict]) -> dict:
         "kdj_j": round(j_now, 2),
         "kdj_j_previous": round(float(j.iloc[ip]), 2),
         "kdj_j_previous_previous": round(float(j.iloc[i - 2]), 2),
+        "kdj_j_previous_previous_previous": round(float(j.iloc[i - 3]), 2),
         "kdj_k_previous": round(float(k.iloc[ip]), 2),
         "kdj_d_previous": round(float(d.iloc[ip]), 2),
         "kdj_direction": kdj_direction,
@@ -1070,6 +1071,8 @@ def analyze_candles(candles: list[dict]) -> dict:
         "rsi_previous_previous": round(float(rsi14.iloc[i - 2]), 2),
         "kdj_j_previous_previous_previous": round(float(j.iloc[i - 3]), 2),
         "rsi_direction": "UP" if rsi_rising else "DOWN" if rsi_falling else "FLAT",
+        "rsi_previous": round(rsi_previous, 2),
+        "rsi_previous_previous": round(float(rsi14.iloc[i - 2]), 2),
         "rsi_kdj_call_trigger": bool(entry_call_trigger),
         "rsi_kdj_put_trigger": bool(entry_put_trigger),
         "rsi_kdj_trigger_authorized": bool(entry_call_trigger or entry_put_trigger),
@@ -1077,6 +1080,11 @@ def analyze_candles(candles: list[dict]) -> dict:
         "rsi_oversold_active": bool(rsi_oversold),
         "exhaustion_overbought": bool(exhaustion_overbought),
         "exhaustion_oversold": bool(exhaustion_oversold),
+        "exhaustion_overbought_recent": bool(exhaustion_overbought),
+        "exhaustion_oversold_recent": bool(exhaustion_oversold),
+        "exhaustion_overbought_age": int(exhaustion_overbought_age),
+        "exhaustion_oversold_age": int(exhaustion_oversold_age),
+        "exhaustion_tracking_window": exhaustion_window,
         "rsi": round(rsi_value, 2),
         "rsi_status": (
             "SOBRECOMPRA" if rsi_value >= 80 else
@@ -2044,14 +2052,29 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     entry_put_trigger = kdj_put_trigger
     rsi_overbought = rsi_value >= 80
     kdj_overbought = j_now >= 131
-    recent_rsi_extremes = rsi14.tail(6)
-    recent_j_extremes = j.tail(6)
-    exhaustion_overbought = bool(
-        recent_rsi_extremes.max() >= 80 or recent_j_extremes.max() >= 131
+    # Guarda a exaustão recente por até 12 velas: o RSI pode sair da faixa
+    # extrema antes de a linha J confirmar a virada.
+    exhaustion_window = 12
+    recent_rsi_extremes = rsi14.tail(exhaustion_window)
+    recent_j_extremes = j.tail(exhaustion_window)
+    overbought_positions = [
+        pos for pos, value in enumerate(recent_rsi_extremes.tolist())
+        if pd.notna(value) and float(value) >= 80.0
+    ]
+    oversold_positions = [
+        pos for pos, value in enumerate(recent_rsi_extremes.tolist())
+        if pd.notna(value) and float(value) <= 20.0
+    ]
+    exhaustion_overbought_age = (
+        len(recent_rsi_extremes) - 1 - overbought_positions[-1]
+        if overbought_positions else -1
     )
-    exhaustion_oversold = bool(
-        recent_rsi_extremes.min() <= 20 and recent_j_extremes.min() <= -13
+    exhaustion_oversold_age = (
+        len(recent_rsi_extremes) - 1 - oversold_positions[-1]
+        if oversold_positions else -1
     )
+    exhaustion_overbought = exhaustion_overbought_age >= 0
+    exhaustion_oversold = exhaustion_oversold_age >= 0
     fast_stoch_val, slow_stoch_val = float(fast_stoch.iloc[i]), float(
         slow_stoch.iloc[i]
     )
@@ -3108,12 +3131,26 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         and j_turning_down_previous and j < j_prev and candle_put_confirmed
     )
 
-    # Extremos têm prioridade: RSI 80–85 + J cruzando para baixo = PUT;
-    # RSI 10–20 + J cruzando para cima = CALL.
-    overbought_exhaustion = 80.0 <= rsi_value <= 85.0
-    oversold_exhaustion = 10.0 <= rsi_value <= 20.0
-    exhaustion_put = bool(overbought_exhaustion and rsi_direction == "DOWN" and j_cross_down)
-    exhaustion_call = bool(oversold_exhaustion and rsi_direction == "UP" and j_cross_up)
+    # Exaustão permanece ativa por até 12 velas após o RSI tocar 80+/20-.
+    # A entrada só dispara quando RSI vira e J cruza K na direção contrária.
+    overbought_exhaustion = bool(
+        indicators.get("exhaustion_overbought_recent", False)
+        or indicators.get("exhaustion_overbought", False)
+    )
+    oversold_exhaustion = bool(
+        indicators.get("exhaustion_oversold_recent", False)
+        or indicators.get("exhaustion_oversold", False)
+    )
+    overbought_age = int(indicators.get("exhaustion_overbought_age", -1) or 0)
+    oversold_age = int(indicators.get("exhaustion_oversold_age", -1) or 0)
+    exhaustion_put = bool(
+        overbought_exhaustion and 0 <= overbought_age < 12
+        and rsi_direction == "DOWN" and j_cross_down
+    )
+    exhaustion_call = bool(
+        oversold_exhaustion and 0 <= oversold_age < 12
+        and rsi_direction == "UP" and j_cross_up
+    )
 
     # Regra principal em toda a faixa: RSI acima de 50 + J acima de K e D = CALL;
     # RSI abaixo de 50 + J abaixo de K e D = PUT.
@@ -3149,7 +3186,9 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     candle_flow = float(indicators.get("candle_flow", 0.0) or 0.0)
     sign = 1.0 if selected == "CALL" else -1.0 if selected == "PUT" else 0.0
     strong_opposing_flow = bool(
-        selected != "NEUTRO" and sign * market_flow <= -0.12 and sign * candle_flow <= -0.12
+        selected != "NEUTRO"
+        and not (exhaustion_put or exhaustion_call)
+        and sign * market_flow <= -0.12 and sign * candle_flow <= -0.12
     )
     passed = selected in {"CALL", "PUT"} and not strong_opposing_flow
     direction = selected if passed else "NEUTRO"
