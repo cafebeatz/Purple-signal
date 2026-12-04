@@ -681,24 +681,42 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
   </section>
   <main id="dashboard" class="ps-app hidden">
   <style>
-    #ps-prize-banner{position:relative;display:flex;align-items:center;gap:15px;margin:0 0 15px;padding:16px 19px;border:1px solid rgba(192,132,252,.55);border-radius:15px;overflow:hidden;background:radial-gradient(ellipse at 90% 50%,rgba(168,85,247,.24),transparent 38%),linear-gradient(105deg,rgba(43,17,75,.97),rgba(14,13,39,.97));box-shadow:0 8px 28px rgba(0,0,0,.28),0 0 22px rgba(168,85,247,.12)}
-    #ps-prize-banner:before{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(110deg,transparent 35%,rgba(255,255,255,.045),transparent 70%)}
-    #ps-prize-banner .ps-prize-icon{flex:0 0 43px;width:43px;height:43px;display:grid;place-items:center;border-radius:12px;background:rgba(192,132,252,.15);border:1px solid rgba(216,180,254,.38);color:#e9d5ff;font-size:23px}
-    #ps-prize-banner .ps-prize-copy{position:relative;min-width:0}
-    #ps-prize-banner .ps-prize-kicker{display:block;margin-bottom:4px;color:#d8b4fe;font-size:9px;font-weight:900;letter-spacing:.2em}
-    #ps-prize-banner h2{margin:0 0 4px;color:#fff;font-size:clamp(14px,2vw,18px);font-weight:950;letter-spacing:.035em}
-    #ps-prize-banner p{margin:0;color:#c4b5d6;font-size:11px;line-height:1.55}
-    #ps-prize-banner strong{color:#f5d0fe}
-    @media(max-width:560px){#ps-prize-banner{align-items:flex-start;padding:13px;gap:11px}#ps-prize-banner .ps-prize-icon{width:37px;height:37px;flex-basis:37px;font-size:20px}}
+    #ps-competition-modal{position:fixed;inset:0;z-index:10000;display:flex;align-items:center;justify-content:center;padding:18px;background:rgba(5,3,14,.88);backdrop-filter:blur(10px)}
+    #ps-competition-modal.hidden{display:none}
+    #ps-competition-modal .ps-comp-card{position:relative;width:min(620px,100%);max-height:92vh;overflow:auto;border:1px solid rgba(192,132,252,.65);border-radius:24px;padding:clamp(22px,5vw,38px);text-align:center;background:radial-gradient(ellipse at 50% 0%,rgba(168,85,247,.32),transparent 52%),linear-gradient(145deg,#211039,#0d0a1b 72%);box-shadow:0 25px 100px rgba(0,0,0,.7),0 0 55px rgba(168,85,247,.22)}
+    #ps-competition-modal .ps-comp-close{position:absolute;right:14px;top:12px;width:36px;height:36px;border:1px solid rgba(216,180,254,.25);border-radius:50%;background:rgba(255,255,255,.06);color:#e9d5ff;font-size:23px;cursor:pointer}
+    #ps-competition-modal .ps-comp-kicker{color:#d8b4fe;font-size:10px;font-weight:900;letter-spacing:.25em}
+    #ps-competition-modal h2{margin:12px 0 8px;color:white;font-size:clamp(24px,5vw,36px);line-height:1.08;font-weight:950}
+    #ps-competition-modal .ps-comp-sub{color:#d6c5e8;font-size:14px;line-height:1.6;max-width:470px;margin:0 auto}
+    #ps-competition-modal .ps-podium{display:flex;align-items:flex-end;justify-content:center;gap:10px;margin:28px auto 24px;max-width:390px}
+    #ps-competition-modal .ps-podium-place{flex:1;display:flex;flex-direction:column;align-items:center;gap:8px;color:#f3e8ff;font-size:11px;font-weight:900}
+    #ps-competition-modal .ps-podium-cup{font-size:clamp(27px,7vw,42px);filter:drop-shadow(0 0 12px rgba(250,204,21,.35))}
+    #ps-competition-modal .ps-podium-step{width:100%;display:grid;place-items:center;border:1px solid rgba(216,180,254,.35);border-bottom:0;border-radius:12px 12px 0 0;background:linear-gradient(180deg,rgba(168,85,247,.45),rgba(76,29,149,.35));color:white;font-size:24px;font-weight:950}
+    #ps-competition-modal .ps-podium-place.first .ps-podium-step{height:92px;background:linear-gradient(180deg,rgba(250,204,21,.3),rgba(126,75,20,.25));border-color:rgba(250,204,21,.55)}
+    #ps-competition-modal .ps-podium-place.second .ps-podium-step{height:68px}
+    #ps-competition-modal .ps-podium-place.third .ps-podium-step{height:52px}
+    #ps-competition-modal .ps-comp-cta{width:100%;max-width:360px;margin:0 auto;padding:15px 20px;border:1px solid rgba(233,213,255,.65);border-radius:13px;background:linear-gradient(100deg,#9333ea,#6d28d9);color:white;font-weight:950;font-size:14px;letter-spacing:.04em;box-shadow:0 8px 30px rgba(147,51,234,.3);cursor:pointer}
+    #ps-competition-modal .ps-comp-cta:disabled{opacity:.72;cursor:default}
+    #ps-competition-modal .ps-comp-note{min-height:20px;margin:12px 0 0;color:#d8b4fe;font-size:12px}
+    #ps-competition-modal .ps-comp-later{display:block;margin:12px auto 0;border:0;background:transparent;color:#a99ab9;font-size:12px;cursor:pointer}
+    @media(max-width:480px){#ps-competition-modal{padding:10px}#ps-competition-modal .ps-comp-card{padding:25px 16px 20px}.ps-comp-sub{font-size:13px}}
   </style>
-  <section id="ps-prize-banner" role="status" aria-label="Campanha de premiação do Purple Signal">
-    <div class="ps-prize-icon" aria-hidden="true">🏆</div>
-    <div class="ps-prize-copy">
-      <span class="ps-prize-kicker">DESAFIO PURPLE SIGNAL</span>
-      <h2>OS 3 MELHORES DO RANKING SERÃO PREMIADOS</h2>
-      <p>Quem conquistar os <strong>maiores ganhos</strong> e ficar entre os três primeiros do ranking receberá premiações especiais. Acompanhe seu desempenho e dispute o TOP 3!</p>
+  <div id="ps-competition-modal" class="hidden" role="dialog" aria-modal="true" aria-labelledby="ps-comp-title">
+    <div class="ps-comp-card">
+      <button type="button" class="ps-comp-close" id="ps-comp-close" aria-label="Fechar">×</button>
+      <div class="ps-comp-kicker">DESAFIO PURPLE SIGNAL</div>
+      <h2 id="ps-comp-title">QUEM MAIS LUCRAR, GANHA!</h2>
+      <p class="ps-comp-sub">Entre na disputa: os três primeiros colocados do ranking receberão premiações especiais. Acompanhe seu desempenho e concorra ao TOP 3.</p>
+      <div class="ps-podium" aria-label="Pódio dos três primeiros colocados">
+        <div class="ps-podium-place second"><div class="ps-podium-cup">🏆</div><span>2º LUGAR</span><div class="ps-podium-step">2</div></div>
+        <div class="ps-podium-place first"><div class="ps-podium-cup">👑</div><span>1º LUGAR</span><div class="ps-podium-step">1</div></div>
+        <div class="ps-podium-place third"><div class="ps-podium-cup">🏆</div><span>3º LUGAR</span><div class="ps-podium-step">3</div></div>
+      </div>
+      <button type="button" class="ps-comp-cta" id="ps-comp-join">QUERO PARTICIPAR</button>
+      <p class="ps-comp-note" id="ps-comp-note" aria-live="polite"></p>
+      <button type="button" class="ps-comp-later" id="ps-comp-later">Agora não, continuar para o robô</button>
     </div>
-  </section>
+  </div>
 
   <header class="ps-topbar">
     <div class="ps-brand"><div class="ps-brand-mark ps-brand-brain" aria-label="Cérebro digital PURPLE SIGNAL"><i data-lucide="brain-circuit"></i></div><div><div class="ps-brand-name">PURPLE <span>SIGNAL</span></div><small>INTELLIGENCE TRADING SYSTEM</small></div></div>
@@ -980,8 +998,27 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
   }
   function showAuth(message=''){$('auth-panel').classList.remove('hidden');$('dashboard').classList.add('hidden');$('auth-message').textContent=message}
   function showApp(){$('auth-panel').classList.add('hidden');$('dashboard').classList.remove('hidden');if(window.lucide)lucide.createIcons()}
+  function closeCompetitionModal(){$('ps-competition-modal').classList.add('hidden')}
+  async function openCompetitionModal(){
+    try{
+      const state=await api('/competition/status');
+      const button=$('ps-comp-join');
+      if(state.participating){button.textContent='PARTICIPAÇÃO CONFIRMADA';button.disabled=true;$('ps-comp-note').textContent='Sua inscrição já está registrada. Boa sorte na disputa!';}
+      else{button.textContent='QUERO PARTICIPAR';button.disabled=false;$('ps-comp-note').textContent='';}
+      $('ps-competition-modal').classList.remove('hidden');
+    }catch(err){console.warn('Não foi possível consultar a inscrição da competição:',err)}
+  }
+  $('ps-comp-close').addEventListener('click',closeCompetitionModal);
+  $('ps-comp-later').addEventListener('click',closeCompetitionModal);
+  $('ps-comp-join').addEventListener('click',async()=>{
+    const button=$('ps-comp-join');if(button.disabled)return;
+    button.disabled=true;button.textContent='REGISTRANDO...';
+    try{await api('/competition/join',{method:'POST'});button.textContent='PARTICIPAÇÃO CONFIRMADA';$('ps-comp-note').textContent='Inscrição confirmada! Seu ID foi registrado na lista da competição.';}
+    catch(err){button.disabled=false;button.textContent='QUERO PARTICIPAR';$('ps-comp-note').textContent=err.message;}
+  });
+
   $('auth-toggle').addEventListener('click',()=>{authMode=authMode==='login'?'register':'login';$('auth-name-wrap').classList.toggle('hidden',authMode!=='register');$('auth-submit').textContent=authMode==='login'?'Entrar':'Criar conta';$('auth-toggle').textContent=authMode==='login'?'Criar uma conta':'Já tenho conta';$('auth-password').autocomplete=authMode==='login'?'current-password':'new-password';$('auth-message').textContent=''});
-  $('auth-form').addEventListener('submit',async e=>{e.preventDefault();const payload={email:$('auth-email').value.trim(),password:$('auth-password').value};if(authMode==='register'){payload.name=$('auth-name').value.trim();payload.affiliate_ref=new URLSearchParams(location.search).get('ref')||'';}try{const registering=authMode==='register';await api(registering?'/auth/register':'/auth/login',{method:'POST',body:JSON.stringify(payload)});authenticated=true;showApp();const me=await api('/auth/me');const verified=!!me.user?.affiliate_verified||me.user?.role==='admin';if(!verified){await loadMembersPanel();$('members-back').classList.add('hidden');startAffiliateGatePolling();toast('Cadastro criado. Conclua sua indicação para liberar o painel.');}else{ $('members-panel').classList.add('hidden');$('members-back').classList.remove('hidden');$('ps-layout').classList.remove('hidden');await refreshAll();startPolling();if(registering)toast('Cadastro confirmado. Bem-vindo ao PURPLE SIGNAL.');}}catch(err){$('auth-message').textContent=err.message}});
+  $('auth-form').addEventListener('submit',async e=>{e.preventDefault();const payload={email:$('auth-email').value.trim(),password:$('auth-password').value};if(authMode==='register'){payload.name=$('auth-name').value.trim();payload.affiliate_ref=new URLSearchParams(location.search).get('ref')||'';}try{const registering=authMode==='register';await api(registering?'/auth/register':'/auth/login',{method:'POST',body:JSON.stringify(payload)});authenticated=true;showApp();const me=await api('/auth/me');const verified=!!me.user?.affiliate_verified||me.user?.role==='admin';if(!verified){await loadMembersPanel();$('members-back').classList.add('hidden');startAffiliateGatePolling();toast('Cadastro criado. Conclua sua indicação para liberar o painel.');}else{ $('members-panel').classList.add('hidden');$('members-back').classList.remove('hidden');$('ps-layout').classList.remove('hidden');await refreshAll();startPolling();await openCompetitionModal();if(registering)toast('Cadastro confirmado. Bem-vindo ao PURPLE SIGNAL.');}}catch(err){$('auth-message').textContent=err.message}});
 
   // Área de membros: módulo independente do scanner e da estratégia.
   function escapeMemberHtml(value){return String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
@@ -1036,7 +1073,7 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
 
   $('logout').addEventListener('click',async()=>{try{await api('/auth/logout',{method:'POST'})}catch(_){}stopPolling();authenticated=false;brokerConnected=false;scanning=false;showAuth('Sessão encerrada. Entre novamente.');});
   function startAffiliateGatePolling(){if(window.__psAffiliateGateTimer)return;window.__psAffiliateGateTimer=setInterval(async()=>{try{const d=await api('/members/overview');if(d.affiliate?.verified){clearInterval(window.__psAffiliateGateTimer);window.__psAffiliateGateTimer=null;location.reload();}}catch(_){ }},15000)}
-  async function checkAuth(){try{const me=await api('/auth/me');authenticated=true;showApp();if(me.user?.role==='admin'||me.user?.affiliate_verified){$('members-panel').classList.add('hidden');$('members-back').classList.remove('hidden');$('ps-layout').classList.remove('hidden');return true;}else{await loadMembersPanel();$('members-back').classList.add('hidden');startAffiliateGatePolling();return false;}}catch(_){authenticated=false;showAuth();return false}}
+  async function checkAuth(){try{const me=await api('/auth/me');authenticated=true;showApp();if(me.user?.role==='admin'||me.user?.affiliate_verified){$('members-panel').classList.add('hidden');$('members-back').classList.remove('hidden');$('ps-layout').classList.remove('hidden');if(me.user?.role!=='admin')await openCompetitionModal();return true;}else{await loadMembersPanel();$('members-back').classList.add('hidden');startAffiliateGatePolling();return false;}}catch(_){authenticated=false;showAuth();return false}}
 
   $('broker-form').addEventListener('submit',async e=>{
     e.preventDefault();
