@@ -2053,9 +2053,8 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     entry_put_trigger = kdj_put_trigger
     rsi_overbought = rsi_value >= 80
     kdj_overbought = j_now >= 131
-    # Guarda a exaustão recente por até 12 velas: o RSI pode sair da faixa
-    # extrema antes de a linha J confirmar a virada.
-    exhaustion_window = 12
+    # Guarda a exaustão somente na vela atual; a linha J deve confirmar a virada nela.
+    exhaustion_window = 1
     recent_rsi_extremes = rsi14.tail(exhaustion_window)
     recent_j_extremes = j.tail(exhaustion_window)
     overbought_positions = [
@@ -3132,7 +3131,7 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         and j_turning_down_previous and j < j_prev and candle_put_confirmed
     )
 
-    # Exaustão permanece ativa por até 12 velas após o RSI tocar 80+/20-.
+    # Exaustão vale somente por uma vela após o RSI entrar na região extrema.
     # A entrada só dispara quando RSI vira e J cruza K na direção contrária.
     overbought_exhaustion = bool(
         indicators.get("exhaustion_overbought_recent", False)
@@ -3145,11 +3144,11 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     overbought_age = int(indicators.get("exhaustion_overbought_age", -1) or 0)
     oversold_age = int(indicators.get("exhaustion_oversold_age", -1) or 0)
     exhaustion_put = bool(
-        overbought_exhaustion and 0 <= overbought_age < 12
+        overbought_exhaustion and 0 <= overbought_age < 1
         and rsi_direction == "DOWN" and j_cross_down
     )
     exhaustion_call = bool(
-        oversold_exhaustion and 0 <= oversold_age < 12
+        oversold_exhaustion and 0 <= oversold_age < 1
         and rsi_direction == "UP" and j_cross_up
     )
 
