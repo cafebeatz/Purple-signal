@@ -3159,8 +3159,11 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     # J só confirma após concluir a travessia das duas linhas K/D.
     j_cross_up_complete = bool(j_prev <= min(k_prev, d_prev) and j > max(k, d))
     j_cross_down_complete = bool(j_prev >= max(k_prev, d_prev) and j < min(k, d))
-    kdj_call = j_cross_up_complete
-    kdj_put = j_cross_down_complete
+    # No setup normal, a direção sustentada do J acima/abaixo de K e D
+    # confirma o movimento sem exigir que o cruzamento inteiro ocorra na mesma vela.
+    # Nas reversões de exaustão, o cruzamento completo continua obrigatório.
+    kdj_call = bool(j > k and j > d and j > j_prev)
+    kdj_put = bool(j < k and j < d and j < j_prev)
     rsi_call = rsi_value > 50.0 and rsi_direction == "UP"
     rsi_put = rsi_value < 50.0 and rsi_direction == "DOWN"
     ema5_value = float(indicators.get("ema5", 0.0) or 0.0)
@@ -3191,8 +3194,8 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     primary_buyer = float(indicators.get("buyer_strength_score", 0.0) or 0.0)
     primary_seller = float(indicators.get("seller_strength_score", 0.0) or 0.0)
     flow_candidate = (
-        "CALL" if primary_flow >= 0.08 and primary_volume >= 0.05 else
-        "PUT" if primary_flow <= -0.08 and primary_volume <= -0.05 else
+        "CALL" if primary_flow >= 0.04 and primary_volume >= 0.03 else
+        "PUT" if primary_flow <= -0.04 and primary_volume <= -0.03 else
         "NEUTRO"
     )
     candidate = flow_candidate
@@ -3283,10 +3286,11 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     opposing_flow = candidate in ("CALL", "PUT") and directional_flow <= -0.18
     opposing_trend = candidate in ("CALL", "PUT") and trend_direction in ("CALL", "PUT") and trend_direction != candidate
     strong_opposition = bool(not reversal_mode and opposing_flow and opposing_trend)
+    # Força da vela permanece como informação de qualidade, mas não bloqueia
+    # sozinha uma leitura já confirmada por fluxo/volume, KDJ, RSI e EMAs.
     passed = bool(
         candidate in ("CALL", "PUT") and ema_trend_confirmed
         and rsi_kdj_confirmed
-        and (reversal_mode or candle_primary_confirmed)
         and not strong_opposition
     )
     direction = candidate if passed else "NEUTRO"
@@ -3341,10 +3345,10 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         "ma9_20_position_confirmed": ma9_20_position_confirmed,
         "ma9_20_above_previous_candle": ma9_20_above_previous_candle,
         "ma9_20_below_previous_candle": ma9_20_below_previous_candle,
-        "ma9_value": round(ema9_value, 8),
+        "ma9_value": round(ema5_value, 8),
         "ma20_value": round(ema20_value, 8),
-        "previous_candle_high": round(previous_candle_high, 8),
-        "previous_candle_low": round(previous_candle_low, 8),
+        "previous_candle_high": round(float(indicators.get("previous_candle_high", 0.0) or 0.0), 8),
+        "previous_candle_low": round(float(indicators.get("previous_candle_low", 0.0) or 0.0), 8),
         "kdj_order_call_j_k_d": bool(j > k > d),
         "kdj_order_put_j_k_d": bool(j < k < d),
         "primary_basis": "FLOW_AND_VOLUME_TRIGGER_THEN_CANDLE_STRENGTH_THEN_RSI_KDJ_CONFIRMATION",
@@ -3393,7 +3397,7 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         "candle_reference_confirmed": candle_confirmed,
         "candle_strength_balance": round(aligned_candle, 2),
         "structure_confirmation": structure_confirmed, "ema_confirmation": ema_confirmed,
-        "ema_role": "PRIMARY_TREND_FILTER_9_20_50_EXCEPT_KDJ_EXHAUSTION_REVERSALS",
+        "ema_role": "EMA_5_10_ENTRY_TIMING_EMA_20_50_MACRO_FILTER_EXCEPT_KDJ_EXHAUSTION_REVERSALS",
         "confirmations_count": confirmations, "confirmations": evidence,
         "rsi_kdj_confirmation": bool(call_trigger or put_trigger),
         "trend_direction": trend_direction, "flow_direction": flow_direction,
@@ -3403,9 +3407,8 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         "reason": reason, "fallback_used": False,
         "minimum_score": 0, "minimum_confirmations": 0,
         "indicator_priority": ["LIQUIDITY_SELECTION", "FLOW_AND_VOLUME_PRIMARY_TRIGGER",
-                               "EMA_5_10_ENTRY_TIMING", "EMA_20_50_MACRO_TREND_FILTER",
-                               "RSI_DIRECTION_CONFIRMATION", "KDJ_9_3_3_REVERSAL_CONFIRMATION",
-                               "PRICE_ACTION_AND_STRUCTURE_CONFIRMATION"],
+                               "KDJ_9_3_3_DIRECTION_AND_EXHAUSTION", "RSI_DIRECTION_CONFIRMATION",
+                               "EMA_5_10_ENTRY_TIMING", "EMA_20_50_MACRO_TREND_FILTER"],
     }
 
 
