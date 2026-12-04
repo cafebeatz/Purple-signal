@@ -42,6 +42,7 @@ from fastapi.responses import FileResponse
 from motor.motor_asyncio import AsyncIOMotorClient
 from pydantic import BaseModel, EmailStr, Field
 from pymongo import ASCENDING, DESCENDING, IndexModel
+from pymongo.errors import DuplicateKeyError
 from starlette.middleware.cors import CORSMiddleware
 
 from broker import (
@@ -255,6 +256,77 @@ async def get_current_user(request: Request) -> dict:
         if not request.url.path.startswith(allowed_prefixes):
             raise HTTPException(status_code=403, detail="Acesso pendente: conclua o cadastro IQ Option pelo link da Área do Cliente e aguarde a confirmação da Affstore.")
     return user
+
+
+
+async def _claim_device_control(user_id: str, device_id: str, transfer: bool = False) -> tuple[dict, bool]:
+    """Registra um único dispositivo controlador usando compare-and-set no MongoDB."""
+    key = f"device-control:{user_id}"
+    for _ in range(5):
+        current = await db.device_control.find_one({"_id": key})
+        if current is None:
+            now = iso_now()
+            try:
+                await db.device_control.insert_one({
+                    "_id": key,
+                    "user_id": user_id,
+                    "device_id": device_id,
+                    "generation": 1,
+                    "created_at": now,
+                    "updated_at": now,
+                    "last_seen_at": now,
+                })
+            except DuplicateKeyError:
+                continue
+            current = await db.device_control.find_one({"_id": key})
+            return current or {}, True
+
+        if current.get("device_id") == device_id:
+            await db.device_control.update_one(
+                {"_id": key, "device_id": device_id},
+                {"$set": {"last_seen_at": iso_now()}},
+            )
+            return current, True
+
+        if not transfer:
+            return current, False
+
+        generation = int(current.get("generation") or 0)
+        changed = await db.device_control.update_one(
+            {"_id": key, "generation": generation},
+            {"$set": {
+                "device_id": device_id,
+                "updated_at": iso_now(),
+                "last_seen_at": iso_now(),
+            }, "$inc": {"generation": 1}},
+        )
+        if changed.modified_count == 1:
+            updated = await db.device_control.find_one({"_id": key})
+            return updated or {}, True
+
+    current = await db.device_control.find_one({"_id": key}) or {}
+    return current, current.get("device_id") == device_id
+
+
+def _validated_device_id(request: Request) -> str:
+    device_id = str(request.headers.get("x-purple-device-id") or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9._:-]{8,128}", device_id):
+        raise HTTPException(status_code=428, detail="Identificação deste aparelho ausente. Atualize a página e tente novamente.")
+    return device_id
+
+
+async def require_device_controller(
+    request: Request,
+    user=Depends(get_current_user),
+):
+    device_id = _validated_device_id(request)
+    current, allowed = await _claim_device_control(user["id"], device_id)
+    if not allowed:
+        raise HTTPException(
+            status_code=423,
+            detail="Outro aparelho está controlando esta conta. Transfira o controle para este aparelho antes de enviar comandos.",
+        )
+    return True
 
 
 def set_auth_cookie(response: Response, token: str) -> None:
@@ -3247,11 +3319,55 @@ async def me(user=Depends(get_current_user)):
     return {"user": user}
 
 
+
+@api.get("/device-control/status")
+async def device_control_status(request: Request, user=Depends(get_current_user)):
+    device_id = _validated_device_id(request)
+    current = await db.device_control.find_one({"_id": f"device-control:{user['id']}"}) or {}
+    owner = current.get("device_id")
+    return {
+        "ok": True,
+        "owner_device_id": owner,
+        "is_controller": bool(owner and owner == device_id),
+        "generation": int(current.get("generation") or 0),
+        "updated_at": current.get("updated_at"),
+    }
+
+
+@api.post("/device-control/claim")
+async def device_control_claim(request: Request, user=Depends(get_current_user)):
+    device_id = _validated_device_id(request)
+    current, allowed = await _claim_device_control(user["id"], device_id)
+    return {
+        "ok": allowed,
+        "is_controller": allowed,
+        "owner_device_id": current.get("device_id"),
+        "generation": int(current.get("generation") or 0),
+        "message": "Controle deste aparelho confirmado." if allowed else "Outro aparelho já está no controle.",
+    }
+
+
+@api.post("/device-control/transfer")
+async def device_control_transfer(request: Request, user=Depends(get_current_user)):
+    device_id = _validated_device_id(request)
+    current, allowed = await _claim_device_control(user["id"], device_id, transfer=True)
+    if not allowed:
+        raise HTTPException(status_code=409, detail="Não foi possível transferir o controle. Atualize o estado e tente novamente.")
+    logger.info("Controle transferido user=%s generation=%s", user["id"], current.get("generation"))
+    return {
+        "ok": True,
+        "is_controller": True,
+        "owner_device_id": device_id,
+        "generation": int(current.get("generation") or 0),
+        "message": "Controle transferido. A sessão e as operações em andamento não foram reiniciadas.",
+    }
+
+
 # ---------------------------------------------------------------------------
 # Rotas da corretora
 # ---------------------------------------------------------------------------
 
-@api.post("/broker/connect")
+@api.post("/broker/connect", dependencies=[Depends(require_device_controller)])
 async def broker_connect(
     payload: BrokerConnectIn,
     user=Depends(get_current_user),
@@ -3280,7 +3396,7 @@ async def broker_connect(
     return _session_out(session)
 
 
-@api.post("/broker/disconnect")
+@api.post("/broker/disconnect", dependencies=[Depends(require_device_controller)])
 async def broker_disconnect(user=Depends(get_current_user)):
     user_id = user["id"]
     await _stop_scan(user_id)
@@ -3331,7 +3447,7 @@ async def broker_status(
     }
 
 
-@api.post("/broker/refresh-assets")
+@api.post("/broker/refresh-assets", dependencies=[Depends(require_device_controller)])
 async def broker_refresh_assets(user=Depends(get_current_user)):
     session = _BROKER_SESSIONS.get(user["id"])
     if not session or not session.connected:
@@ -3348,7 +3464,7 @@ async def broker_refresh_assets(user=Depends(get_current_user)):
     return {"ok": True, "message": "Dados de mercado atualizados diretamente da corretora.", **counts}
 
 
-@api.post("/broker/refresh-balance")
+@api.post("/broker/refresh-balance", dependencies=[Depends(require_device_controller)])
 async def broker_refresh_balance(user=Depends(get_current_user)):
     session = _BROKER_SESSIONS.get(user["id"])
     if not session or not session.connected:
@@ -3377,7 +3493,7 @@ async def broker_refresh_balance(user=Depends(get_current_user)):
 # Rotas do scanner
 # ---------------------------------------------------------------------------
 
-@api.put("/scan/config")
+@api.put("/scan/config", dependencies=[Depends(require_device_controller)])
 async def scan_config(payload: ScanConfigIn, user=Depends(get_current_user)):
     state = _state(user["id"])
     state.update({
@@ -3396,7 +3512,7 @@ async def scan_config(payload: ScanConfigIn, user=Depends(get_current_user)):
     return {"ok": True, "message": "Configurações salvas no servidor."}
 
 
-@api.post("/scan/start")
+@api.post("/scan/start", dependencies=[Depends(require_device_controller)])
 async def scan_start(
     payload: ScanStartIn,
     user=Depends(get_current_user),
@@ -3423,7 +3539,7 @@ class ScanRankSelectionIn(BaseModel):
     candle_ts: int
 
 
-@api.post("/scan/select")
+@api.post("/scan/select", dependencies=[Depends(require_device_controller)])
 async def scan_select_ranked_signal(payload: ScanRankSelectionIn, user=Depends(get_current_user)):
     """Cria uma aprovação manual a partir de um candidato atual do ranking."""
     user_id = user["id"]
@@ -3486,7 +3602,7 @@ async def scan_select_ranked_signal(payload: ScanRankSelectionIn, user=Depends(g
     }
 
 
-@api.post("/scan/rescan")
+@api.post("/scan/rescan", dependencies=[Depends(require_device_controller)])
 async def scan_rescan(user=Depends(get_current_user)):
     """Executa uma nova varredura completa sem apagar sessão nem histórico."""
     user_id = user["id"]
@@ -3532,7 +3648,7 @@ async def scan_rescan(user=Depends(get_current_user)):
     )
 
 
-@api.post("/scan/stop")
+@api.post("/scan/stop", dependencies=[Depends(require_device_controller)])
 async def scan_stop(user=Depends(get_current_user)):
     user_id = user["id"]
     await _stop_scan(user_id)
@@ -3620,7 +3736,7 @@ async def scan_state(user=Depends(get_current_user)):
 # Rotas de controle do robô
 # ---------------------------------------------------------------------------
 
-@api.post("/robot/start")
+@api.post("/robot/start", dependencies=[Depends(require_device_controller)])
 async def robot_start(
     payload: RobotConfigIn,
     user=Depends(get_current_user),
@@ -3698,7 +3814,7 @@ async def robot_start(
     )
 
 
-@api.post("/robot/stop")
+@api.post("/robot/stop", dependencies=[Depends(require_device_controller)])
 async def robot_stop(user=Depends(get_current_user)):
     state = _state(user["id"])
     state["auto_trade"] = False
@@ -3712,7 +3828,7 @@ async def robot_stop(user=Depends(get_current_user)):
     }
 
 
-@api.post("/robot/pause")
+@api.post("/robot/pause", dependencies=[Depends(require_device_controller)])
 async def robot_pause(user=Depends(get_current_user)):
     state = _state(user["id"])
     if not state["running"]:
@@ -3731,7 +3847,7 @@ async def robot_pause(user=Depends(get_current_user)):
     }
 
 
-@api.post("/robot/reset")
+@api.post("/robot/reset", dependencies=[Depends(require_device_controller)])
 async def robot_reset(user=Depends(get_current_user)):
     user_id = user["id"]
     state = _state(user_id)
@@ -3752,7 +3868,7 @@ async def robot_reset(user=Depends(get_current_user)):
     }
 
 
-@api.post("/sessions/start")
+@api.post("/sessions/start", dependencies=[Depends(require_device_controller)])
 async def session_start(
     payload: SessionStartIn,
     user=Depends(get_current_user),
@@ -3798,7 +3914,7 @@ def _history_stats(items: list[dict]) -> dict:
     }
 
 
-@api.post("/signals/{signal_id}/confirm")
+@api.post("/signals/{signal_id}/confirm", dependencies=[Depends(require_device_controller)])
 async def confirm_signal(signal_id: str, user=Depends(get_current_user)):
     user_id = user["id"]
     state = _state(user_id)
@@ -3885,7 +4001,7 @@ async def confirm_signal(signal_id: str, user=Depends(get_current_user)):
     return {"ok": True, "approval_status": approval_status, "trade": trade, "message": "Confirmação registrada e ordem enviada."}
 
 
-@api.post("/signals/{signal_id}/reject")
+@api.post("/signals/{signal_id}/reject", dependencies=[Depends(require_device_controller)])
 async def reject_signal(signal_id: str, payload: Optional[SignalDecisionIn] = None, user=Depends(get_current_user)):
     removed = await db.signals.delete_one({
         "id": signal_id, "user_id": user["id"], "result": "PENDENTE",
@@ -3896,7 +4012,7 @@ async def reject_signal(signal_id: str, payload: Optional[SignalDecisionIn] = No
     return {"ok": True, "discarded": True, "message": "Sinal descartado e removido das listas recentes e dos históricos; nenhuma ordem foi enviada."}
 
 
-@api.post("/signals/reset-study")
+@api.post("/signals/reset-study", dependencies=[Depends(require_device_controller)])
 async def reset_signal_study(payload: SignalHistoryResetIn, user=Depends(get_current_user)):
     """Apaga somente sinais e operações; preserva integralmente a aprendizagem."""
     if payload.confirmation != "APAGAR HISTORICO DE OPERACOES":
@@ -3929,7 +4045,7 @@ async def reset_signal_study(payload: SignalHistoryResetIn, user=Depends(get_cur
     }
 
 
-@api.post("/brain/reset")
+@api.post("/brain/reset", dependencies=[Depends(require_device_controller)])
 async def reset_learning_brain(payload: SignalHistoryResetIn, user=Depends(get_current_user)):
     """Zera somente a memória estatística; preserva sinais e operações."""
     if payload.confirmation != "ZERAR APRENDIZAGEM":
@@ -4085,7 +4201,7 @@ async def signals_archive(
     }}
 
 
-@api.post("/signals/clear-current-session")
+@api.post("/signals/clear-current-session", dependencies=[Depends(require_device_controller)])
 async def clear_current_session_history(user=Depends(get_current_user)):
     """Zera somente o placar corrente, preservando sessões arquivadas."""
     state = _state(user["id"])
