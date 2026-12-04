@@ -32,10 +32,10 @@ def test_strategy_smoke_with_valid_ohlcv():
     assert isinstance(result["confidence"], int)
     indicators = result["indicators"]
     # O contrato atual mantém a fusão simultânea com gatilho RSI/KDJ obrigatório.
-    assert indicators["strategy_version"] == "V16_RSI14_KDJ933_PRIMARY_TRIGGER"
-    assert indicators["primary_strategy"] == "RSI14_KDJ933_PRIMARY_WITH_MULTI_STRATEGY_FALLBACK"
+    assert indicators["strategy_version"] == "V18_RSI14_KDJ933_PRIMARY_EMA920100_CONFIRMATION"
+    assert indicators["primary_strategy"] == "RSI14_KDJ933_PRIMARY_TRIGGER"
     assert indicators["fusion_mode"] == "SIMULTANEOUS_NO_VOTING_NO_FIXED_GATE"
-    assert indicators["ema_confirmation_role"] == "NON_BLOCKING_CONFIDENCE_ONLY"
+    assert indicators["ema_confirmation_role"] == "CONFIRMATION_ONLY_NO_TRIGGER"
     assert isinstance(indicators["ema_confirmation_bonus"], int)
     assert isinstance(indicators["fusion_score"], (int, float))
     assert isinstance(indicators["fusion_group_scores"], dict)
@@ -250,3 +250,26 @@ def test_rsi_exhaustion_proximity_blocks_opposite_entry():
     assert call_gate["reason"] == "AGUARDANDO_RSI_ALIVIAR_ZONA_DE_EXAUSTAO"
     assert put_gate["passed"] is False
     assert put_gate["reason"] == "AGUARDANDO_RSI_ALIVIAR_ZONA_DE_SOBREVENDA"
+
+
+def test_ema_context_uses_9_20_100_and_never_selects_direction():
+    result = analyze_candles(sample_candles())
+    indicators = result["indicators"]
+    assert indicators["ema20"] is not None
+    assert indicators["ema100"] is not None
+    assert indicators["ema_confirmation_role"] == "CONFIRMATION_ONLY_NO_TRIGGER"
+
+
+def test_primary_gate_blocks_buy_near_overbought_and_put_near_oversold():
+    from strategy import _price_action_primary_gate
+
+    call = _price_action_primary_gate({
+        "rsi": 66, "rsi_direction": "UP",
+        "kdj_j": 90, "kdj_k": 80, "kdj_d": 70,
+    })
+    put = _price_action_primary_gate({
+        "rsi": 27, "rsi_direction": "DOWN",
+        "kdj_j": 10, "kdj_k": 20, "kdj_d": 30,
+    })
+    assert call["direction"] == "NEUTRO"
+    assert put["direction"] == "NEUTRO"
