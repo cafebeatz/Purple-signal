@@ -21,7 +21,7 @@
   ],
   "icons": [
     {
-      "src": "/purple-signal-icon.svg",
+      "src": "/purple-admin-icon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any maskable"
