@@ -1,8 +1,8 @@
 {
   "id": "/",
-  "name": "Purple Analyst",
-  "short_name": "Purple Analyst",
-  "description": "Central de comando e análise do Purple Analyst",
+  "name": "Purple Signal",
+  "short_name": "Purple Signal",
+  "description": "Plataforma de sinais e inteligência de mercado",
   "lang": "pt-BR",
   "start_url": "/",
   "scope": "/",
