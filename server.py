@@ -4660,6 +4660,14 @@ async def serve_pwa_icon():
     return FileResponse(file_path, media_type="image/svg+xml", headers={"Cache-Control": "public, max-age=86400"})
 
 
+@app.get("/purple-admin-icon.svg", include_in_schema=False)
+async def serve_admin_pwa_icon():
+    file_path = ROOT_DIR / "purple-admin-icon.svg"
+    if not file_path.is_file():
+        raise HTTPException(status_code=404, detail="Ícone do aplicativo administrativo não encontrado.")
+    return FileResponse(file_path, media_type="image/svg+xml", headers={"Cache-Control": "public, max-age=86400"})
+
+
 @app.get("/", include_in_schema=False)
 async def serve_frontend():
     candidates = (
