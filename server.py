@@ -4420,7 +4420,7 @@ async def admin_evolution(user=Depends(get_current_user)):
         broker = str(doc.get("broker") or "unknown").lower()
         if not order_id:
             continue
-        unique.setdefault((broker, order_id), doc)
+        unique.setdefault((broker, str(doc.get("account_type") or "unknown").lower(), order_id), doc)
 
     def blank():
         return {"signals": 0, "wins": 0, "losses": 0, "ties": 0}
