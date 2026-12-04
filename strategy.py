@@ -3125,25 +3125,26 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     d_prev = float(indicators.get("kdj_d_previous", d) or d)
     j_prev = float(indicators.get("kdj_j_previous", j) or j)
 
-    # Direção regular: RSI aponta e KDJ confirma a mesma direção.
-    # Reversão: J cruza D e fecha entre K e D, com K/D já orientados.
+    # Gatilho direcional: RSI define o lado pela faixa de 50 e o J precisa
+    # apontar na mesma direção (inclinação atual versus candle anterior).
+    j_direction = "UP" if j > j_prev else "DOWN" if j < j_prev else "FLAT"
     j_cross_up_into_band = bool(k > d and j_prev <= d_prev and d < j < k)
     j_cross_down_into_band = bool(k < d and j_prev >= d_prev and k < j < d)
-    kdj_call = bool(k > d and j > d)
-    kdj_put = bool(k < d and j < d)
-    rsi_call = rsi_direction == "UP"
-    rsi_put = rsi_direction == "DOWN"
+    kdj_call = j_direction == "UP"
+    kdj_put = j_direction == "DOWN"
+    rsi_call = rsi_value > 50.0 and rsi_direction == "UP"
+    rsi_put = rsi_value < 50.0 and rsi_direction == "DOWN"
 
-    call_trigger = bool(rsi_call and (kdj_call or j_cross_up_into_band))
-    put_trigger = bool(rsi_put and (kdj_put or j_cross_down_into_band))
+    call_trigger = bool(rsi_call and j_direction == "UP")
+    put_trigger = bool(rsi_put and j_direction == "DOWN")
     candidate = "CALL" if call_trigger and not put_trigger else "PUT" if put_trigger and not call_trigger else "NEUTRO"
 
-    # Alerta de divergência RSI x posição do J: não operar contra o J sem
-    # força excepcional e convergente do mercado.
+    # Posição do J em relação a K/D é usada especificamente para reconhecer
+    # extremos de exaustão, não para definir a direção normal.
     j_below_both = bool(j < k and j < d)
     j_above_both = bool(j > k and j > d)
-    rsi_j_call_alert = bool(rsi_value > 51.0 and j_below_both)
-    rsi_j_put_alert = bool(rsi_value < 41.0 and j_above_both)
+    rsi_j_call_alert = False
+    rsi_j_put_alert = False
 
     alert_market_flow = float(indicators.get("market_flow", 0.0) or 0.0)
     alert_candle_flow = float(indicators.get("candle_flow", 0.0) or 0.0)
@@ -3193,21 +3194,21 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         "exhaustion_oversold_recent", indicators.get("exhaustion_oversold", False)
     ))
     exhaustion_call = bool(rsi_value >= 70.0 or overbought_recent)
-    exhaustion_put = bool(rsi_value <= 25.0 or oversold_recent)
+    exhaustion_put = bool(rsi_value <= 25.33 or oversold_recent)
     confirmation_candle = str(indicators.get("signal_candle_direction", "NEUTRO")).upper()
 
-    # Correção de sobrecompra: RSI perde força, KDJ vira para baixo e vela fecha bearish.
+    # RSI em 70+ com J abaixo de K e D: suspende compra e procura reversão
+    # vendedora. A venda só é liberada com RSI e J descendentes e candle PUT.
     overbought_pullback_confirmed = bool(
-        exhaustion_call
-        and rsi_direction == "DOWN"
-        and (kdj_put or j_cross_down_into_band)
+        exhaustion_call and j_below_both
+        and rsi_direction == "DOWN" and j_direction == "DOWN"
         and confirmation_candle == "PUT"
     )
-    # Exaustão de venda: RSI <=25, J acima de K e D, RSI apontando para cima e vela bullish fechada confirmam CALL.
+    # RSI em 25,33 ou menos com J acima de K e D: muda a busca para compra.
+    # CALL só é liberada com RSI e J ascendentes e candle CALL.
     oversold_pullback_confirmed = bool(
-        exhaustion_put
-        and rsi_direction == "UP"
-        and j_above_both
+        exhaustion_put and j_above_both
+        and rsi_direction == "UP" and j_direction == "UP"
         and confirmation_candle == "CALL"
     )
 
@@ -3215,11 +3216,11 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     if exhaustion_call:
         candidate = "PUT" if overbought_pullback_confirmed else "NEUTRO"
         if not overbought_pullback_confirmed:
-            protection_reason = "AGUARDANDO_RETRACAO_APOS_SOBRECOMPRA_RSI_VELA_KDJ"
+            protection_reason = "SOBRECOMPRA_RSI70_J_ABAIXO_AGUARDANDO_DIRECAO_VENDEDORA"
     elif exhaustion_put:
         candidate = "CALL" if oversold_pullback_confirmed else "NEUTRO"
         if not oversold_pullback_confirmed:
-            protection_reason = "AGUARDANDO_RETRACAO_APOS_SOBREVENDA_RSI_VELA_KDJ"
+            protection_reason = "SOBREVENDA_RSI25_33_J_ACIMA_AGUARDANDO_DIRECAO_COMPRADORA"
 
     flow_direction = str(indicators.get("flow_direction", "NEUTRO")).upper()
     trend_direction = str(indicators.get("trend_direction", "NEUTRO")).upper()
@@ -3296,7 +3297,8 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         "flow_direction": flow_direction, "flow_confirmed": flow_confirmed,
         "trend_direction": trend_direction, "trend_confirmed": trend_confirmed,
         "price_action_trigger": "NEUTRO", "price_action_confirmation": price_action_confirmed,
-        "kdj_direction": "CALL" if k > d else "PUT" if k < d else "NEUTRO",
+        "kdj_direction": "CALL" if j_direction == "UP" else "PUT" if j_direction == "DOWN" else "NEUTRO",
+        "kdj_j_direction": j_direction,
         "kdj_direction_confirmed": bool(kdj_call if direction == "CALL" else kdj_put if direction == "PUT" else False),
         "rsi_direction_confirmed": bool(rsi_call if direction == "CALL" else rsi_put if direction == "PUT" else False),
         "rsi_kdj_call_trigger": call_trigger, "rsi_kdj_put_trigger": put_trigger,
