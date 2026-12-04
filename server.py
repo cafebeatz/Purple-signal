@@ -4628,6 +4628,14 @@ async def serve_purple_bank():
     return FileResponse(html_file, media_type="text/html")
 
 
+@app.get("/admin-manifest.json", include_in_schema=False)
+async def serve_admin_pwa_manifest():
+    file_path = ROOT_DIR / "admin-manifest.json"
+    if not file_path.is_file():
+        raise HTTPException(status_code=404, detail="Manifest do aplicativo administrativo não encontrado.")
+    return FileResponse(file_path, media_type="application/manifest+json", headers={"Cache-Control": "no-cache"})
+
+
 @app.get("/manifest.json", include_in_schema=False)
 async def serve_pwa_manifest():
     file_path = ROOT_DIR / "manifest.json"
