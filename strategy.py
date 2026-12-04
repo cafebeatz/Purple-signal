@@ -3150,10 +3150,10 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     # Proteção de exaustão: não perseguir compra acima de 65 nem venda abaixo de 28.
     protection_reason = None
     if selected == "CALL" and rsi_value >= 65.0:
-        protection_reason = "AGUARDANDO_RSI_SAIR_DA_EXAUSTAO_COMPRADORA"
+        protection_reason = "AGUARDANDO_RSI_ALIVIAR_ZONA_DE_EXAUSTAO"
         selected = "NEUTRO"
     elif selected == "PUT" and rsi_value <= 28.0:
-        protection_reason = "AGUARDANDO_RSI_SAIR_DA_EXAUSTAO_VENDEDORA"
+        protection_reason = "AGUARDANDO_RSI_ALIVIAR_ZONA_DE_SOBREVENDA"
         selected = "NEUTRO"
 
     market_flow = float(indicators.get("market_flow", 0.0) or 0.0)
@@ -3163,14 +3163,17 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         selected != "NEUTRO" and sign * market_flow <= -0.12
         and sign * candle_flow <= -0.12 and not (exhaustion_call or exhaustion_put)
     )
-    passed = selected in {"CALL", "PUT"} and not strong_opposing_flow
-    direction = selected if passed else "NEUTRO"
-
     candle_direction = str(indicators.get("candle_strength_direction", "NEUTRO")).upper()
     buyer_strength = float(indicators.get("buyer_strength_score", 0.0) or 0.0)
     seller_strength = float(indicators.get("seller_strength_score", 0.0) or 0.0)
     aligned_candle = buyer_strength - seller_strength if selected == "CALL" else seller_strength - buyer_strength if selected == "PUT" else 0.0
     candle_confirmed = bool(selected != "NEUTRO" and candle_direction == selected and aligned_candle >= 15)
+    cross_without_strength = bool(
+        selected != "NEUTRO" and (j_cross_up if selected == "CALL" else j_cross_down)
+        and not candle_confirmed
+    )
+    passed = selected in {"CALL", "PUT"} and not strong_opposing_flow and not cross_without_strength
+    direction = selected if passed else "NEUTRO"
 
     volume_available = bool(indicators.get("flow_volume_available", False))
     volume_flow = max(
@@ -3188,8 +3191,9 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         "RSI_KDJ_OVERBOUGHT_REVERSAL_CONFIRMED" if passed and exhaustion_put else
         "RSI_KDJ_CALL_ALIGNMENT_CONFIRMED" if passed and directional_call else
         "RSI_KDJ_PUT_ALIGNMENT_CONFIRMED" if passed and directional_put else
-        "BLOCKED_BY_STRONG_OPPOSING_FLOW" if strong_opposing_flow else
-        protection_reason or "WAITING_RSI_KDJ_ALIGNMENT"
+        "BLOQUEADO_POR_FLUXO_FORTE_CONTRARIO" if strong_opposing_flow else
+        "CRUZAMENTO_J_K_D_SEM_FORCA_DIRECIONAL" if cross_without_strength else
+        protection_reason or "AGUARDANDO_RSI_KDJ_ALINHAMENTO"
     )
     confirmations = int(candle_confirmed) + int(volume_confirmed)
     return {
@@ -3420,6 +3424,7 @@ def analyze_candles(candles: list[dict]) -> dict:
         "fusion_active_modules": fusion["active_modules"],
         "fusion_reason": fusion["reason"],
         "rsi_kdj_primary_trigger": fusion["trigger_gate"],
+        "price_action_primary_gate": fusion["trigger_gate"],
         "rsi_exhaustion_priority": fusion["trigger_gate"].get("exhaustion_priority", "NORMAL"),
         "rsi_exhaustion_reversal_confirmed": bool(fusion["trigger_gate"].get("exhaustion_reversal_confirmed")),
         "rsi_exhaustion_priority_bonus": 12 if fusion["trigger_gate"].get("exhaustion_reversal_confirmed") else 0,
