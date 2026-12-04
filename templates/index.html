@@ -3,6 +3,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#090617">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Purple Signal">
+  <link rel="manifest" href="/manifest.json">
+  <link rel="icon" type="image/svg+xml" href="/purple-signal-icon.svg">
+  <link rel="apple-touch-icon" href="/purple-signal-icon.svg">
   <title>PURPLE SIGNAL — Central de Comando</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://unpkg.com/lucide@latest"></script>
@@ -1702,5 +1710,56 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
 .ps-hero-readouts{display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr))!important;gap:10px!important}
 @media(max-width:560px){.ps-hero-readouts{grid-template-columns:1fr!important}}
 </style>
+
+<style>
+  #ps-install-app{position:fixed;right:18px;bottom:18px;z-index:99999;display:none;align-items:center;gap:9px;padding:12px 16px;border:1px solid rgba(103,232,249,.5);border-radius:13px;background:linear-gradient(110deg,#6b21a8,#312e81);color:#fff;font:800 12px system-ui;letter-spacing:.04em;box-shadow:0 8px 30px #0009,0 0 22px #a855f755;cursor:pointer}
+  #ps-install-app.visible{display:flex}
+  #ps-install-app:active{transform:scale(.97)}
+  @media(max-width:560px){#ps-install-app{right:12px;bottom:12px;padding:11px 13px}}
+</style>
+<button id="ps-install-app" type="button" aria-label="Instalar Purple Signal">
+  <span aria-hidden="true">✦</span><span>INSTALAR APP</span>
+</button>
+<script>
+(() => {
+  let installPrompt = null;
+  const button = document.getElementById("ps-install-app");
+  if (!button) return;
+  const isStandalone = () =>
+    window.matchMedia("(display-mode: standalone)").matches ||
+    window.navigator.standalone === true;
+  const hideButton = () => button.classList.remove("visible");
+  if (isStandalone()) hideButton();
+
+  window.addEventListener("beforeinstallprompt", (event) => {
+    event.preventDefault();
+    installPrompt = event;
+    if (!isStandalone()) button.classList.add("visible");
+  });
+
+  button.addEventListener("click", async () => {
+    if (!installPrompt) {
+      button.querySelector("span:last-child").textContent = "USE O MENU DO CHROME";
+      return;
+    }
+    installPrompt.prompt();
+    await installPrompt.userChoice;
+    installPrompt = null;
+    hideButton();
+  });
+
+  window.addEventListener("appinstalled", () => {
+    installPrompt = null;
+    hideButton();
+  });
+
+  if ("serviceWorker" in navigator && window.isSecureContext) {
+    window.addEventListener("load", () => {
+      navigator.serviceWorker.register("/service-worker.js", {scope:"/"})
+        .catch((error) => console.warn("Purple Signal: registro offline indisponível", error));
+    });
+  }
+})();
+</script>
 </body>
 </html>
