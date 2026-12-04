@@ -1063,12 +1063,9 @@ async def _execute_revaluation_order(
             "settled_at": None if sent or indeterminate else iso_now(),
         }},
     )
-    if not sent and not indeterminate and not trade.get("order_id"):
-        await db.signals.delete_one({
-            "id": signal_id, "user_id": user_id,
-            "approval_status": _order_approval_status(sent, trade),
-            "trade.order_id": {"$in": [None, ""]},
-        })
+    # Falhas de execução permanecem no histórico com status e erro explícitos.
+    # Sinais recusados/descartados pelo operador continuam sendo removidos
+    # pelos endpoints próprios de rejeição/expiração.
 
 
 def _mark_order_blocked(doc: dict, code: str, message: str, amount: float | None = None) -> None:
@@ -1837,7 +1834,7 @@ async def _settle_pending(user_id: str, session: BrokerSession) -> None:
         **account_scope,
         "$or": [
             {"result": {"$in": ["REJEITADO", "EXPIRADO"]}},
-            {"approval_status": {"$in": ["REJEITADO", "EXPIRADO", "FALHA"]},
+            {"approval_status": {"$in": ["REJEITADO", "EXPIRADO"]},
              "trade.order_id": {"$in": [None, ""]}},
         ],
     })
@@ -3961,9 +3958,27 @@ async def confirm_signal(signal_id: str, user=Depends(get_current_user)):
         raise HTTPException(status_code=409, detail="Sinal identificado. A ordem ainda está sendo preparada na janela de 20 segundos antes do fechamento da vela.")
     # A pré-validação ocorre em T-20s; antes do envio, confirma novamente o
     # candle mais recente para não encaminhar uma direção que já perdeu força.
-    live_candles = state.get("live_candles", {}).get(pending_doc.get("asset")) or []
+    asset = pending_doc.get("asset")
+    # O cache live_candles pode ser limpo na virada da vela. Reutiliza candles
+    # fechados e, se necessário, consulta a corretora antes de desistir da ordem.
+    live_candles = (
+        state.get("live_candles", {}).get(asset)
+        or state.get("candles", {}).get(asset)
+        or []
+    )
     if len(live_candles) < 50:
-        raise HTTPException(status_code=409, detail="Aguardando atualização dos candles para validar a entrada.")
+        try:
+            fresh_candles = await get_candles(session, asset, "M1", count=60)
+            if len(fresh_candles or []) >= 50:
+                live_candles = fresh_candles
+                state.setdefault("candles", {})[asset] = fresh_candles
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "Não foi possível atualizar candles para confirmação manual user=%s signal=%s asset=%s: %s",
+                user_id, signal_id, asset, str(exc)[:180],
+            )
+    if len(live_candles) < 50:
+        raise HTTPException(status_code=409, detail="A corretora ainda não forneceu 50 candles válidos para revalidar a entrada. Nenhuma ordem foi enviada.")
     fresh_analysis = _analyze_with_confirmed_momentum_reversal(live_candles)
     manual_indicators = fresh_analysis.get("indicators") or {}
     manual_status = str(manual_indicators.get("final_entry_confirmation", "NO_CANDIDATE")).upper()
@@ -4017,12 +4032,8 @@ async def confirm_signal(signal_id: str, user=Depends(get_current_user)):
                   "expires_at": doc.get("expires_at"), "approved_at": iso_now()}},
     )
     if not executed:
-        if not trade.get("order_id") and str(trade.get("status") or "").upper() != "ENVIO_INDETERMINADO":
-            await db.signals.delete_one({
-                "id": signal_id, "user_id": user_id,
-                "trade.order_id": {"$in": [None, ""]},
-                "approval_status": {"$ne": "ENVIO_INDETERMINADO"},
-            })
+        # Mantém a tentativa com o erro retornado pela corretora/validações.
+        # Apagá-la ocultava a causa e fazia parecer que o sinal sumiu sem envio.
         raise HTTPException(status_code=409, detail=state.get("message", "A ordem não foi enviada."))
     return {"ok": True, "approval_status": approval_status, "trade": trade, "message": "Confirmação registrada e ordem enviada."}
 
