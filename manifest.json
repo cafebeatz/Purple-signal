@@ -1,0 +1,23 @@
+{
+  "id": "/",
+  "name": "Purple Signal",
+  "short_name": "Purple Signal",
+  "description": "Central de comando e análise do Purple Signal",
+  "lang": "pt-BR",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "any",
+  "background_color": "#070812",
+  "theme_color": "#090617",
+  "categories": ["finance", "productivity", "utilities"],
+  "icons": [
+    {
+      "src": "/purple-signal-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
