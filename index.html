@@ -307,6 +307,11 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
 
     <section id="broker-view" class="ps-card ps-broker-view" aria-label="Conexão com a corretora">
       <div class="ps-section-head"><div><span class="ps-kicker">CONTA E INTEGRAÇÃO</span><h2>Conexão com a corretora</h2><p>Gerencie a corretora, autenticação e saldo nesta aba separada do dashboard.</p></div><span class="ps-chip"><span id="broker-dot" class="dot"></span><span id="broker-status">Corretora desconectada</span></span></div>
+      <section class="ps-card" id="device-control-panel">
+        <div class="ps-card-title"><i data-lucide="monitor-smartphone"></i><h2>Controle dos dispositivos</h2></div>
+        <p id="device-control-message" class="ps-help" aria-live="polite">Verificando qual aparelho está no controle…</p>
+        <button id="device-control-transfer" class="btn btn-secondary w-full hidden" type="button">Assumir controle neste aparelho</button>
+      </section>
       <section class="ps-card" id="broker-panel">
         <div class="ps-card-title"><i data-lucide="plug-zap"></i><h2>Conexão da corretora</h2></div>
         <form id="broker-form" class="ps-form-stack">
@@ -504,6 +509,21 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
 (() => {
   'use strict';
   const API='/api';
+  const DEVICE_ID_KEY='purple_signal_device_id';
+  function createDeviceId(){
+    try {
+      let id=localStorage.getItem(DEVICE_ID_KEY);
+      if(!id){
+        id=(window.crypto&&crypto.randomUUID)?crypto.randomUUID():
+          'ps-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)+Math.random().toString(36).slice(2);
+        localStorage.setItem(DEVICE_ID_KEY,id);
+      }
+      return id;
+    } catch (_) {
+      return 'ps-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)+Math.random().toString(36).slice(2);
+    }
+  }
+  const deviceId=createDeviceId();
   const $=id=>document.getElementById(id);
   let brokerConnected=false, scanning=false, robotPaused=false, robotActive=false, robotMaintenance=false, authMode='login', authenticated=false, selectedAsset='', selectedSignal=null;
   let robotPasswordConfigured=false, chartPayload=null, historyItems=[];
@@ -522,6 +542,7 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
   function toast(msg){$('toast').textContent=msg;$('toast').classList.remove('hidden');setTimeout(()=>$('toast').classList.add('hidden'),3500)}
   async function api(path, options={}){
     const headers={...(options.headers||{})};
+    headers['X-Purple-Device-Id']=deviceId;
     if(options.body!==undefined)headers['Content-Type']='application/json';
     const res=await fetch(API+path,{...options,headers,credentials:'same-origin'});
     let data={};try{data=await res.json()}catch(_){}
@@ -1135,7 +1156,36 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
   $('performance-refresh').addEventListener('click',refreshPerformance);$('performance-account').addEventListener('change',refreshPerformance);
   ['perf-goal-day','perf-goal-week','perf-goal-month'].forEach(id=>$(id).addEventListener('input',renderPerformance));
 
-  async function refreshAll(){await Promise.allSettled([refreshBroker(),refreshScan(),refreshHistory(),refreshArchive(),refreshMarketNews(),refreshPerformance()])}
+  async function refreshDeviceControl(){
+    const note=$('device-control-message');
+    const transfer=$('device-control-transfer');
+    try {
+      let data=await api('/device-control/status');
+      if(!data.owner_device_id) data=await api('/device-control/claim',{method:'POST'});
+      const mine=!!data.is_controller;
+      note.textContent=mine
+        ? 'Este aparelho está no controle. Os outros dispositivos acompanham sem enviar comandos.'
+        : 'Outro aparelho está no controle. Este dispositivo pode acompanhar os dados; assuma o controle para operar por aqui.';
+      transfer.classList.toggle('hidden',mine);
+      transfer.disabled=false;
+    } catch(err) {
+      note.textContent='Controle dos dispositivos indisponível: '+err.message;
+      transfer.classList.add('hidden');
+    }
+  }
+  $('device-control-transfer').addEventListener('click',async()=>{
+    const button=$('device-control-transfer');
+    button.disabled=true;
+    try {
+      await api('/device-control/transfer',{method:'POST'});
+      await refreshDeviceControl();
+      toast('Controle transferido para este aparelho.');
+    } catch(err) {
+      toast(err.message);
+      await refreshDeviceControl();
+    } finally { button.disabled=false; }
+  });
+  async function refreshAll(){await refreshDeviceControl();await Promise.allSettled([refreshBroker(),refreshScan(),refreshHistory(),refreshArchive(),refreshMarketNews(),refreshPerformance()])}
   function startPolling(){
     if(!authenticated)return;
     stopPolling();
