@@ -143,9 +143,9 @@ def test_strong_opposing_flow_blocks_direction():
 def test_oversold_reversal_waits_for_j_turn_and_rsi_recovery():
     gate = _price_action_primary_gate({
         "rsi": 35, "rsi_direction": "UP",
-        "kdj_j": -10, "kdj_k": -15, "kdj_d": -20,
+        "kdj_j": -14, "kdj_k": -15, "kdj_d": -20,
         "kdj_j_previous": -18, "kdj_k_previous": -17,
-        "kdj_j_previous_previous": -22,
+        "kdj_j_previous_previous": -20,
         "exhaustion_oversold_recent": True, "exhaustion_oversold_age": 0,
         "buyer_strength_score": 50, "seller_strength_score": 10,
         "candle_strength_direction": "CALL",
