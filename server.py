@@ -3046,6 +3046,43 @@ async def admin_set_robot_control(request: Request, user=Depends(get_current_use
     }
 
 
+@api.get("/competition/status")
+async def competition_status(user=Depends(get_current_user)):
+    participant = await db.competition_participants.find_one(
+        {"user_id": user["id"]}, {"_id": 0, "user_id": 1, "joined_at": 1}
+    )
+    return {"participating": bool(participant), "participant": participant}
+
+
+@api.post("/competition/join")
+async def competition_join(user=Depends(get_current_user)):
+    now = iso_now()
+    await db.competition_participants.update_one(
+        {"user_id": user["id"]},
+        {"$setOnInsert": {
+            "user_id": user["id"],
+            "user_name": user.get("name", ""),
+            "email": user.get("email", ""),
+            "joined_at": now,
+        }},
+        upsert=True,
+    )
+    participant = await db.competition_participants.find_one(
+        {"user_id": user["id"]}, {"_id": 0, "user_id": 1, "joined_at": 1}
+    )
+    return {"ok": True, "participating": True, "participant": participant}
+
+
+@api.get("/admin/competition/participants")
+async def admin_competition_participants(user=Depends(get_current_user)):
+    if not _member_admin(user):
+        raise HTTPException(status_code=403, detail="Acesso exclusivo do administrador.")
+    participants = await db.competition_participants.find(
+        {}, {"_id": 0}
+    ).sort("joined_at", DESCENDING).to_list(5000)
+    return {"items": participants, "total": len(participants)}
+
+
 @api.get("/admin/members")
 async def admin_members(user=Depends(get_current_user)):
     if not _member_admin(user):
