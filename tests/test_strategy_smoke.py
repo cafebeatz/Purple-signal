@@ -30,9 +30,11 @@ def test_strategy_smoke_with_valid_ohlcv():
     assert result["direction"] in {"CALL", "PUT", "NEUTRO"}
     assert isinstance(result["confidence"], int)
     indicators = result["indicators"]
-    assert indicators["ema_confirmation_role"] == "ADDITIONAL_CONFIRMATION_NOT_TRIGGER"
+    assert indicators["ema_confirmation_role"] == "TREND_CONFIRMATION_ONLY_NOT_TRIGGER"
     assert indicators["ema20"] is not None
-    assert indicators["ema100"] is not None
+    assert indicators["ema50"] is not None
+    assert indicators["ema_trend_periods"] == [9, 20, 50]
+    assert indicators["ema100"] is not None  # compatibilidade legada
     assert indicators["strategy_modules_mode"] == "ADVISORY_DIAGNOSTICS_ONLY"
     assert "price_action_primary_gate" in indicators
 
@@ -152,3 +154,18 @@ def test_strong_opposing_flow_blocks_direction():
     })
     assert gate["passed"] is False
     assert gate["direction"] == "NEUTRO"
+
+
+def test_rsi_exhaustion_protection_preserves_23_and_70():
+    overbought = _price_action_primary_gate({
+        "price_action_direction": "CALL",
+        "rsi": 70, "rsi_direction": "UP",
+        "kdj_j": 75, "kdj_k": 80, "kdj_d": 60,
+    })
+    oversold = _price_action_primary_gate({
+        "price_action_direction": "PUT",
+        "rsi": 23, "rsi_direction": "DOWN",
+        "kdj_j": 25, "kdj_k": 30, "kdj_d": 40,
+    })
+    assert overbought["direction"] == "NEUTRO"
+    assert oversold["direction"] == "NEUTRO"
