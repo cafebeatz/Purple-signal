@@ -1,23 +1,18 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
 <defs>
- <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#26094d"/><stop offset=".6" stop-color="#130d30"/><stop offset="1" stop-color="#24104a"/></linearGradient>
- <linearGradient id="brain" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#f5d0fe"/><stop offset=".5" stop-color="#a855f7"/><stop offset="1" stop-color="#38bdf8"/></linearGradient>
- <filter id="glow"><feGaussianBlur stdDeviation="7" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+ <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#35105f"/><stop offset=".55" stop-color="#160b2c"/><stop offset="1" stop-color="#080511"/></linearGradient>
+ <linearGradient id="line" x1="0" y1="0" x2="1" y2="0"><stop stop-color="#a855f7"/><stop offset=".55" stop-color="#d8b4fe"/><stop offset="1" stop-color="#7e22ce"/></linearGradient>
+ <filter id="glow"><feGaussianBlur stdDeviation="10" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
 </defs>
 <rect width="512" height="512" rx="112" fill="url(#bg)"/>
-<rect x="18" y="18" width="476" height="476" rx="98" fill="none" stroke="#c084fc" stroke-width="7" opacity=".8"/>
-<g fill="none" stroke="#8b5cf6" stroke-width="5" opacity=".7"><path d="M38 145h64l20 20h20M474 145h-64l-20 20h-20M38 355h64l20-20h20M474 355h-64l-20-20h-20"/><circle cx="38" cy="145" r="7"/><circle cx="474" cy="145" r="7"/><circle cx="38" cy="355" r="7"/><circle cx="474" cy="355" r="7"/></g>
-<g filter="url(#glow)" fill="url(#brain)" stroke="#f5d0fe" stroke-width="5" stroke-linejoin="round">
-<path d="M254 72c-23-26-64-22-79 9-34-7-60 20-54 52-28 18-32 55-8 77-13 31 5 63 35 69 5 33 37 50 66 37 16 23 45 25 64 8 23 17 54 8 64-19 30-4 45-35 32-62 24-24 18-60-10-75 5-34-24-60-55-52-11-29-41-42-66-28-5-5-11-10-19-16z"/>
+<rect x="18" y="18" width="476" height="476" rx="98" fill="none" stroke="#a855f7" stroke-width="8" opacity=".8"/>
+<g fill="none" stroke="#6b21a8" stroke-width="5" opacity=".65"><path d="M70 390h372M70 300h372M70 210h372M70 120h372"/></g>
+<g fill="#7e22ce" stroke="#d8b4fe" stroke-width="5">
+<rect x="105" y="265" width="42" height="125" rx="9"/><rect x="235" y="190" width="42" height="200" rx="9"/><rect x="365" y="105" width="42" height="285" rx="9"/>
 </g>
-<g fill="none" stroke="#28104d" stroke-width="8" stroke-linecap="round"><path d="M254 90v194M176 120l28 27-18 25 22 22-19 25 23 24-10 27M324 120l-27 25 17 25-23 22 18 24-21 25 12 27M128 190h40l18 18M352 184h-37l-18 19M145 255h42l17 18M337 252h-37l-18 20"/></g>
-<g fill="#67e8f9" filter="url(#glow)"><circle cx="176" cy="120" r="7"/><circle cx="324" cy="120" r="7"/><circle cx="128" cy="190" r="7"/><circle cx="352" cy="184" r="7"/></g>
-<text x="256" y="247" text-anchor="middle" font-family="Arial,sans-serif" font-size="98" font-weight="900" font-style="italic" fill="#fff" stroke="#581c87" stroke-width="3" paint-order="stroke">PS</text>
-<g transform="translate(354 302)" filter="url(#glow)">
- <path d="M0-47l13 7 15-5 10 12 15 4 2 16 10 12-7 15 2 16-14 8-8 14-16-2-13 8-12-10-16-1-5-15-12-10 5-15-4-15 13-10 5-15 16 1z" fill="#c084fc" stroke="#f5d0fe" stroke-width="5"/>
- <circle r="23" fill="#21103f" stroke="#67e8f9" stroke-width="6"/>
+<g fill="none" stroke="url(#line)" stroke-width="19" stroke-linecap="round" stroke-linejoin="round" filter="url(#glow)">
+<path d="m78 235 92-65 85 31 154-105"/>
+<path d="M357 96h52v52"/>
 </g>
-<path d="M105 333h205" stroke="#c084fc" stroke-width="8" stroke-linecap="round"/>
-<text x="256" y="407" text-anchor="middle" font-family="Arial,sans-serif" font-size="35" font-weight="900" letter-spacing="6" fill="#f3e8ff">ANALYST ADMIN</text>
-<text x="256" y="449" text-anchor="middle" font-family="Arial,sans-serif" font-size="19" font-weight="700" letter-spacing="5" fill="#67e8f9">CONTROL CENTER</text>
+<g fill="#f3e8ff" filter="url(#glow)"><circle cx="170" cy="170" r="9"/><circle cx="255" cy="201" r="9"/><circle cx="409" cy="96" r="10"/></g>
 </svg>
