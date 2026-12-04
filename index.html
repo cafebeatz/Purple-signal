@@ -308,9 +308,8 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
     <section id="broker-view" class="ps-card ps-broker-view" aria-label="Conexão com a corretora">
       <div class="ps-section-head"><div><span class="ps-kicker">CONTA E INTEGRAÇÃO</span><h2>Conexão com a corretora</h2><p>Gerencie a corretora, autenticação e saldo nesta aba separada do dashboard.</p></div><span class="ps-chip"><span id="broker-dot" class="dot"></span><span id="broker-status">Corretora desconectada</span></span></div>
       <section class="ps-card" id="device-control-panel">
-        <div class="ps-card-title"><i data-lucide="monitor-smartphone"></i><h2>Controle dos dispositivos</h2></div>
-        <p id="device-control-message" class="ps-help" aria-live="polite">Verificando qual aparelho está no controle…</p>
-        <button id="device-control-transfer" class="btn btn-secondary w-full hidden" type="button">Assumir controle neste aparelho</button>
+        <div class="ps-card-title"><i data-lucide="monitor-smartphone"></i><h2>Sessão compartilhada</h2></div>
+        <p id="device-control-message" class="ps-help" aria-live="polite">Os aparelhos desta mesma conta compartilham a corretora e o robô.</p>
       </section>
       <section class="ps-card" id="broker-panel">
         <div class="ps-card-title"><i data-lucide="plug-zap"></i><h2>Conexão da corretora</h2></div>
@@ -1167,33 +1166,13 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
 
   async function refreshDeviceControl(){
     const note=$('device-control-message');
-    const transfer=$('device-control-transfer');
     try {
-      let data=await api('/device-control/status');
-      if(!data.owner_device_id) data=await api('/device-control/claim',{method:'POST'});
-      const mine=!!data.is_controller;
-      note.textContent=mine
-        ? 'Este aparelho está no controle. Os outros dispositivos acompanham sem enviar comandos.'
-        : 'Outro aparelho está no controle. Este dispositivo pode acompanhar os dados; assuma o controle para operar por aqui.';
-      transfer.classList.toggle('hidden',mine);
-      transfer.disabled=false;
+      await api('/device-control/status');
+      note.textContent='Sessão compartilhada ativa: todos os aparelhos da mesma conta veem o mesmo saldo, scanner, sinais, ordens, histórico e controles do robô.';
     } catch(err) {
-      note.textContent='Controle dos dispositivos indisponível: '+err.message;
-      transfer.classList.add('hidden');
+      note.textContent='Não foi possível confirmar a sessão compartilhada: '+err.message;
     }
   }
-  $('device-control-transfer').addEventListener('click',async()=>{
-    const button=$('device-control-transfer');
-    button.disabled=true;
-    try {
-      await api('/device-control/transfer',{method:'POST'});
-      await refreshDeviceControl();
-      toast('Controle transferido para este aparelho.');
-    } catch(err) {
-      toast(err.message);
-      await refreshDeviceControl();
-    } finally { button.disabled=false; }
-  });
   async function refreshAll(){await refreshDeviceControl();await Promise.allSettled([refreshBroker(),refreshScan(),refreshHistory(),refreshArchive(),refreshMarketNews(),refreshPerformance()])}
   function startPolling(){
     if(!authenticated)return;
