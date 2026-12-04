@@ -832,6 +832,8 @@ def _signal_doc(
             "last_checked_candle_ts": int(best.get("candle_ts") or 0),
             "strategy_wait_at_signal": bool(best.get("pending_final_confirmation")),
         },
+        "entry_confirmed": bool(best.get("entry_confirmed")),
+        "signal_ready": bool(best.get("signal_ready")),
         "auto_trade": bool(state.get("auto_trade")),
         "trade_amount": None,
         "trade": None,
@@ -1351,10 +1353,17 @@ async def _process_delayed_entries(user_id: str, state: dict, session: BrokerSes
             target_close_ts = int(doc.get("candle_ts") or signal_ts) + TIMEFRAME_SECONDS.get(
                 doc.get("timeframe", "M1"), TIMEFRAME_SECONDS["M1"]
             )
+        # Sinais já confirmados pelo scanner foram calculados sobre candles fechados.
+        # Não devem esperar o fechamento de mais uma vela: isso fazia o robô perder
+        # a entrada e trocar continuamente de ativo. Só candidatos ainda pendentes
+        # aguardam o fechamento e passam pela reavaliação adicional.
+        preconfirmed = bool(doc.get("entry_confirmed"))
         auto_close_reached = bool(
-            state.get("auto_trade") and utc_now().timestamp() >= target_close_ts
+            state.get("auto_trade") and (
+                preconfirmed or utc_now().timestamp() >= target_close_ts
+            )
         )
-        if auto_close_reached:
+        if auto_close_reached and not preconfirmed:
             closed_candles = state.get("candles", {}).get(asset) or []
             target_candle_ts = target_close_ts - TIMEFRAME_SECONDS.get(
                 doc.get("timeframe", "M1"), TIMEFRAME_SECONDS["M1"]
@@ -1375,7 +1384,16 @@ async def _process_delayed_entries(user_id: str, state: dict, session: BrokerSes
                 continue
 
         # Reavalia a cada atualização do candle atual; não exige novo fechamento.
-        analysis = _analyze_with_confirmed_momentum_reversal(candles)
+        if preconfirmed:
+            # Reaproveita a confirmação técnica que autorizou a criação do sinal.
+            analysis = {
+                "ready": True,
+                "direction": str(doc.get("direction") or "NEUTRO").upper(),
+                "confidence": float(doc.get("confidence") or 0),
+                "indicators": dict(doc.get("indicators") or {}),
+            }
+        else:
+            analysis = _analyze_with_confirmed_momentum_reversal(candles)
         indicators = analysis.get("indicators") or {}
         final_status = str(indicators.get("final_entry_confirmation", "NO_CANDIDATE")).upper()
         final_passed = bool(indicators.get("final_entry_confirmation_passed"))
