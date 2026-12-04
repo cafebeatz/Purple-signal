@@ -680,6 +680,26 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
     </div>
   </section>
   <main id="dashboard" class="ps-app hidden">
+  <style>
+    #ps-prize-banner{position:relative;display:flex;align-items:center;gap:15px;margin:0 0 15px;padding:16px 19px;border:1px solid rgba(192,132,252,.55);border-radius:15px;overflow:hidden;background:radial-gradient(ellipse at 90% 50%,rgba(168,85,247,.24),transparent 38%),linear-gradient(105deg,rgba(43,17,75,.97),rgba(14,13,39,.97));box-shadow:0 8px 28px rgba(0,0,0,.28),0 0 22px rgba(168,85,247,.12)}
+    #ps-prize-banner:before{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(110deg,transparent 35%,rgba(255,255,255,.045),transparent 70%)}
+    #ps-prize-banner .ps-prize-icon{flex:0 0 43px;width:43px;height:43px;display:grid;place-items:center;border-radius:12px;background:rgba(192,132,252,.15);border:1px solid rgba(216,180,254,.38);color:#e9d5ff;font-size:23px}
+    #ps-prize-banner .ps-prize-copy{position:relative;min-width:0}
+    #ps-prize-banner .ps-prize-kicker{display:block;margin-bottom:4px;color:#d8b4fe;font-size:9px;font-weight:900;letter-spacing:.2em}
+    #ps-prize-banner h2{margin:0 0 4px;color:#fff;font-size:clamp(14px,2vw,18px);font-weight:950;letter-spacing:.035em}
+    #ps-prize-banner p{margin:0;color:#c4b5d6;font-size:11px;line-height:1.55}
+    #ps-prize-banner strong{color:#f5d0fe}
+    @media(max-width:560px){#ps-prize-banner{align-items:flex-start;padding:13px;gap:11px}#ps-prize-banner .ps-prize-icon{width:37px;height:37px;flex-basis:37px;font-size:20px}}
+  </style>
+  <section id="ps-prize-banner" role="status" aria-label="Campanha de premiação do Purple Signal">
+    <div class="ps-prize-icon" aria-hidden="true">🏆</div>
+    <div class="ps-prize-copy">
+      <span class="ps-prize-kicker">DESAFIO PURPLE SIGNAL</span>
+      <h2>OS 3 MELHORES DO RANKING SERÃO PREMIADOS</h2>
+      <p>Quem conquistar os <strong>maiores ganhos</strong> e ficar entre os três primeiros do ranking receberá premiações especiais. Acompanhe seu desempenho e dispute o TOP 3!</p>
+    </div>
+  </section>
+
   <header class="ps-topbar">
     <div class="ps-brand"><div class="ps-brand-mark ps-brand-brain" aria-label="Cérebro digital PURPLE SIGNAL"><i data-lucide="brain-circuit"></i></div><div><div class="ps-brand-name">PURPLE <span>SIGNAL</span></div><small>INTELLIGENCE TRADING SYSTEM</small></div></div>
     <div class="ps-top-status">
