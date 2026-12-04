@@ -4411,6 +4411,30 @@ async def serve_purple_bank():
     return FileResponse(html_file, media_type="text/html")
 
 
+@app.get("/manifest.json", include_in_schema=False)
+async def serve_pwa_manifest():
+    file_path = ROOT_DIR / "manifest.json"
+    if not file_path.is_file():
+        raise HTTPException(status_code=404, detail="Manifest do aplicativo não encontrado.")
+    return FileResponse(file_path, media_type="application/manifest+json", headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/service-worker.js", include_in_schema=False)
+async def serve_pwa_service_worker():
+    file_path = ROOT_DIR / "service-worker.js"
+    if not file_path.is_file():
+        raise HTTPException(status_code=404, detail="Service worker não encontrado.")
+    return FileResponse(file_path, media_type="application/javascript", headers={"Cache-Control": "no-cache", "Service-Worker-Allowed": "/"})
+
+
+@app.get("/purple-signal-icon.svg", include_in_schema=False)
+async def serve_pwa_icon():
+    file_path = ROOT_DIR / "purple-signal-icon.svg"
+    if not file_path.is_file():
+        raise HTTPException(status_code=404, detail="Ícone do aplicativo não encontrado.")
+    return FileResponse(file_path, media_type="image/svg+xml", headers={"Cache-Control": "public, max-age=86400"})
+
+
 @app.get("/", include_in_schema=False)
 async def serve_frontend():
     candidates = (
