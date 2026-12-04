@@ -3427,8 +3427,8 @@ def analyze_candles(candles: list[dict]) -> dict:
     fusion = _simultaneous_fusion(indicators)
     direction = fusion["direction"]
     indicators.update({
-        "strategy_version": "V18_RSI14_KDJ933_PRIMARY_EMA920100_CONFIRMATION",
-        "primary_strategy": "RSI14_KDJ933_PRIMARY_TRIGGER",
+        "strategy_version": "V19_KDJ_DIRECTION_RSI_DIRECTION_J_BAND_REVERSAL_EMA920100_CONFIRMATION",
+        "primary_strategy": "KDJ_DIRECTION_RSI_DIRECTION_J_REVERSAL",
         "fusion_model": "CONTINUOUS_NORMALIZED_MULTI_GROUP",
         "fusion_mode": "SIMULTANEOUS_NO_VOTING_NO_FIXED_GATE",
         "fusion_score": fusion["score"],
@@ -3445,7 +3445,7 @@ def analyze_candles(candles: list[dict]) -> dict:
         "rsi_kdj_primary_trigger_passed": bool(fusion["trigger_gate"].get("primary_rsi_kdj_aligned")),
         "rsi_kdj_primary_trigger_reason": fusion["trigger_gate"].get("reason"),
         "multi_strategy_fallback_used": False,
-        "entry_trigger_mode": fusion["trigger_gate"].get("trigger_mode", "RSI_KDJ_PRIMARY"),
+        "entry_trigger_mode": fusion["trigger_gate"].get("trigger_mode", "KDJ_RSI_DIRECTION"),
         # Campos antigos preservados para compatibilidade com a interface.
         "rsi_kdj_flow_gate": fusion["trigger_gate"],
         "rsi_kdj_flow_gate_passed": bool(fusion["trigger_gate"].get("passed")),
@@ -3460,7 +3460,7 @@ def analyze_candles(candles: list[dict]) -> dict:
         "candle_volume_affect_confidence": True,
         "entry_flow_fallback": "OHLC_ESTIMATED_WHEN_FEED_VOLUME_UNAVAILABLE",
         "entry_requires_rsi_j_alignment": True,
-        "trigger_precision_mode": "RSI_KDJ_PRIMARY_TRIGGER",
+        "trigger_precision_mode": "KDJ_DIRECTION_RSI_CONFIRMATION_J_REVERSAL",
         "trigger_precision_blocks_entry": False,
         "fusion_direction_before_trigger_gate": fusion["fusion_direction"],
         "fusion_confidence_is_probability": False,
