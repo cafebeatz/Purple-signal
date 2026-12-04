@@ -1,17 +1,24 @@
 {
-  "id": "/admin.html",
+  "id": "/admin",
   "name": "Purple Signal Administração",
   "short_name": "Purple Admin",
   "description": "Painel administrativo do Purple Signal",
   "lang": "pt-BR",
-  "start_url": "/admin.html",
+  "start_url": "/admin",
   "scope": "/",
   "display": "standalone",
-  "display_override": ["standalone", "minimal-ui"],
+  "display_override": [
+    "standalone",
+    "minimal-ui"
+  ],
   "orientation": "any",
   "background_color": "#090611",
   "theme_color": "#090611",
-  "categories": ["business", "productivity", "utilities"],
+  "categories": [
+    "business",
+    "productivity",
+    "utilities"
+  ],
   "icons": [
     {
       "src": "/purple-signal-icon.svg",
