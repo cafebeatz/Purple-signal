@@ -1437,6 +1437,8 @@ async def _process_delayed_entries(user_id: str, state: dict, session: BrokerSes
             await _execute_revaluation_order(
                 user_id, state, session, doc, review
             )
+            # No máximo uma tentativa de envio por ciclo do scanner.
+            break
 
 
 async def _prepare_manual_entries(user_id: str, state: dict, session: BrokerSession) -> None:
@@ -4064,13 +4066,17 @@ async def confirm_signal(signal_id: str, user=Depends(get_current_user)):
         manual_indicators.get("final_entry_confirmation", "NO_CANDIDATE")
     ).upper()
     manual_direction = str(pending_doc.get("direction") or "NEUTRO").upper()
+    try:
+        prepared_expiry_ts = parse_iso(pending_doc.get("expires_at")).timestamp()
+    except (TypeError, ValueError, AttributeError):
+        prepared_expiry_ts = 0.0
     if not (
         bool(pending_doc.get("entry_confirmed"))
         and manual_direction in {"CALL", "PUT"}
         and bool(manual_indicators.get("final_entry_confirmation_passed"))
         and _entry_status_approved(manual_status)
         and float(pending_doc.get("confidence") or 0) >= float(state.get("min_confidence") or 0)
-        and float(pending_doc.get("expires_at") and parse_iso(pending_doc["expires_at"]).timestamp() or 0) > utc_now().timestamp()
+        and prepared_expiry_ts > utc_now().timestamp()
     ):
         await db.signals.delete_one({
             "id": signal_id, "user_id": user_id,
