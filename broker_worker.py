@@ -54,6 +54,11 @@ def _open_assets(client, broker: str = "iqoption") -> tuple[list[str], dict[str,
     """Descobre ativos confirmados somente em Binary e Turbo."""
     modes: dict[str, set[str]] = {}
     rejected = 0
+    # get_candles() da iqoptionapi não usa o nome diretamente no WebSocket:
+    # ele consulta iqoptionapi.constants.ACTIVES[nome]. Como o catálogo é
+    # carregado via get_all_init_v2(), precisamos preencher esse mapa aqui.
+    import iqoptionapi.constants as OP_code
+
     data = client.get_all_init_v2() or {}
     # A IQ Option separa os ativos por modalidade dentro do payload init_v2.
     # Não inferimos Turbo a partir de Binary: lemos cada catálogo próprio.
@@ -70,7 +75,7 @@ def _open_assets(client, broker: str = "iqoption") -> tuple[list[str], dict[str,
             return 0
 
         added = 0
-        for _, active in iterable:
+        for active_key, active in iterable:
             if not isinstance(active, dict):
                 rejected += 1
                 continue
@@ -85,6 +90,21 @@ def _open_assets(client, broker: str = "iqoption") -> tuple[list[str], dict[str,
             if not candidate:
                 rejected += 1
                 continue
+            # A chave do catálogo é o active_id usado pelo endpoint de candles.
+            # O pacote espera esse ID em OP_code.ACTIVES[candidate].
+            try:
+                active_id = int(active_key)
+            except (TypeError, ValueError):
+                try:
+                    active_id = int(active.get("id"))
+                except (TypeError, ValueError):
+                    logger.warning(
+                        "Ativo ignorado: ID inválido no catálogo %s nome=%s chave=%r",
+                        mode_name, candidate, active_key,
+                    )
+                    rejected += 1
+                    continue
+            OP_code.ACTIVES[candidate] = active_id
             modes.setdefault(candidate, set()).add(mode_name)
             added += 1
         return added
