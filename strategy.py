@@ -3138,6 +3138,51 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     put_trigger = bool(rsi_put and (kdj_put or j_cross_down_into_band))
     candidate = "CALL" if call_trigger and not put_trigger else "PUT" if put_trigger and not call_trigger else "NEUTRO"
 
+    # Alerta de divergência RSI x posição do J: não operar contra o J sem
+    # força excepcional e convergente do mercado.
+    j_below_both = bool(j < k and j < d)
+    j_above_both = bool(j > k and j > d)
+    rsi_j_call_alert = bool(rsi_value > 51.0 and j_below_both)
+    rsi_j_put_alert = bool(rsi_value < 41.0 and j_above_both)
+
+    alert_market_flow = float(indicators.get("market_flow", 0.0) or 0.0)
+    alert_candle_flow = float(indicators.get("candle_flow", 0.0) or 0.0)
+    alert_flow = 0.60 * alert_market_flow + 0.40 * alert_candle_flow
+    alert_trend = str(indicators.get("trend_direction", "NEUTRO")).upper()
+    alert_buyer = float(indicators.get("buyer_strength_score", 0.0) or 0.0)
+    alert_seller = float(indicators.get("seller_strength_score", 0.0) or 0.0)
+    alert_volume_available = bool(indicators.get("flow_volume_available", False))
+    alert_volume_call = max(
+        float(indicators.get("market_volume_flow", 0.0) or 0.0),
+        float(indicators.get("candle_volume_flow", 0.0) or 0.0),
+    ) if alert_volume_available else max(alert_market_flow, alert_candle_flow)
+    alert_volume_put = max(
+        -float(indicators.get("market_volume_flow", 0.0) or 0.0),
+        -float(indicators.get("candle_volume_flow", 0.0) or 0.0),
+    ) if alert_volume_available else max(-alert_market_flow, -alert_candle_flow)
+
+    strong_force_call = bool(
+        rsi_direction == "UP" and alert_trend == "CALL"
+        and alert_flow >= 0.20 and alert_buyer >= 65
+        and alert_volume_call >= 0.15
+    )
+    strong_force_put = bool(
+        rsi_direction == "DOWN" and alert_trend == "PUT"
+        and alert_flow <= -0.20 and alert_seller >= 65
+        and alert_volume_put >= 0.15
+    )
+    rsi_j_call_allowed = bool(rsi_j_call_alert and strong_force_call)
+    rsi_j_put_allowed = bool(rsi_j_put_alert and strong_force_put)
+    rsi_j_alert_reason = None
+    if rsi_j_call_alert:
+        candidate = "CALL" if rsi_j_call_allowed else "NEUTRO"
+        if not rsi_j_call_allowed:
+            rsi_j_alert_reason = "ALERTA_RSI_ACIMA_51_J_ABAIXO_SEM_FORCA_COMPRADORA"
+    elif rsi_j_put_alert:
+        candidate = "PUT" if rsi_j_put_allowed else "NEUTRO"
+        if not rsi_j_put_allowed:
+            rsi_j_alert_reason = "ALERTA_RSI_ABAIXO_41_J_ACIMA_SEM_FORCA_VENDEDORA"
+
     # Exaustão RSI: nunca perseguir o impulso que levou ao extremo.
     # A vela mais recente do conjunto é a vela M1 já fechada; só libera
     # a operação contrária quando RSI + KDJ/J + essa vela confirmam retração.
@@ -3226,6 +3271,7 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     reason = (
         "BLOQUEADO_POR_FLUXO_E_TENDENCIA_FORTEMENTE_CONTRARIOS" if strong_opposition else
         protection_reason if protection_reason else
+        rsi_j_alert_reason if rsi_j_alert_reason else
         "AGUARDANDO_GATILHO_RSI_KDJ" if candidate == "NEUTRO" else
         "RSI_KDJ_REVERSAO_J_CONFIRMADA" if j_cross_up_into_band and direction == "CALL" or j_cross_down_into_band and direction == "PUT" else
         "RSI_KDJ_DIRECAO_CONFIRMADA"
@@ -3256,8 +3302,19 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         "rsi_kdj_call_trigger": call_trigger, "rsi_kdj_put_trigger": put_trigger,
         "j_reversal_confirmed": bool((j_cross_up_into_band and direction == "CALL") or (j_cross_down_into_band and direction == "PUT")),
         "j_cross_up_into_band": j_cross_up_into_band, "j_cross_down_into_band": j_cross_down_into_band,
-        "kdj_j_above_k_d": bool(j > k and j > d), "kdj_j_below_k_d": bool(j < k and j < d),
+        "kdj_j_above_k_d": bool(j_above_both), "kdj_j_below_k_d": bool(j_below_both),
         "kdj_j_between_k_d": bool(min(k, d) < j < max(k, d)),
+        "rsi_j_conflict_alert": bool(rsi_j_call_alert or rsi_j_put_alert),
+        "rsi_j_call_alert": rsi_j_call_alert, "rsi_j_put_alert": rsi_j_put_alert,
+        "rsi_j_call_allowed_by_strong_force": rsi_j_call_allowed,
+        "rsi_j_put_allowed_by_strong_force": rsi_j_put_allowed,
+        "strong_force_call": strong_force_call, "strong_force_put": strong_force_put,
+        "rsi_j_alert_reason": rsi_j_alert_reason,
+        "strong_force_requirements": {
+            "aligned_rsi_direction": True, "trend_alignment": True,
+            "directional_flow_min": 0.20, "buyer_or_seller_strength_min": 65,
+            "directional_volume_min": 0.15,
+        },
         "rsi": round(rsi_value, 2), "rsi_direction": rsi_direction,
         "kdj_k": round(k, 2), "kdj_d": round(d, 2), "kdj_j": round(j, 2),
         "signal_candle_direction": confirmation_candle,
