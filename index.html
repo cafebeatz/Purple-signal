@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>PURPLE SIGNAL — Central de Comando</title>
+  <title>PURPLE ANALYST — Central de Comando</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://unpkg.com/lucide@latest"></script>
   <style>
@@ -23,14 +23,14 @@
     input[type=range]{accent-color:#c084fc}
     @media(max-width:900px){.dashboard-grid{grid-template-columns:1fr!important}.header-wrap{align-items:flex-start;flex-direction:column}}
   
-    /* Purple Signal: imagem de fundo restrita à tela de login */
+    /* Purple Analyst: imagem de fundo restrita à tela de login */
     #auth-panel{position:relative;isolation:isolate;overflow:hidden;background:#090711}
     #auth-panel .login-wallpaper{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center;z-index:-2;opacity:.78}
     #auth-panel::after{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(135deg,rgba(8,5,18,.62),rgba(20,8,35,.48) 55%,rgba(5,5,12,.72))}
     #auth-panel>.panel{position:relative;z-index:1;background:rgba(12,10,22,.84);border:1px solid rgba(192,132,252,.35);box-shadow:0 18px 70px rgba(0,0,0,.48);backdrop-filter:blur(12px)}
 
 
-    /* PURPLE SIGNAL — identidade futurista / camada visual */
+    /* PURPLE ANALYST — identidade futurista / camada visual */
     :root{
       --bg:#070511;--panel:#100b20;--line:rgba(168,85,247,.28);
       --muted:#a99cbd;--cyan:#a855f7;--green:#43e6bd;--red:#fb7185;--gold:#f5c76b;
@@ -121,7 +121,7 @@
     }
 
   
-/* ===== PURPLE SIGNAL | CENTRAL DE INTELIGENCIA v2 ===== */
+/* ===== PURPLE ANALYST | CENTRAL DE INTELIGENCIA v2 ===== */
 :root{--ps-violet:#a855f7;--ps-cyan:#22d3ee;--ps-magenta:#e879f9}
 #dashboard{background:radial-gradient(ellipse at 50% -12%,rgba(91,33,182,.22),transparent 42%),radial-gradient(ellipse at 92% 28%,rgba(8,145,178,.10),transparent 32%),linear-gradient(145deg,#070812,#0b0c1b 52%,#080713)}
 .header-wrap{padding:14px 17px;border:1px solid rgba(168,85,247,.25);border-radius:18px;background:rgba(9,10,24,.82);backdrop-filter:blur(14px)}
@@ -159,7 +159,7 @@
 @media(max-width:560px){.command-identity{grid-template-columns:1fr;padding:18px!important}.sentinel-core{min-height:160px}.command-readouts{grid-template-columns:1fr!important}.command-copy h2{font-size:25px}}
 
   
-/* ===== PURPLE SIGNAL | MOTHERBOARD COMMAND DECK ===== */
+/* ===== PURPLE ANALYST | MOTHERBOARD COMMAND DECK ===== */
 :root{--ps-bg:#060611;--ps-panel:rgba(12,13,31,.91);--ps-line:rgba(130,93,255,.25);--ps-violet:#a855f7;--ps-cyan:#22d3ee;--ps-green:#43e6bd;--ps-red:#fb7185;--ps-muted:#9aa5c2}
 html{scroll-behavior:smooth}body{background:#050611!important;color:#e9e9ff;overflow-x:hidden}
 body:before{content:"";position:fixed;inset:0;z-index:-3;pointer-events:none;background:radial-gradient(ellipse at 50% 10%,rgba(101,43,180,.28),transparent 42%),radial-gradient(ellipse at 85% 55%,rgba(0,176,220,.12),transparent 38%),linear-gradient(135deg,#050511,#0b0a1d 48%,#050713)}
@@ -194,7 +194,7 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
     .ps-launch-unavailable>b{font-size:8px;letter-spacing:.08em;color:#f5c76b}
     @media(max-width:560px){.ps-launch-grid{grid-template-columns:1fr}.ps-launch-tile{padding:11px}}
 \n  
-    /* PURPLE SIGNAL — layout reorganizado em duas áreas */
+    /* PURPLE ANALYST — layout reorganizado em duas áreas */
     /* Mantém os painéis e seus IDs/eventos, reorganizando a apresentação em duas colunas */
     .ps-layout{grid-template-columns:58px repeat(2,minmax(0,1fr));gap:14px;align-items:start}
     .ps-left-column,.ps-center-column,.ps-right-column{display:contents}
@@ -224,7 +224,7 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
     }
 
   
-/* PURPLE SIGNAL — layout vertical e tela exclusiva de conexão */
+/* PURPLE ANALYST — layout vertical e tela exclusiva de conexão */
 .ps-layout{display:grid!important;grid-template-columns:minmax(0,1fr)!important;gap:12px!important;align-items:stretch!important}
 .ps-rail{position:relative!important;top:auto!important;min-height:0!important;width:100%;flex-direction:row!important;justify-content:flex-start!important;align-items:center!important;flex-wrap:wrap!important;padding:9px!important}
 .ps-rail-link{width:auto!important;min-width:40px;min-height:40px;padding:0 12px;display:inline-flex!important;align-items:center;justify-content:center;gap:8px}
@@ -268,7 +268,7 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
   <section id="auth-panel" class="min-h-screen flex items-center justify-center p-4">
     <div class="panel p-6 w-full max-w-md">
       <div class="text-xl font-black mb-1">PURPLE <span class="text-purple-300">SIGNAL</span></div>
-      <p class="muted text-sm mb-5">Entre na sua conta do Purple Signal.</p>
+      <p class="muted text-sm mb-5">Entre na sua conta do Purple Analyst.</p>
       <form id="auth-form" class="space-y-3">
         <div id="auth-name-wrap" class="hidden"><label class="text-xs muted">Nome</label><input id="auth-name" class="field mt-1" maxlength="80"></div>
         <div><label class="text-xs muted">E-mail</label><input id="auth-email" class="field mt-1" type="email" required autocomplete="username"></div>
@@ -286,7 +286,7 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
     <p style="color:#e9d5ff;margin:0">O robô está temporariamente desligado pelo administrador. As operações automáticas e novas entradas estão indisponíveis no momento.</p>
   </section>
   <header class="ps-topbar">
-    <div class="ps-brand"><div class="ps-brand-mark ps-brand-brain" aria-label="Cérebro digital PURPLE SIGNAL"><i data-lucide="brain-circuit"></i></div><div><div class="ps-brand-name">PURPLE <span>SIGNAL</span></div><small>INTELLIGENCE TRADING SYSTEM</small></div></div>
+    <div class="ps-brand"><div class="ps-brand-mark ps-brand-brain" aria-label="Cérebro digital PURPLE ANALYST"><i data-lucide="brain-circuit"></i></div><div><div class="ps-brand-name">PURPLE <span>SIGNAL</span></div><small>INTELLIGENCE TRADING SYSTEM</small></div></div>
     <div class="ps-top-status">
       <span class="ps-chip"><span id="api-dot" class="dot"></span><span id="api-status">API aguardando</span></span>
       <button id="logout" class="btn btn-secondary text-xs" type="button"><i data-lucide="log-out"></i> Sair</button>
@@ -366,13 +366,13 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
 
     <section class="ps-center-column" id="overview-panel">
       <section class="ps-hero ps-card">
-        <div class="ps-hero-copy"><span class="ps-kicker"><i></i> CENTRAL DE INTELIGÊNCIA</span><h1>Leitura de mercado.<br><em>Execução com disciplina.</em></h1><p>O Sentinela acompanha os sinais emitidos pela estratégia e a proteção da banca. Os dados exibidos vêm da API do Purple Signal.</p><small id="hero-meta" class="ps-help">Nenhum sinal confirmado</small></div>
+        <div class="ps-hero-copy"><span class="ps-kicker"><i></i> CENTRAL DE INTELIGÊNCIA</span><h1>Leitura de mercado.<br><em>Execução com disciplina.</em></h1><p>O Sentinela acompanha os sinais emitidos pela estratégia e a proteção da banca. Os dados exibidos vêm da API do Purple Analyst.</p><small id="hero-meta" class="ps-help">Nenhum sinal confirmado</small></div>
         <div class="ps-sentinel"><div class="ps-orbit ps-orbit-a"></div><div class="ps-orbit ps-orbit-b"></div><div class="ps-sentinel-symbol">◈</div><strong>SENTINELA <b>IA</b></strong><small>MONITORAMENTO ATIVO</small></div>
         <div class="ps-hero-readouts"><div><span>ATIVO EM FOCO</span><strong id="hero-asset">Aguardando scanner</strong></div><div><span>DIREÇÃO</span><strong id="hero-direction">—</strong></div><div><span>CONFIANÇA</span><strong id="hero-confidence">Confiança: —</strong></div></div>
       </section>
 
       <section class="ps-card ps-launchpad" id="signal-hub" aria-label="Acessos rápidos">
-        <div class="ps-section-head"><div><span class="ps-kicker">CENTRAL DE COMANDO</span><h2>Acessos rápidos</h2><p>Atalhos para as funções existentes do Purple Signal.</p></div><span class="ps-chip">PURPLE SIGNAL</span></div>
+        <div class="ps-section-head"><div><span class="ps-kicker">CENTRAL DE COMANDO</span><h2>Acessos rápidos</h2><p>Atalhos para as funções existentes do Purple Analyst.</p></div><span class="ps-chip">PURPLE ANALYST</span></div>
         <div class="ps-launch-grid">
           <a class="ps-launch-tile ps-launch-primary" href="#robot-panel"><span class="ps-launch-icon"><i data-lucide="radio-tower"></i></span><span><strong>Gerador de Entradas</strong><small>Configurar estratégia, confiança e iniciar o scanner.</small></span><b>›</b></a>
           <a class="ps-launch-tile" href="#robot-panel"><span class="ps-launch-icon"><i data-lucide="bot"></i></span><span><strong>AutoPilot</strong><small>Acessar modo automático, semiautomático e controles do robô.</small></span><b>›</b></a>
@@ -447,7 +447,7 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
             <div class="performance-metric"><span>RESULTADO DO MÊS</span><strong id="perf-this-month">R$ 0,00</strong><small>Mês calendário atual</small></div>
             <div class="performance-metric"><span>MELHOR DIA</span><strong id="perf-best-day">—</strong><small id="perf-best-day-note">Com base no histórico</small></div>
           </div>
-          <p id="performance-message" class="ps-help" aria-live="polite">O painel considera apenas operações do Purple Signal confirmadas e liquidadas pela corretora.</p>
+          <p id="performance-message" class="ps-help" aria-live="polite">O painel considera apenas operações do Purple Analyst confirmadas e liquidadas pela corretora.</p>
         </div>
       </section>
     </section>
@@ -1154,7 +1154,7 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
     const perDay=new Map();performanceItems.forEach(x=>{const k=perfDayKey(x.date);perDay.set(k,(perDay.get(k)||0)+x.profit)});const best=[...perDay.entries()].sort((a,b)=>b[1]-a[1])[0];$('perf-best-day').textContent=best?brl(best[1]):'—';$('perf-best-day-note').textContent=best?best[0].split('-').reverse().join('/'):'Sem operações liquidadas';
     const elapsed=Math.max(1,Math.ceil((now-month)/86400000)),remaining=Math.max(0,Math.ceil((nextMonth-now)/86400000)),projection=monthP/elapsed*(elapsed+remaining);$('perf-projection').textContent=brl(projection);$('perf-projection').style.color=projection>=0?'#43e6bd':'#fb7185';$('perf-projection-note').textContent='Ritmo médio de '+brl(monthP/elapsed)+' por dia corrido';
     perfGoal('day',todayP,Math.max(0,Number($('perf-goal-day').value)||0));perfGoal('week',weekP,Math.max(0,Number($('perf-goal-week').value)||0));perfGoal('month',monthP,Math.max(0,Number($('perf-goal-month').value)||0));
-    $('perf-period-label').textContent=performanceItems.length?performanceItems.length+' operações · até 500':'Sem operações';$('performance-message').textContent=performanceItems.length?'Dados recebidos do histórico de operações liquidadas do Purple Signal.':'Ainda não há operações liquidadas elegíveis no histórico. Quando houver, a curva e os indicadores serão preenchidos automaticamente.';drawPerformanceChart(performanceItems);
+    $('perf-period-label').textContent=performanceItems.length?performanceItems.length+' operações · até 500':'Sem operações';$('performance-message').textContent=performanceItems.length?'Dados recebidos do histórico de operações liquidadas do Purple Analyst.':'Ainda não há operações liquidadas elegíveis no histórico. Quando houver, a curva e os indicadores serão preenchidos automaticamente.';drawPerformanceChart(performanceItems);
   }
   async function refreshPerformance(){
     if(!authenticated)return;const account=$('performance-account')?.value||'';const params=new URLSearchParams({limit:'500'});if(account)params.set('account_type',account);
