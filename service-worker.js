@@ -1,5 +1,5 @@
 const CACHE_NAME = "purple-signal-shell-v1";
-const APP_SHELL = ["/", "/admin.html"];
+const APP_SHELL = ["/", "/admin"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -35,7 +35,7 @@ self.addEventListener("fetch", (event) => {
           }
           return response;
         })
-        .catch(async () => (await caches.match(request)) || (url.pathname === "/admin.html" ? Response.error() : (await caches.match("/")) || Response.error()))
+        .catch(async () => (await caches.match(request)) || (url.pathname === "/admin" ? Response.error() : (await caches.match("/")) || Response.error()))
     );
   }
 });
