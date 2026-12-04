@@ -3158,16 +3158,16 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     market_flow = float(indicators.get("market_flow", 0.0) or 0.0)
     candle_flow = float(indicators.get("candle_flow", 0.0) or 0.0)
     volume_available = bool(indicators.get("flow_volume_available", False))
-    volume_flow = (
-        max(float(indicators.get("market_volume_flow", 0.0) or 0.0),
-            float(indicators.get("candle_volume_flow", 0.0) or 0.0))
-        if volume_available else
-        max(abs(market_flow), abs(candle_flow)) * (
-            1.0 if (market_flow + candle_flow) >= 0 else -1.0
-        )
-    )
     directional_flow = sign * (0.60 * market_flow + 0.40 * candle_flow) if sign else 0.0
-    directional_volume = sign * volume_flow if sign else 0.0
+    if volume_available and sign:
+        directional_volume = max(
+            sign * float(indicators.get("market_volume_flow", 0.0) or 0.0),
+            sign * float(indicators.get("candle_volume_flow", 0.0) or 0.0),
+        )
+    elif sign:
+        directional_volume = max(sign * market_flow, sign * candle_flow)
+    else:
+        directional_volume = 0.0
 
     # Contexto contrário só veta quando fluxo e tendência discordam juntos do gatilho.
     opposing_flow = candidate in ("CALL", "PUT") and directional_flow <= -0.18
@@ -3241,6 +3241,10 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         "structure_confirmation": structure_confirmed, "ema_confirmation": ema_confirmed,
         "ema_role": "ADDITIONAL_CONFIRMATION_NOT_TRIGGER",
         "confirmations_count": confirmations, "confirmations": evidence,
+        "rsi_kdj_confirmation": bool(call_trigger or put_trigger),
+        "trend_direction": trend_direction, "flow_direction": flow_direction,
+        "directional_scores": {"CALL": 4.0 if direction == "CALL" else 0.0, "PUT": 4.0 if direction == "PUT" else 0.0},
+        "directional_confirmations": {"CALL": confirmations if direction == "CALL" else 0, "PUT": confirmations if direction == "PUT" else 0},
         "strong_opposing_context": strong_opposition,
         "reason": reason, "fallback_used": False,
         "minimum_score": 0, "minimum_confirmations": 0,
