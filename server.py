@@ -4395,25 +4395,88 @@ async def purple_bank_candles(
 async def admin_evolution(user=Depends(get_current_user)):
     if not _member_admin(user):
         raise HTTPException(status_code=403, detail="Admin only.")
-    docs = await db.signals.find({"result": {"$in": ["WIN", "LOSS", "EMPATE"]}}, {"_id": 0, "result": 1, "asset": 1, "ts": 1, "settled_at": 1}).sort("ts", ASCENDING).to_list(10000)
-    days, assets = {}, {}
-    wins = losses = ties = 0
-    for item in docs:
-        result = str(item.get("result") or "").upper()
-        key = "wins" if result == "WIN" else "losses" if result == "LOSS" else "ties"
-        if key == "wins": wins += 1
-        elif key == "losses": losses += 1
-        else: ties += 1
-        day = str(item.get("settled_at") or item.get("ts") or "")[:10] or "Unknown"
-        days.setdefault(day, {"date": day, "wins": 0, "losses": 0, "ties": 0})[key] += 1
-        asset = str(item.get("asset") or "Unknown")
-        assets.setdefault(asset, {"asset": asset, "wins": 0, "losses": 0, "ties": 0})[key] += 1
-    for item in assets.values():
-        n = item["wins"] + item["losses"]
-        item["winrate"] = round(item["wins"] * 100 / n, 1) if n else None
-    notes = await db.strategy_evolution_notes.find({}, {"_id": 0}).sort("created_at", DESCENDING).to_list(100)
-    n = wins + losses
-    return {"totals": {"signals": len(docs), "wins": wins, "losses": losses, "ties": ties, "winrate": round(wins * 100 / n, 1) if n else None}, "timeline": [days[k] for k in sorted(days)], "assets": sorted(assets.values(), key=lambda x: (x["winrate"] is None, -(x["winrate"] or 0))), "notes": notes}
+
+    # Visão coletiva: somente operações efetivamente liquidadas, com ordem
+    # identificável. O par corretora + order_id evita duplicar registros.
+    query = {
+        "trade.order_id": {"$nin": [None, ""]},
+        "trade.status": "FECHADA",
+        "trade.profit": {"$ne": None},
+        "settled_at": {"$ne": None},
+        "result": {"$in": ["WIN", "LOSS", "EMPATE"]},
+    }
+    projection = {
+        "_id": 0, "id": 1, "user_id": 1, "result": 1, "asset": 1,
+        "broker": 1, "account_type": 1, "simulated": 1,
+        "trade.order_id": 1, "settled_at": 1,
+    }
+    cursor = db.signals.find(query, projection).sort("settled_at", ASCENDING)
+    docs = await cursor.to_list(50000)
+
+    unique = {}
+    for doc in docs:
+        trade = doc.get("trade") or {}
+        order_id = str(trade.get("order_id") or "").strip()
+        broker = str(doc.get("broker") or "unknown").lower()
+        if not order_id:
+            continue
+        unique.setdefault((broker, order_id), doc)
+
+    def blank():
+        return {"signals": 0, "wins": 0, "losses": 0, "ties": 0}
+
+    def add(bucket, result):
+        bucket["signals"] += 1
+        if result == "WIN":
+            bucket["wins"] += 1
+        elif result == "LOSS":
+            bucket["losses"] += 1
+        else:
+            bucket["ties"] += 1
+
+    totals = blank()
+    by_account, by_broker, days, assets = {}, {}, {}, {}
+    user_ids = set()
+    for doc in unique.values():
+        result = str(doc.get("result") or "").upper()
+        account = str(doc.get("account_type") or "unknown").lower()
+        broker = str(doc.get("broker") or "unknown").lower()
+        asset = str(doc.get("asset") or "Unknown")
+        user_id = str(doc.get("user_id") or "")
+        if user_id:
+            user_ids.add(user_id)
+
+        add(totals, result)
+        add(by_account.setdefault(account, blank()), result)
+        add(by_broker.setdefault(broker, blank()), result)
+        add(assets.setdefault(asset, {"asset": asset, **blank()}), result)
+
+        settled = doc.get("settled_at")
+        day = str(settled.isoformat() if hasattr(settled, "isoformat") else settled or "")[:10] or "Unknown"
+        add(days.setdefault(day, {"date": day, **blank()}), result)
+
+    def with_rate(bucket):
+        decided = bucket["wins"] + bucket["losses"]
+        return {**bucket, "winrate": round(bucket["wins"] * 100 / decided, 1) if decided else None}
+
+    totals = with_rate(totals)
+    return {
+        "totals": totals,
+        "unique_accounts": len(user_ids),
+        "by_account_type": {key: with_rate(value) for key, value in sorted(by_account.items())},
+        "by_broker": [{"broker": key, **with_rate(value)} for key, value in sorted(by_broker.items())],
+        "timeline": [with_rate(days[key]) for key in sorted(days)],
+        "assets": sorted(
+            [with_rate(item) for item in assets.values()],
+            key=lambda x: (x["winrate"] is None, -(x["winrate"] or 0)),
+        ),
+        "notes": await db.strategy_evolution_notes.find(
+            {}, {"_id": 0}
+        ).sort("created_at", DESCENDING).to_list(100),
+        "scope": "all_users",
+        "deduplication": "broker+order_id",
+        "excludes": ["unsettled", "simulated_without_closed_order", "manual_or_unidentified_orders"],
+    }
 
 @api.post("/admin/evolution/notes")
 async def admin_evolution_note(payload: dict, user=Depends(get_current_user)):
