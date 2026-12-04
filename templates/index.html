@@ -7,11 +7,11 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="apple-mobile-web-app-title" content="Purple Analyst">
+  <meta name="apple-mobile-web-app-title" content="Purple Signal">
   <link rel="manifest" href="/manifest.json">
   <link rel="icon" type="image/svg+xml" href="/purple-signal-icon.svg">
   <link rel="apple-touch-icon" href="/purple-signal-icon.svg">
-  <title>PURPLE ANALYST — Central de Comando</title>
+  <title>PURPLE SIGNAL — Central de Comando</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://unpkg.com/lucide@latest"></script>
   <style>
@@ -517,6 +517,22 @@ body:after{opacity:.18;background-image:linear-gradient(90deg,transparent 0 47px
 @media(max-width:1050px){.ps-robot-room{height:600px!important;min-height:600px!important}.ps-robot{transform:translate(-50%,-50%) scale(.84)!important}}
 @media(max-width:700px){.ps-robot-room{height:520px!important;min-height:520px!important}.ps-robot{transform:translate(-50%,-50%) scale(.68)!important}.ps-command-table{width:150px!important;height:118px!important}.ps-table-core{width:43px!important;height:43px!important}.ps-room-topline,.ps-room-footer{font-size:8px!important}}
 
+
+/* Market-signal identity: chart bars + rising price line, purple-only wordmark */
+.ps-brand-mark.ps-brand-market{width:48px!important;height:48px!important;border-radius:14px!important;display:grid!important;place-items:center!important;background:linear-gradient(145deg,#3b126b,#160a2d 72%)!important;border:1px solid #b56cff!important;box-shadow:0 0 24px #9333ea55,inset 0 0 16px #c084fc22!important;color:#e9d5ff!important}
+.ps-brand-mark.ps-brand-market svg{width:31px;height:31px;fill:none;stroke:currentColor;stroke-width:2.7;stroke-linecap:round;stroke-linejoin:round;filter:drop-shadow(0 0 5px #c084fc)}
+.ps-brand-name{display:flex;align-items:baseline;gap:7px;font-size:21px!important;font-weight:950!important;letter-spacing:.19em!important;line-height:1.1;text-shadow:0 0 18px #9333ea55}
+.ps-brand-name b{color:#f5eaff;font-weight:950}
+.ps-brand-name span{color:#c084fc!important;text-shadow:0 0 16px #a855f788!important}
+.ps-brand small{color:#b99add!important;letter-spacing:.24em!important;font-size:8px!important}
+.ps-login-brand{display:flex;align-items:center;gap:12px;margin-bottom:10px}
+.ps-login-mark{width:46px;height:46px;display:grid;place-items:center;border-radius:13px;background:linear-gradient(145deg,#3b126b,#160a2d);border:1px solid #b56cff;box-shadow:0 0 20px #9333ea55}
+.ps-login-mark svg{width:29px;height:29px;fill:none;stroke:#e9d5ff;stroke-width:2.7;stroke-linecap:round;stroke-linejoin:round}
+.ps-login-wordmark{display:flex;flex-direction:column;gap:1px;letter-spacing:.2em;line-height:1}
+.ps-login-wordmark b{font-size:13px;color:#f5eaff}
+.ps-login-wordmark strong{font-size:20px;color:#c084fc;text-shadow:0 0 14px #9333ea88}
+@media(max-width:560px){.ps-brand-name{font-size:18px!important}.ps-brand-mark.ps-brand-market{width:43px!important;height:43px!important}}
+
 </style>
 <style>
 /* PURPLE ANALYST — painel completo com navegação lateral e três áreas operacionais */
@@ -667,8 +683,8 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
 <body>
   <section id="auth-panel" class="min-h-screen flex items-center justify-center p-4">
     <div class="panel p-6 w-full max-w-md">
-      <div class="text-xl font-black mb-1">PURPLE <span class="text-purple-300">SIGNAL</span></div>
-      <p class="muted text-sm mb-5">Entre na sua conta do Purple Analyst.</p>
+      <div class="ps-login-brand"><span class="ps-login-mark" aria-hidden="true"><svg viewBox="0 0 48 48"><path d="M5 36V25h7v11M17 36V16h7v20M29 36V9h7v27" /><path d="m5 19 11-7 9 4 15-11" /></svg></span><span class="ps-login-wordmark"><b>PURPLE</b><strong>SIGNAL</strong></span></div>
+      <p class="muted text-sm mb-5">Entre na sua conta do Purple Signal.</p>
       <form id="auth-form" class="space-y-3">
         <div id="auth-name-wrap" class="hidden"><label class="text-xs muted">Nome</label><input id="auth-name" class="field mt-1" maxlength="80"></div>
         <div><label class="text-xs muted">E-mail</label><input id="auth-email" class="field mt-1" type="email" required autocomplete="username"></div>
@@ -719,7 +735,7 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
   </div>
 
   <header class="ps-topbar">
-    <div class="ps-brand"><div class="ps-brand-mark ps-brand-brain" aria-label="Cérebro digital PURPLE ANALYST"><i data-lucide="brain-circuit"></i></div><div><div class="ps-brand-name">PURPLE <span>SIGNAL</span></div><small>INTELLIGENCE TRADING SYSTEM</small></div></div>
+    <div class="ps-brand"><div class="ps-brand-mark ps-brand-market" role="img" aria-label="Sinal de mercado"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M7 39V27h6v12M20 39V17h6v22M33 39V8h6v31" /><path d="m6 20 11-8 9 4L42 5" /><path d="M35 5h7v7" /></svg></div><div><div class="ps-brand-name"><b>PURPLE</b><span>SIGNAL</span></div><small>MARKET SIGNAL INTELLIGENCE</small></div></div>
     <div class="ps-top-status">
       <span class="ps-chip"><span id="api-dot" class="dot"></span><span id="api-status">API aguardando</span></span>
       <button id="logout" class="btn btn-secondary text-xs" type="button"><i data-lucide="log-out"></i> Sair</button>
