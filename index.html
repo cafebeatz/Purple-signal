@@ -1189,7 +1189,7 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
   function startPolling(){
     if(!authenticated)return;
     stopPolling();
-    pollTimers=[setInterval(updateCandleCountdown,1000),setInterval(refreshScan,3000),setInterval(refreshHistory,1000),setInterval(refreshBroker,15000),setInterval(refreshPerformance,30000),setInterval(()=>{if(selectedAsset)refreshChart()},7000)];
+    pollTimers=[setInterval(updateCandleCountdown,1000),setInterval(refreshScan,3000),setInterval(refreshHistory,1000),setInterval(refreshBroker,15000),setInterval(refreshDeviceControl,5000),setInterval(refreshPerformance,30000),setInterval(()=>{if(selectedAsset)refreshChart()},7000)];
   }
   function stopPolling(){pollTimers.forEach(clearInterval);pollTimers=[]}
   updateRobotUI();
