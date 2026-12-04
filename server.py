@@ -4391,6 +4391,44 @@ async def purple_bank_candles(
 # Servir o HTML
 # ---------------------------------------------------------------------------
 
+@api.get("/admin/evolution")
+async def admin_evolution(user=Depends(get_current_user)):
+    if not _member_admin(user):
+        raise HTTPException(status_code=403, detail="Admin only.")
+    docs = await db.signals.find({"result": {"$in": ["WIN", "LOSS", "EMPATE"]}}, {"_id": 0, "result": 1, "asset": 1, "ts": 1, "settled_at": 1}).sort("ts", ASCENDING).to_list(10000)
+    days, assets = {}, {}
+    wins = losses = ties = 0
+    for item in docs:
+        result = str(item.get("result") or "").upper()
+        key = "wins" if result == "WIN" else "losses" if result == "LOSS" else "ties"
+        if key == "wins": wins += 1
+        elif key == "losses": losses += 1
+        else: ties += 1
+        day = str(item.get("settled_at") or item.get("ts") or "")[:10] or "Unknown"
+        days.setdefault(day, {"date": day, "wins": 0, "losses": 0, "ties": 0})[key] += 1
+        asset = str(item.get("asset") or "Unknown")
+        assets.setdefault(asset, {"asset": asset, "wins": 0, "losses": 0, "ties": 0})[key] += 1
+    for item in assets.values():
+        n = item["wins"] + item["losses"]
+        item["winrate"] = round(item["wins"] * 100 / n, 1) if n else None
+    notes = await db.strategy_evolution_notes.find({}, {"_id": 0}).sort("created_at", DESCENDING).to_list(100)
+    n = wins + losses
+    return {"totals": {"signals": len(docs), "wins": wins, "losses": losses, "ties": ties, "winrate": round(wins * 100 / n, 1) if n else None}, "timeline": [days[k] for k in sorted(days)], "assets": sorted(assets.values(), key=lambda x: (x["winrate"] is None, -(x["winrate"] or 0))), "notes": notes}
+
+@api.post("/admin/evolution/notes")
+async def admin_evolution_note(payload: dict, user=Depends(get_current_user)):
+    if not _member_admin(user):
+        raise HTTPException(status_code=403, detail="Admin only.")
+    title = str(payload.get("title") or "").strip()[:120]
+    description = str(payload.get("description") or "").strip()[:2000]
+    version = str(payload.get("version") or "").strip()[:80] or "Unspecified"
+    if len(title) < 3 or len(description) < 5:
+        raise HTTPException(status_code=422, detail="Title and note are required.")
+    note = {"id": str(uuid.uuid4()), "title": title, "description": description, "version": version, "created_at": iso_now(), "created_by": str(user.get("email") or user.get("id") or "admin")}
+    await db.strategy_evolution_notes.insert_one(note)
+    note.pop("_id", None)
+    return {"ok": True, "note": note}
+
 app.include_router(api)
 
 
