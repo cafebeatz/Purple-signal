@@ -1350,15 +1350,14 @@ async def _process_delayed_entries(user_id: str, state: dict, session: BrokerSes
             target_close_ts = int(doc.get("candle_ts") or signal_ts) + TIMEFRAME_SECONDS.get(
                 doc.get("timeframe", "M1"), TIMEFRAME_SECONDS["M1"]
             )
-        # Sinais já confirmados pelo scanner foram calculados sobre candles fechados.
-        # Não devem esperar o fechamento de mais uma vela: isso fazia o robô perder
-        # a entrada e trocar continuamente de ativo. Só candidatos ainda pendentes
-        # aguardam o fechamento e passam pela reavaliação adicional.
+        # Todo sinal automático aguarda somente o fechamento da vela atual
+        # associada ao sinal. Depois desse fechamento, sinais já confirmados
+        # reutilizam a aprovação original, sem reavaliar indicadores ou esperar
+        # uma vela adicional.
         preconfirmed = bool(doc.get("entry_confirmed"))
         auto_close_reached = bool(
-            state.get("auto_trade") and (
-                preconfirmed or utc_now().timestamp() >= target_close_ts
-            )
+            state.get("auto_trade")
+            and utc_now().timestamp() >= target_close_ts
         )
         if auto_close_reached and not preconfirmed:
             closed_candles = state.get("candles", {}).get(asset) or []
