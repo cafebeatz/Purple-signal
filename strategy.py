@@ -2640,7 +2640,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         "ema20": round(ma20_value, 6),
         "ema100": round(ma100_value, 6),
         "ema_confirmation": ema_direction,
-        "ema_confirmation_role": "CONFIRMATION_ONLY_NO_TRIGGER",
+        "ema_confirmation_role": "ADDITIONAL_CONFIRMATION_NOT_TRIGGER",
         "ema_confirmation_passed": bool(
             ma_bull if candidate_direction == "CALL"
             else ma_bear if candidate_direction == "PUT"
@@ -3434,7 +3434,7 @@ def analyze_candles(candles: list[dict]) -> dict:
     direction = fusion["direction"]
     indicators.update({
         "strategy_version": "V19_KDJ_DIRECTION_RSI_DIRECTION_J_BAND_REVERSAL_EMA920100_CONFIRMATION",
-        "primary_strategy": "KDJ_DIRECTION_RSI_DIRECTION_J_REVERSAL",
+        "primary_strategy": "PRICE_ACTION_PRIMARY_KDJ_RSI_CONFIRMATION_J_REVERSAL",
         "fusion_model": "CONTINUOUS_NORMALIZED_MULTI_GROUP",
         "fusion_mode": "SIMULTANEOUS_NO_VOTING_NO_FIXED_GATE",
         "fusion_score": fusion["score"],
@@ -3456,7 +3456,7 @@ def analyze_candles(candles: list[dict]) -> dict:
         "rsi_kdj_flow_gate": fusion["trigger_gate"],
         "rsi_kdj_flow_gate_passed": bool(fusion["trigger_gate"].get("passed")),
         "rsi_kdj_flow_gate_reason": fusion["trigger_gate"].get("reason"),
-        "entry_requires_rsi_direction_confirmation": True,
+        "entry_requires_rsi_direction_confirmation": True,\n        "entry_requires_price_action_primary_trigger": True,\n        "entry_requires_kdj_direction_confirmation": True,
         "entry_requires_kdj_j_position": True,
         "entry_requires_candle_strength": False,
         "entry_requires_directional_volume": False,
@@ -3466,7 +3466,7 @@ def analyze_candles(candles: list[dict]) -> dict:
         "candle_volume_affect_confidence": True,
         "entry_flow_fallback": "OHLC_ESTIMATED_WHEN_FEED_VOLUME_UNAVAILABLE",
         "entry_requires_rsi_j_alignment": True,
-        "trigger_precision_mode": "KDJ_DIRECTION_RSI_CONFIRMATION_J_REVERSAL",
+        "trigger_precision_mode": "PRICE_ACTION_PRIMARY_KDJ_RSI_CONFIRMATION_J_REVERSAL",
         "trigger_precision_blocks_entry": False,
         "fusion_direction_before_trigger_gate": fusion["fusion_direction"],
         "fusion_confidence_is_probability": False,
