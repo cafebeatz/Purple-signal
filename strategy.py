@@ -1060,6 +1060,7 @@ def _analyze_candles_v5_legacy(candles: list[dict]) -> dict:
         "ema_slope_atr": round(ema_slope_atr, 3),
         "ema9": round(ma9_value, 6),
         "ema20": round(ma20_value, 6),
+        "ema50": round(ma50_value, 6),
         "ema100": round(ma100_value, 6),
         "ema_confirmation": ema_direction,
         "ema100_direction": ema100_direction,
