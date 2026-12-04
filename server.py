@@ -773,14 +773,17 @@ def _signal_doc(
     now = utc_now()
     tf_seconds = TIMEFRAME_SECONDS[tf]
     candle_close_ts = int(best.get("candle_close_at") or (now.timestamp() + tf_seconds))
-    # Semiautomático: libera a pré-validação nos 20 segundos finais da vela.
-    # Automático: reavalia durante a formação, mas só autoriza após o fechamento.
-    prepare_ts = (
-        max(now.timestamp(), candle_close_ts - 20)
-        if not state.get("auto_trade") else now.timestamp()
-    )
+    # O scanner só gera candidatos a partir de candles FECHADOS.
+    # Portanto, a confirmação já aconteceu: não se deve esperar o fechamento
+    # do candle seguinte, o que atrasava a compra em um minuto e gerava
+    # recusas "Time for purchasing options is over".
+    prepare_ts = now.timestamp()
     candle_close_iso = datetime.fromtimestamp(candle_close_ts, timezone.utc).isoformat()
-    expires_ts = candle_close_ts + tf_seconds if state.get("auto_trade") else candle_close_ts
+    # Automático mantém uma janela operacional M1; semiautomático dá 30s
+    # para o operador confirmar o sinal já preparado.
+    expires_ts = max(now.timestamp(), candle_close_ts) + (
+        tf_seconds if state.get("auto_trade") else 30
+    )
     expires_iso = datetime.fromtimestamp(expires_ts, timezone.utc).isoformat()
     prepare_iso = datetime.fromtimestamp(prepare_ts, timezone.utc).isoformat()
     return {
@@ -1447,7 +1450,7 @@ async def _process_delayed_entries(user_id: str, state: dict, session: BrokerSes
 
 
 async def _prepare_manual_entries(user_id: str, state: dict, session: BrokerSession) -> None:
-    """Pré-valida sinais semiautomáticos a partir de T-20s, sem enviar a ordem."""
+    """Prepara imediatamente sinais semiautomáticos já confirmados em candle fechado."""
     waiting = await db.signals.find(
         {
             "user_id": user_id,
@@ -1498,11 +1501,11 @@ async def _prepare_manual_entries(user_id: str, state: dict, session: BrokerSess
 
         preparation = {
             "status": status,
-            "seconds_before_close": 20,
+            "seconds_before_close": 0,
             "prepared_at": iso_now() if ready else None,
             "last_checked_at": iso_now(),
             "reason": (
-                "Análise do scanner reaproveitada; validações operacionais concluídas, aguardando autorização do operador."
+                "Candle fechado já confirmado; análise reaproveitada e entrada pronta para autorização do operador."
                 if ready else
                 "Aguardando confirmação técnica já registrada ou liberação operacional."
             ),
@@ -2204,10 +2207,13 @@ async def _scan_loop(user_id: str) -> None:
                             signal_candle_ts = int(closed[-1].get("ts", 0))
                             live_for_asset = state.get("live_candles", {}).get(asset) or []
                             active_candle_ts = int((live_for_asset[-1] if live_for_asset else {}).get("ts", 0) or 0)
+                            # O candle analisado é o último FECHADO.
+                            # Seu fechamento coincide com a abertura do candle ativo;
+                            # usar active_candle_ts + 60 aguardava uma vela extra.
                             candle_close_ts = (
-                                active_candle_ts + tf_seconds
-                                if active_candle_ts > 0
-                                else (int(utc_now().timestamp() // tf_seconds) + 1) * tf_seconds
+                                signal_candle_ts + tf_seconds
+                                if signal_candle_ts > 0
+                                else int(utc_now().timestamp())
                             )
                             direction = str(analysis.get("direction", "NEUTRO")).upper()
                             is_ready = bool(analysis.get("ready"))
