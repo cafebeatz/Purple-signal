@@ -1,4 +1,4 @@
-const CACHE_NAME = "purple-signal-shell-v2";
+const CACHE_NAME = "purple-signal-shell-v3";
 const APP_SHELL = ["/", "/admin", "/manifest.json", "/admin-manifest.json", "/purple-signal-icon.svg", "/purple-admin-icon.svg"];
 
 self.addEventListener("install", (event) => {
