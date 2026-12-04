@@ -7,11 +7,11 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="apple-mobile-web-app-title" content="Purple Signal">
+  <meta name="apple-mobile-web-app-title" content="Purple Analyst">
   <link rel="manifest" href="/manifest.json">
   <link rel="icon" type="image/svg+xml" href="/purple-signal-icon.svg">
   <link rel="apple-touch-icon" href="/purple-signal-icon.svg">
-  <title>PURPLE SIGNAL — Central de Comando</title>
+  <title>PURPLE ANALYST — Central de Comando</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://unpkg.com/lucide@latest"></script>
   <style>
@@ -31,14 +31,14 @@
     input[type=range]{accent-color:#c084fc}
     @media(max-width:900px){.dashboard-grid{grid-template-columns:1fr!important}.header-wrap{align-items:flex-start;flex-direction:column}}
   
-    /* Purple Signal: imagem de fundo restrita à tela de login */
+    /* Purple Analyst: imagem de fundo restrita à tela de login */
     #auth-panel{position:relative;isolation:isolate;overflow:hidden;background:#090711}
     #auth-panel .login-wallpaper{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center;z-index:-2;opacity:.78}
     #auth-panel::after{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(135deg,rgba(8,5,18,.62),rgba(20,8,35,.48) 55%,rgba(5,5,12,.72))}
     #auth-panel>.panel{position:relative;z-index:1;background:rgba(12,10,22,.84);border:1px solid rgba(192,132,252,.35);box-shadow:0 18px 70px rgba(0,0,0,.48);backdrop-filter:blur(12px)}
 
 
-    /* PURPLE SIGNAL — identidade futurista / camada visual */
+    /* PURPLE ANALYST — identidade futurista / camada visual */
     :root{
       --bg:#070511;--panel:#100b20;--line:rgba(168,85,247,.28);
       --muted:#a99cbd;--cyan:#a855f7;--green:#43e6bd;--red:#fb7185;--gold:#f5c76b;
@@ -130,7 +130,7 @@
 
   
 .ps-market-warning{display:flex;align-items:center;gap:10px;margin:10px 0;padding:11px 13px;border:1px solid rgba(251,191,36,.42);border-left:4px solid #fbbf24;border-radius:9px;background:linear-gradient(100deg,rgba(120,75,8,.22),rgba(30,22,12,.45));color:#fde68a;font-size:11px;font-weight:800;line-height:1.45}.ps-market-warning strong{color:#fff1b8}.ps-market-warning .warning-icon{flex:0 0 auto;font-size:16px}.ps-market-warning.is-no-signal{border-color:rgba(251,113,133,.48);border-left-color:#fb7185;background:linear-gradient(100deg,rgba(127,29,29,.24),rgba(30,12,20,.48));color:#fecdd3}
-/* ===== PURPLE SIGNAL | CENTRAL DE INTELIGENCIA v2 ===== */
+/* ===== PURPLE ANALYST | CENTRAL DE INTELIGENCIA v2 ===== */
 :root{--ps-violet:#a855f7;--ps-cyan:#22d3ee;--ps-magenta:#e879f9}
 #dashboard{background:radial-gradient(ellipse at 50% -12%,rgba(91,33,182,.22),transparent 42%),radial-gradient(ellipse at 92% 28%,rgba(8,145,178,.10),transparent 32%),linear-gradient(145deg,#070812,#0b0c1b 52%,#080713)}
 .header-wrap{padding:14px 17px;border:1px solid rgba(168,85,247,.25);border-radius:18px;background:rgba(9,10,24,.82);backdrop-filter:blur(14px)}
@@ -168,7 +168,7 @@
 @media(max-width:560px){.command-identity{grid-template-columns:1fr;padding:18px!important}.sentinel-core{min-height:160px}.command-readouts{grid-template-columns:1fr!important}.command-copy h2{font-size:25px}}
 
   
-/* ===== PURPLE SIGNAL | MOTHERBOARD COMMAND DECK ===== */
+/* ===== PURPLE ANALYST | MOTHERBOARD COMMAND DECK ===== */
 :root{--ps-bg:#060611;--ps-panel:rgba(12,13,31,.91);--ps-line:rgba(130,93,255,.25);--ps-violet:#a855f7;--ps-cyan:#22d3ee;--ps-green:#43e6bd;--ps-red:#fb7185;--ps-muted:#9aa5c2}
 html{scroll-behavior:smooth}body{background:#050611!important;color:#e9e9ff;overflow-x:hidden}
 body:before{content:"";position:fixed;inset:0;z-index:-3;pointer-events:none;background:radial-gradient(ellipse at 50% 10%,rgba(101,43,180,.28),transparent 42%),radial-gradient(ellipse at 85% 55%,rgba(0,176,220,.12),transparent 38%),linear-gradient(135deg,#050511,#0b0a1d 48%,#050713)}
@@ -186,7 +186,7 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
       .ps-news-item{padding:11px;margin:8px 0;border:1px solid rgba(139,92,246,.2);border-radius:10px;background:rgba(4,8,20,.55)}
     .ps-news-item strong{display:block;color:#e9ddff;font-size:12px}.ps-news-item p{margin-top:5px;color:#aeb8d1;font-size:11px}.ps-news-item small{display:block;margin-top:7px;color:#67e8f9;font-size:9px}.ps-chip-error{border-color:rgba(251,191,36,.45)!important;color:#fcd34d!important}
 
-    /* PURPLE SIGNAL — layout reorganizado em duas áreas */
+    /* PURPLE ANALYST — layout reorganizado em duas áreas */
     /* Mantém os painéis e seus IDs/eventos, reorganizando a apresentação em duas colunas */
     .ps-layout{grid-template-columns:58px repeat(2,minmax(0,1fr));gap:14px;align-items:start}
     .ps-left-column,.ps-center-column,.ps-right-column{display:contents}
@@ -216,7 +216,7 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
     }
 
   
-/* PURPLE SIGNAL — layout vertical e tela exclusiva de conexão */
+/* PURPLE ANALYST — layout vertical e tela exclusiva de conexão */
 .ps-layout{display:grid!important;grid-template-columns:minmax(0,1fr)!important;gap:12px!important;align-items:stretch!important}
 .ps-rail{position:relative!important;top:auto!important;min-height:0!important;width:100%;flex-direction:row!important;justify-content:flex-start!important;align-items:center!important;flex-wrap:wrap!important;padding:9px!important}
 .ps-rail-link{width:auto!important;min-width:40px;min-height:40px;padding:0 12px;display:inline-flex!important;align-items:center;justify-content:center;gap:8px}
@@ -256,7 +256,7 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
 .performance-note{font-size:9px;color:#8796b4;line-height:1.55}
 @media(max-width:800px){.performance-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.performance-chart-wrap{height:240px}}
 
-/* ===== PURPLE SIGNAL | NEON NEURAL CITY — redesign visual only ===== */
+/* ===== PURPLE ANALYST | NEON NEURAL CITY — redesign visual only ===== */
 :root{
   --ps-violet:#a855f7;--ps-cyan:#48e5e0;--ps-magenta:#f044a7;
   --ps-green:#43e6bd;--ps-red:#ff668f;--ps-gold:#f7c66a;
@@ -351,7 +351,7 @@ body:after{opacity:.18;background-image:linear-gradient(90deg,transparent 0 47px
 /* ===== END VISUAL REDESIGN ===== */
 
 
-/* ===== PURPLE SIGNAL | SALA ROBÓTICA VIRTUAL ===== */
+/* ===== PURPLE ANALYST | SALA ROBÓTICA VIRTUAL ===== */
 .ps-robot-room{height:190px;min-width:0;position:relative;overflow:hidden;isolation:isolate;border:1px solid rgba(216,112,255,.38);border-radius:13px;background:radial-gradient(ellipse at 50% 55%,rgba(100,45,160,.28),transparent 48%),linear-gradient(145deg,#0b1026,#100923 58%,#071321);box-shadow:inset 0 0 32px rgba(34,211,238,.08),0 0 22px rgba(168,85,247,.13)}
 .ps-room-grid{position:absolute;inset:0;opacity:.22;background-image:linear-gradient(rgba(34,211,238,.16) 1px,transparent 1px),linear-gradient(90deg,rgba(34,211,238,.16) 1px,transparent 1px);background-size:24px 24px;transform:perspective(250px) rotateX(18deg) scale(1.25);transform-origin:center 70%}
 .ps-room-topline,.ps-room-footer{position:absolute;z-index:8;left:10px;right:10px;display:flex;justify-content:space-between;gap:6px;align-items:center;font-size:7px;letter-spacing:.12em;color:#9fb4d4}
@@ -455,7 +455,7 @@ body:after{opacity:.18;background-image:linear-gradient(90deg,transparent 0 47px
 /* ===== END SALA ROBÓTICA VIRTUAL ===== */
 
 
-/* PURPLE SIGNAL · SALA ISOMÉTRICA ANIMADA */
+/* PURPLE ANALYST · SALA ISOMÉTRICA ANIMADA */
 .ps-robot-room{
   position:relative!important;isolation:isolate!important;width:100%!important;height:690px!important;min-height:690px!important;
   overflow:hidden!important;border:2px solid rgba(168,85,247,.58)!important;border-radius:22px!important;
@@ -519,7 +519,7 @@ body:after{opacity:.18;background-image:linear-gradient(90deg,transparent 0 47px
 
 </style>
 <style>
-/* PURPLE SIGNAL — painel completo com navegação lateral e três áreas operacionais */
+/* PURPLE ANALYST — painel completo com navegação lateral e três áreas operacionais */
 .ps-app{max-width:2048px;padding:18px 20px 30px;background:radial-gradient(ellipse at 48% 0%,rgba(103,45,180,.12),transparent 48%)}
 .ps-topbar{min-height:72px;flex-direction:row!important;align-items:center!important;padding:14px 20px!important;border-color:rgba(168,85,247,.34)!important;background:linear-gradient(105deg,rgba(24,13,52,.97),rgba(7,15,34,.97) 58%,rgba(18,10,40,.97))!important;box-shadow:0 12px 38px rgba(0,0,0,.32),0 0 28px rgba(168,85,247,.08)!important}
 .ps-top-status{width:auto!important;justify-content:flex-end}
@@ -544,7 +544,7 @@ body:after{opacity:.18;background-image:linear-gradient(90deg,transparent 0 47px
 </style>
 <style>
 
-/* PURPLE SIGNAL — acabamento visual integral inspirado na referência */
+/* PURPLE ANALYST — acabamento visual integral inspirado na referência */
 :root{--ps-violet:#a855f7;--ps-violet-soft:#c084fc;--ps-cyan:#22d3ee;--ps-pink:#ec4899;--ps-panel:rgba(13,12,32,.94);--ps-line:rgba(168,85,247,.25)}
 body{background:radial-gradient(ellipse at 50% -12%,rgba(124,58,237,.22),transparent 42%),linear-gradient(135deg,#070611 0%,#090d20 52%,#10091e 100%)!important;background-attachment:fixed!important}
 .ps-app{width:min(100%,2048px)!important;max-width:2048px!important;margin:0 auto!important;padding:18px clamp(10px,1.4vw,24px) 34px!important}
@@ -668,7 +668,7 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
   <section id="auth-panel" class="min-h-screen flex items-center justify-center p-4">
     <div class="panel p-6 w-full max-w-md">
       <div class="text-xl font-black mb-1">PURPLE <span class="text-purple-300">SIGNAL</span></div>
-      <p class="muted text-sm mb-5">Entre na sua conta do Purple Signal.</p>
+      <p class="muted text-sm mb-5">Entre na sua conta do Purple Analyst.</p>
       <form id="auth-form" class="space-y-3">
         <div id="auth-name-wrap" class="hidden"><label class="text-xs muted">Nome</label><input id="auth-name" class="field mt-1" maxlength="80"></div>
         <div><label class="text-xs muted">E-mail</label><input id="auth-email" class="field mt-1" type="email" required autocomplete="username"></div>
@@ -704,7 +704,7 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
   <div id="ps-competition-modal" class="hidden" role="dialog" aria-modal="true" aria-labelledby="ps-comp-title">
     <div class="ps-comp-card">
       <button type="button" class="ps-comp-close" id="ps-comp-close" aria-label="Fechar">×</button>
-      <div class="ps-comp-kicker">DESAFIO PURPLE SIGNAL</div>
+      <div class="ps-comp-kicker">DESAFIO PURPLE ANALYST</div>
       <h2 id="ps-comp-title">QUEM MAIS LUCRAR, GANHA!</h2>
       <p class="ps-comp-sub">Entre na disputa: os três primeiros colocados do ranking receberão premiações especiais. Acompanhe seu desempenho e concorra ao TOP 3.</p>
       <div class="ps-podium" aria-label="Pódio dos três primeiros colocados">
@@ -719,7 +719,7 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
   </div>
 
   <header class="ps-topbar">
-    <div class="ps-brand"><div class="ps-brand-mark ps-brand-brain" aria-label="Cérebro digital PURPLE SIGNAL"><i data-lucide="brain-circuit"></i></div><div><div class="ps-brand-name">PURPLE <span>SIGNAL</span></div><small>INTELLIGENCE TRADING SYSTEM</small></div></div>
+    <div class="ps-brand"><div class="ps-brand-mark ps-brand-brain" aria-label="Cérebro digital PURPLE ANALYST"><i data-lucide="brain-circuit"></i></div><div><div class="ps-brand-name">PURPLE <span>SIGNAL</span></div><small>INTELLIGENCE TRADING SYSTEM</small></div></div>
     <div class="ps-top-status">
       <span class="ps-chip"><span id="api-dot" class="dot"></span><span id="api-status">API aguardando</span></span>
       <button id="logout" class="btn btn-secondary text-xs" type="button"><i data-lucide="log-out"></i> Sair</button>
@@ -813,7 +813,7 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
 
     <section class="ps-center-column" id="overview-panel">
       <section class="ps-hero ps-card">
-        <div class="ps-hero-copy"><span class="ps-kicker"><i></i> CENTRAL DE INTELIGÊNCIA</span><h1>Leitura de mercado.<br><em>Execução com disciplina.</em></h1><p>O Sentinela acompanha os sinais emitidos pela estratégia e a proteção da banca. Os dados exibidos vêm da API do Purple Signal.</p><small id="hero-meta" class="ps-help">Nenhum sinal confirmado</small></div>
+        <div class="ps-hero-copy"><span class="ps-kicker"><i></i> CENTRAL DE INTELIGÊNCIA</span><h1>Leitura de mercado.<br><em>Execução com disciplina.</em></h1><p>O Sentinela acompanha os sinais emitidos pela estratégia e a proteção da banca. Os dados exibidos vêm da API do Purple Analyst.</p><small id="hero-meta" class="ps-help">Nenhum sinal confirmado</small></div>
         <div class="ps-hero-readouts"><div><span>ATIVO EM FOCO</span><strong id="hero-asset">Aguardando scanner</strong></div><div><span>DIREÇÃO</span><strong id="hero-direction">—</strong></div><div><span>CONFIANÇA</span><strong id="hero-confidence">Confiança: —</strong></div></div>
       </section>
 
@@ -881,7 +881,7 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
             <div class="performance-metric"><span>RESULTADO DO MÊS</span><strong id="perf-this-month">R$ 0,00</strong><small>Mês calendário atual</small></div>
             <div class="performance-metric"><span>MELHOR DIA</span><strong id="perf-best-day">—</strong><small id="perf-best-day-note">Com base no histórico</small></div>
           </div>
-          <p id="performance-message" class="ps-help" aria-live="polite">O painel considera apenas operações do Purple Signal confirmadas e liquidadas pela corretora.</p>
+          <p id="performance-message" class="ps-help" aria-live="polite">O painel considera apenas operações do Purple Analyst confirmadas e liquidadas pela corretora.</p>
         </div>
       </section>
     </section>
@@ -939,12 +939,12 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
 
 
   <section id="members-panel" class="ps-card hidden" style="grid-column:1/-1;margin:14px 0 24px">
-    <div class="ps-section-head"><div><span class="ps-kicker">COMUNIDADE PURPLE SIGNAL</span><h2>Área de Membros</h2><p>Ranking de atividade, acesso adicional ao automático e suporte direto ao administrador.</p></div><div class="flex items-center gap-2"><span class="ps-chip">MEMBERS</span><button id="members-back" class="btn btn-secondary text-xs" type="button">Voltar ao painel</button></div></div>
+    <div class="ps-section-head"><div><span class="ps-kicker">COMUNIDADE PURPLE ANALYST</span><h2>Área de Membros</h2><p>Ranking de atividade, acesso adicional ao automático e suporte direto ao administrador.</p></div><div class="flex items-center gap-2"><span class="ps-chip">MEMBERS</span><button id="members-back" class="btn btn-secondary text-xs" type="button">Voltar ao painel</button></div></div>
     <div class="ps-card mb-4 border border-purple-400/40" id="member-affiliate-card">
       <div class="ps-card-title"><i data-lucide="handshake"></i><h2>Ative sua conta pela nossa indicação</h2></div>
       <p class="ps-help mb-3">Acesse a IQ Option pelo nosso link oficial de afiliado e conclua seu cadastro. Depois, a confirmação será conferida pelo registro da Affstore. Apenas clicar no link não libera o modo automático.</p>
-      <div class="flex flex-wrap items-center gap-3"><a id="member-affiliate-link" class="btn btn-primary" href="https://iqoption.net/lp/islamic-trading-account/?aff=844436&aff_model=revenue" target="_blank" rel="noopener noreferrer">Cadastrar na IQ Option pelo link Purple Signal ↗</a><span id="member-affiliate-status" class="ps-help">Indicação ainda não iniciada.</span></div>
-      <p class="ps-help mt-2">Após entrar/cadastrar sua conta no Purple Signal, o painel completo fica disponível. O modo automático continua protegido pelas regras de autorização e validade de até 30 dias.</p>
+      <div class="flex flex-wrap items-center gap-3"><a id="member-affiliate-link" class="btn btn-primary" href="https://iqoption.net/lp/islamic-trading-account/?aff=844436&aff_model=revenue" target="_blank" rel="noopener noreferrer">Cadastrar na IQ Option pelo link Purple Analyst ↗</a><span id="member-affiliate-status" class="ps-help">Indicação ainda não iniciada.</span></div>
+      <p class="ps-help mt-2">Após entrar/cadastrar sua conta no Purple Analyst, o painel completo fica disponível. O modo automático continua protegido pelas regras de autorização e validade de até 30 dias.</p>
     </div>
     <div class="grid grid-cols-1 md:grid-cols-3 gap-3 mb-4">
       <div class="ps-card"><div class="ps-kicker">PONTOS DE HOJE</div><div id="member-today-points" class="text-3xl font-black text-cyan-300">—</div><p class="ps-help">1 ponto por dia com acesso. Não soma por hora.</p></div>
@@ -1018,7 +1018,7 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
   });
 
   $('auth-toggle').addEventListener('click',()=>{authMode=authMode==='login'?'register':'login';$('auth-name-wrap').classList.toggle('hidden',authMode!=='register');$('auth-submit').textContent=authMode==='login'?'Entrar':'Criar conta';$('auth-toggle').textContent=authMode==='login'?'Criar uma conta':'Já tenho conta';$('auth-password').autocomplete=authMode==='login'?'current-password':'new-password';$('auth-message').textContent=''});
-  $('auth-form').addEventListener('submit',async e=>{e.preventDefault();const payload={email:$('auth-email').value.trim(),password:$('auth-password').value};if(authMode==='register'){payload.name=$('auth-name').value.trim();payload.affiliate_ref=new URLSearchParams(location.search).get('ref')||'';}try{const registering=authMode==='register';await api(registering?'/auth/register':'/auth/login',{method:'POST',body:JSON.stringify(payload)});authenticated=true;showApp();const me=await api('/auth/me');const verified=!!me.user?.affiliate_verified||me.user?.role==='admin';if(!verified){await loadMembersPanel();$('members-back').classList.add('hidden');startAffiliateGatePolling();toast('Cadastro criado. Conclua sua indicação para liberar o painel.');}else{ $('members-panel').classList.add('hidden');$('members-back').classList.remove('hidden');$('ps-layout').classList.remove('hidden');await refreshAll();startPolling();await openCompetitionModal();if(registering)toast('Cadastro confirmado. Bem-vindo ao PURPLE SIGNAL.');}}catch(err){$('auth-message').textContent=err.message}});
+  $('auth-form').addEventListener('submit',async e=>{e.preventDefault();const payload={email:$('auth-email').value.trim(),password:$('auth-password').value};if(authMode==='register'){payload.name=$('auth-name').value.trim();payload.affiliate_ref=new URLSearchParams(location.search).get('ref')||'';}try{const registering=authMode==='register';await api(registering?'/auth/register':'/auth/login',{method:'POST',body:JSON.stringify(payload)});authenticated=true;showApp();const me=await api('/auth/me');const verified=!!me.user?.affiliate_verified||me.user?.role==='admin';if(!verified){await loadMembersPanel();$('members-back').classList.add('hidden');startAffiliateGatePolling();toast('Cadastro criado. Conclua sua indicação para liberar o painel.');}else{ $('members-panel').classList.add('hidden');$('members-back').classList.remove('hidden');$('ps-layout').classList.remove('hidden');await refreshAll();startPolling();await openCompetitionModal();if(registering)toast('Cadastro confirmado. Bem-vindo ao PURPLE ANALYST.');}}catch(err){$('auth-message').textContent=err.message}});
 
   // Área de membros: módulo independente do scanner e da estratégia.
   function escapeMemberHtml(value){return String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
@@ -1715,7 +1715,7 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
     const perDay=new Map();performanceItems.forEach(x=>{const k=perfDayKey(x.date);perDay.set(k,(perDay.get(k)||0)+x.profit)});const best=[...perDay.entries()].sort((a,b)=>b[1]-a[1])[0];$('perf-best-day').textContent=best?brl(best[1]):'—';$('perf-best-day-note').textContent=best?best[0].split('-').reverse().join('/'):'Sem operações liquidadas';
     const elapsed=Math.max(1,Math.ceil((now-month)/86400000)),remaining=Math.max(0,Math.ceil((nextMonth-now)/86400000)),projection=monthP/elapsed*(elapsed+remaining);$('perf-projection').textContent=brl(projection);$('perf-projection').style.color=projection>=0?'#43e6bd':'#fb7185';$('perf-projection-note').textContent='Ritmo médio de '+brl(monthP/elapsed)+' por dia corrido';
     perfGoal('day',todayP,Math.max(0,Number($('perf-goal-day').value)||0));perfGoal('week',weekP,Math.max(0,Number($('perf-goal-week').value)||0));perfGoal('month',monthP,Math.max(0,Number($('perf-goal-month').value)||0));
-    $('perf-period-label').textContent=performanceItems.length?performanceItems.length+' operações · até 500':'Sem operações';$('performance-message').textContent=performanceItems.length?'Dados recebidos do histórico de operações liquidadas do Purple Signal.':'Ainda não há operações liquidadas elegíveis no histórico. Quando houver, a curva e os indicadores serão preenchidos automaticamente.';drawPerformanceChart(performanceItems);
+    $('perf-period-label').textContent=performanceItems.length?performanceItems.length+' operações · até 500':'Sem operações';$('performance-message').textContent=performanceItems.length?'Dados recebidos do histórico de operações liquidadas do Purple Analyst.':'Ainda não há operações liquidadas elegíveis no histórico. Quando houver, a curva e os indicadores serão preenchidos automaticamente.';drawPerformanceChart(performanceItems);
   }
   async function refreshPerformance(){
     if(!authenticated)return;const account=$('performance-account')?.value||'';const params=new URLSearchParams({limit:'500'});if(account)params.set('account_type',account);
@@ -1774,7 +1774,7 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
   #ps-install-app:active{transform:scale(.97)}
   @media(max-width:560px){#ps-install-app{right:12px;bottom:12px;padding:11px 13px}}
 </style>
-<button id="ps-install-app" type="button" aria-label="Instalar Purple Signal">
+<button id="ps-install-app" type="button" aria-label="Instalar Purple Analyst">
   <span aria-hidden="true">✦</span><span>INSTALAR APP</span>
 </button>
 <script>
@@ -1813,7 +1813,7 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
   if ("serviceWorker" in navigator && window.isSecureContext) {
     window.addEventListener("load", () => {
       navigator.serviceWorker.register("/service-worker.js", {scope:"/"})
-        .catch((error) => console.warn("Purple Signal: registro offline indisponível", error));
+        .catch((error) => console.warn("Purple Analyst: registro offline indisponível", error));
     });
   }
 })();
