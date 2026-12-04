@@ -1,8 +1,8 @@
 {
   "id": "/admin",
-  "name": "Purple Signal Administração",
-  "short_name": "Purple Admin",
-  "description": "Painel administrativo do Purple Signal",
+  "name": "Purple Analyst Administração",
+  "short_name": "Analyst Admin",
+  "description": "Painel administrativo do Purple Analyst",
   "lang": "pt-BR",
   "start_url": "/admin",
   "scope": "/",
