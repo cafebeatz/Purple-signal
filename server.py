@@ -1309,7 +1309,7 @@ def _entry_confirmation_metrics(candles: list[dict], direction: str) -> dict:
 
 
 async def _process_delayed_entries(user_id: str, state: dict, session: BrokerSession) -> None:
-    """Reavalia entradas normais aguardando confirmação técnica."""
+    """Envia sinais automáticos já aprovados após o fechamento da vela, sem reavaliar estratégia."""
     waiting = await db.signals.find(
         {
             "user_id": user_id,
@@ -1321,334 +1321,122 @@ async def _process_delayed_entries(user_id: str, state: dict, session: BrokerSes
     ).to_list(100)
 
     for doc in waiting:
-        asset = doc.get("asset")
+        review = doc.get("entry_review") or {}
 
-        # Sinal já confirmado no ranking: no automático, aguarda somente o
-        # fechamento da vela associada ao sinal e segue direto para o envio.
-        # Não recalcula estratégia, RSI, KDJ, fluxo ou confirmação direcional.
-        if bool(doc.get("entry_confirmed")) and state.get("auto_trade"):
-            review = doc.get("entry_review") or {}
-            tf_seconds = TIMEFRAME_SECONDS.get(
-                doc.get("timeframe", "M1"), TIMEFRAME_SECONDS["M1"]
-            )
-            try:
-                target_close_ts = int(
-                    parse_iso(doc.get("candle_close_at")).timestamp()
-                )
-            except (TypeError, ValueError):
-                target_close_ts = int(doc.get("candle_ts") or 0) + tf_seconds
-
-            if not target_close_ts or utc_now().timestamp() < target_close_ts:
-                review.update({
-                    "status": "AGUARDANDO_FECHAMENTO_DA_VELA",
-                    "required_wait": "SOMENTE_FECHAMENTO_DA_VELA_ATUAL",
-                })
-                await db.signals.update_one(
-                    {"id": doc["id"], "user_id": user_id,
-                     "approval_status": "AGUARDANDO_REAVALIACAO"},
-                    {"$set": {"entry_review": review}},
-                )
-                continue
-
-            closed_candles = state.get("candles", {}).get(asset) or []
-            target_candle_ts = target_close_ts - tf_seconds
-            closed_candle = next(
-                (c for c in reversed(closed_candles)
-                 if int(c.get("ts", 0)) == target_candle_ts),
-                None,
-            )
-            if not closed_candle:
-                review.update({
-                    "status": "AGUARDANDO_CANDLE_FECHADO_DA_CORRETORA",
-                    "required_wait": "SOMENTE_CONFIRMACAO_DE_FECHAMENTO",
-                })
-                await db.signals.update_one(
-                    {"id": doc["id"], "user_id": user_id,
-                     "approval_status": "AGUARDANDO_REAVALIACAO"},
-                    {"$set": {"entry_review": review}},
-                )
-                continue
-
-            direction = str(doc.get("direction") or "").upper()
-            confidence = float(doc.get("confidence") or 0)
-            minimum = float(state.get("min_confidence") or 0)
-            if direction not in {"CALL", "PUT"} or confidence < minimum:
-                review.update({
-                    "status": "NAO_AUTORIZADO",
-                    "reason": (
-                        "DIRECAO_INVALIDA" if direction not in {"CALL", "PUT"}
-                        else "ABAIXO_DA_CONFIANCA_MINIMA"
-                    ),
-                })
-                await db.signals.update_one(
-                    {"id": doc["id"], "user_id": user_id,
-                     "approval_status": "AGUARDANDO_REAVALIACAO"},
-                    {"$set": {
-                        "approval_status": "REAVALIACAO_REPROVADA",
-                        "result": "FALHA",
-                        "failure_reason": review["reason"],
-                        "entry_review": review,
-                        "settled_at": iso_now(),
-                    }},
-                )
-                continue
-
-            if state.get("paused") or not session.connected:
-                review.update({
-                    "status": (
-                        "ROBO_PAUSADO" if state.get("paused")
-                        else "CORRETORA_DESCONECTADA"
-                    ),
-                })
-                await db.signals.update_one(
-                    {"id": doc["id"], "user_id": user_id,
-                     "approval_status": "AGUARDANDO_REAVALIACAO"},
-                    {"$set": {"entry_review": review}},
-                )
-                continue
-
+        # Esta fila é exclusiva do automático. A aprovação técnica precisa
+        # existir antes de o sinal entrar nela; nunca recalcula a estratégia aqui.
+        if not state.get("auto_trade"):
+            continue
+        if not bool(doc.get("entry_confirmed")):
             review.update({
-                "status": "CONFIRMADO_PARA_ENVIO",
-                "final_direction": direction,
-                "confidence_at_ranking": confidence,
-                "minimum_confidence": minimum,
-                "required_wait": "SOMENTE_FECHAMENTO_DA_VELA_ATUAL",
-                "order_flow": "ENVIO_DIRETO_SEM_REAVALIACAO_TECNICA",
+                "status": "NAO_AUTORIZADO",
+                "reason": "ESTRATEGIA_NAO_CONFIRMADA_NO_RANKING",
+                "order_flow": "SEM_REAVALIACAO_TECNICA",
             })
-            doc["direction"] = direction
-            doc["price"] = float(
-                closed_candle.get("close", doc.get("price", 0))
-                or doc.get("price", 0)
-            )
-            doc["candle_ts"] = target_candle_ts
-            doc["expires_at"] = (
-                utc_now() + timedelta(seconds=tf_seconds)
-            ).isoformat()
-            doc["entry_review"] = review
-
-            claimed = await db.signals.update_one(
+            await db.signals.update_one(
                 {"id": doc["id"], "user_id": user_id,
                  "approval_status": "AGUARDANDO_REAVALIACAO"},
                 {"$set": {
-                    "approval_status": "EXECUTANDO_REAVALIACAO",
-                    "direction": direction,
-                    "price": doc["price"],
-                    "candle_ts": target_candle_ts,
-                    "expires_at": doc["expires_at"],
-                    "entry_review": review,
-                }},
-            )
-            if claimed.modified_count == 1:
-                await _execute_revaluation_order(
-                    user_id, state, session, doc, review
-                )
-            continue
-        # Quando a vela em formação fecha, o scanner remove live_candles.
-        # Usar somente esse cache fazia a reavaliação parar antes de alcançar
-        # candles fechados, deixando sinais automáticos pendentes para sempre.
-        candles = (
-            state.get("live_candles", {}).get(asset)
-            or state.get("candles", {}).get(asset)
-            or []
-        )
-        if len(candles) < 50:
-            continue
-
-        review = doc.get("entry_review") or {}
-        signal_ts = int(review.get("signal_candle_ts") or doc.get("candle_ts") or 0)
-        latest_live = candles[-1]
-        latest_ts = int(latest_live.get("ts", 0))
-        if latest_ts < signal_ts:
-            continue
-
-        # No automático, continua reavaliando a vela em formação, mas não envia
-        # a ordem antes do fechamento. Ao fechar, a decisão final usa somente
-        # candles confirmados, nunca o candle novo que acabou de começar.
-        target_close_ts = 0
-        try:
-            target_close_ts = int(parse_iso(doc.get("candle_close_at")).timestamp())
-        except (TypeError, ValueError):
-            target_close_ts = int(doc.get("candle_ts") or signal_ts) + TIMEFRAME_SECONDS.get(
-                doc.get("timeframe", "M1"), TIMEFRAME_SECONDS["M1"]
-            )
-        # Todo sinal automático aguarda somente o fechamento da vela atual
-        # associada ao sinal. Depois desse fechamento, sinais já confirmados
-        # reutilizam a aprovação original, sem reavaliar indicadores ou esperar
-        # uma vela adicional.
-        preconfirmed = bool(doc.get("entry_confirmed"))
-        auto_close_reached = bool(
-            state.get("auto_trade")
-            and utc_now().timestamp() >= target_close_ts
-        )
-        if auto_close_reached and not preconfirmed:
-            closed_candles = state.get("candles", {}).get(asset) or []
-            target_candle_ts = target_close_ts - TIMEFRAME_SECONDS.get(
-                doc.get("timeframe", "M1"), TIMEFRAME_SECONDS["M1"]
-            )
-            if not closed_candles or int(closed_candles[-1].get("ts", 0)) < target_candle_ts:
-                continue
-            candles = closed_candles
-            latest_live = candles[-1]
-            latest_ts = int(latest_live.get("ts", 0))
-
-        # A preparação automática ocorre imediatamente após o sinal; prepare_at já é definido como agora.
-        prepare_at = doc.get("prepare_at")
-        if prepare_at:
-            try:
-                if utc_now() < parse_iso(prepare_at):
-                    continue
-            except (TypeError, ValueError):
-                continue
-
-        # Reavalia a cada atualização do candle atual; não exige novo fechamento.
-        if preconfirmed:
-            # Reaproveita a confirmação técnica que autorizou a criação do sinal.
-            analysis = {
-                "ready": True,
-                "direction": str(doc.get("direction") or "NEUTRO").upper(),
-                "confidence": float(doc.get("confidence") or 0),
-                "indicators": dict(doc.get("indicators") or {}),
-            }
-        else:
-            analysis = _analyze_with_confirmed_momentum_reversal(candles)
-        indicators = analysis.get("indicators") or {}
-        final_status = str(indicators.get("final_entry_confirmation", "NO_CANDIDATE")).upper()
-        final_passed = bool(indicators.get("final_entry_confirmation_passed"))
-        chosen_direction = str(analysis.get("direction", "NEUTRO")).upper()
-        candidate_direction = str(
-            analysis.get("candidate_direction")
-            or indicators.get("candidate_direction")
-            or "NEUTRO"
-        ).upper()
-
-        # Price action/fluxo definem a entrada. RSI e KDJ ficam como confirmação
-        # secundária e divergência é registrada, mas não veta o gatilho principal.
-        rsi_direction = str(indicators.get("rsi_direction", "FLAT")).upper()
-        kdj_direction = str(indicators.get("kdj_fast_direction", "FLAT")).upper()
-        rsi_kdj_j_priority = bool(indicators.get("rsi_kdj_j_cross_priority"))
-        opposing_momentum = bool(
-            (chosen_direction == "CALL" and rsi_direction == "DOWN" and kdj_direction == "DOWN")
-            or (chosen_direction == "PUT" and rsi_direction == "UP" and kdj_direction == "UP")
-        )
-        # Sinais que já chegaram ao ranking como confirmados pela estratégia
-        # não passam por uma segunda confirmação técnica nem aguardam outra vela.
-        # A autorização de entrada usa a direção confirmada e o limite de confiança
-        # escolhido pelo usuário no ranking; os bloqueios operacionais e de risco
-        # continuam sendo aplicados em _auto_trade_locked().
-        confirmed = (
-            bool(analysis.get("ready"))
-            and chosen_direction in {"CALL", "PUT"}
-            and (
-                preconfirmed
-                or (
-                    final_passed
-                    and _entry_status_approved(final_status)
-                )
-            )
-            and float(analysis.get("confidence") or 0) >= float(state.get("min_confidence") or 0)
-        )
-        if not confirmed:
-            review.update({
-                "status": (
-                    "REPROVADO_APOS_FECHAMENTO"
-                    if auto_close_reached else "AGUARDANDO_CONFIRMACAO_FINAL"
-                ),
-                "last_checked_candle_ts": latest_ts,
-                "last_final_confirmation": final_status,
-                "last_final_confirmation_reason": indicators.get("final_entry_confirmation_reason"),
-                "revalidated_confidence": float(analysis.get("confidence") or 0),
-                "required_confidence": float(state.get("min_confidence") or 0),
-                "last_candidate_direction": candidate_direction,
-                "last_analysis_direction": chosen_direction,
-                "rsi_direction": rsi_direction,
-                "kdj_direction": kdj_direction,
-                "opposing_momentum": opposing_momentum,
-                "last_three_candle_check": analysis.get("three_candle_check"),
-            })
-            update_fields = {"entry_review": review}
-            if auto_close_reached:
-                # A vela já está fechada: uma reprovação é definitiva. Encerra
-                # este candidato para que o scanner possa priorizar outro ativo.
-                update_fields.update({
                     "approval_status": "REAVALIACAO_REPROVADA",
                     "result": "FALHA",
+                    "failure_reason": "ESTRATEGIA_NAO_CONFIRMADA_NO_RANKING",
+                    "entry_review": review,
                     "settled_at": iso_now(),
-                    "failure_reason": "CONFIRMACAO_FINAL_NAO_APROVADA",
-                })
-            await db.signals.update_one(
-                {"id": doc["id"], "user_id": user_id, "approval_status": "AGUARDANDO_REAVALIACAO"},
-                {"$set": update_fields},
+                }},
             )
             continue
 
-        if state.get("auto_trade") and utc_now().timestamp() < target_close_ts:
+        tf_seconds = TIMEFRAME_SECONDS.get(
+            doc.get("timeframe", "M1"), TIMEFRAME_SECONDS["M1"]
+        )
+        try:
+            target_close_ts = int(
+                parse_iso(doc.get("candle_close_at")).timestamp()
+            )
+        except (TypeError, ValueError):
+            target_close_ts = int(doc.get("candle_ts") or 0) + tf_seconds
+
+        # Única espera técnica: o fechamento da vela que originou o sinal.
+        if not target_close_ts or utc_now().timestamp() < target_close_ts:
             review.update({
                 "status": "AGUARDANDO_FECHAMENTO_DA_VELA",
-                "last_checked_candle_ts": latest_ts,
-                "last_final_confirmation": final_status,
-                "last_final_confirmation_reason": indicators.get("final_entry_confirmation_reason"),
-                "last_candidate_direction": candidate_direction,
-                "last_analysis_direction": chosen_direction,
-                "rsi_direction": rsi_direction,
-                "kdj_direction": kdj_direction,
-                "opposing_momentum": opposing_momentum,
+                "required_wait": "SOMENTE_FECHAMENTO_DA_VELA_ATUAL",
+                "order_flow": "ENVIO_DIRETO_SEM_REAVALIACAO_TECNICA",
             })
             await db.signals.update_one(
-                {"id": doc["id"], "user_id": user_id, "approval_status": "AGUARDANDO_REAVALIACAO"},
+                {"id": doc["id"], "user_id": user_id,
+                 "approval_status": "AGUARDANDO_REAVALIACAO"},
                 {"$set": {"entry_review": review}},
             )
             continue
 
-        if not state.get("auto_trade") or state.get("paused") or not session.connected:
-            # Mantém pendente; quando o operador reativar, poderá ser reavaliado
-            # em um candle novo, sem enviar ordem enquanto estiver pausado.
-            review.update({"status": "CONFIRMADO_MAS_AUTOMATICO_INDISPONIVEL", "last_checked_candle_ts": latest_ts})
+        direction = str(doc.get("direction") or "").upper()
+        confidence = float(doc.get("confidence") or 0)
+        minimum = float(state.get("min_confidence") or 0)
+        if direction not in {"CALL", "PUT"} or confidence < minimum:
+            reason = (
+                "DIRECAO_INVALIDA" if direction not in {"CALL", "PUT"}
+                else "ABAIXO_DA_CONFIANCA_MINIMA"
+            )
+            review.update({"status": "NAO_AUTORIZADO", "reason": reason})
             await db.signals.update_one(
-                {"id": doc["id"], "user_id": user_id, "approval_status": "AGUARDANDO_REAVALIACAO"},
+                {"id": doc["id"], "user_id": user_id,
+                 "approval_status": "AGUARDANDO_REAVALIACAO"},
+                {"$set": {
+                    "approval_status": "REAVALIACAO_REPROVADA",
+                    "result": "FALHA",
+                    "failure_reason": reason,
+                    "entry_review": review,
+                    "settled_at": iso_now(),
+                }},
+            )
+            continue
+
+        # Pausa/conexão são condições operacionais, não filtros da estratégia.
+        # Se forem restabelecidas, o mesmo sinal aprovado pode seguir sem novo cálculo.
+        if state.get("paused") or not session.connected:
+            review.update({
+                "status": (
+                    "ROBO_PAUSADO" if state.get("paused")
+                    else "CORRETORA_DESCONECTADA"
+                ),
+                "required_wait": "LIBERACAO_OPERACIONAL",
+            })
+            await db.signals.update_one(
+                {"id": doc["id"], "user_id": user_id,
+                 "approval_status": "AGUARDANDO_REAVALIACAO"},
                 {"$set": {"entry_review": review}},
             )
             continue
 
         review.update({
-            "status": "CONFIRMADO_PARA_ENTRADA",
-            "final_direction": chosen_direction,
-            "decision": indicators.get("final_entry_confirmation_reason", "CONFIRMACAO_FINAL_APROVADA"),
-            "last_checked_candle_ts": latest_ts,
-            "checked_candles": [int(c.get("ts", 0)) for c in candles[-3:]],
-            "final_metrics": {
-                "final_entry_confirmation": final_status,
-                "final_entry_confirmation_passed": final_passed,
-                "opposing_force_detected": bool(indicators.get("opposing_force_detected")),
-                "opposing_momentum": opposing_momentum,
-                "rsi_direction": rsi_direction,
-                "kdj_direction": kdj_direction,
-                "flow_direction": indicators.get("flow_direction"),
-                "flow_strength": indicators.get("flow_strength"),
-            },
+            "status": "CONFIRMADO_PARA_ENVIO",
+            "final_direction": direction,
+            "confidence_at_ranking": confidence,
+            "minimum_confidence": minimum,
+            "required_wait": "SOMENTE_FECHAMENTO_DA_VELA_ATUAL",
+            "order_flow": "ENVIO_DIRETO_SEM_REAVALIACAO_TECNICA",
         })
-        doc["direction"] = chosen_direction
-        doc["price"] = float(latest_live.get("close", doc.get("price", 0)) or doc.get("price", 0))
-        doc["candle_ts"] = latest_ts
-        doc["indicators"] = indicators
-        doc["indicators"]["entry_mode"] = "INTRABAR"
-        tf_seconds = TIMEFRAME_SECONDS.get(doc.get("timeframe", "M1"), TIMEFRAME_SECONDS["M1"])
-        doc["expires_at"] = (utc_now() + timedelta(seconds=tf_seconds)).isoformat()
+        doc["direction"] = direction
+        doc["expires_at"] = (
+            utc_now() + timedelta(seconds=tf_seconds)
+        ).isoformat()
         doc["entry_review"] = review
 
         claimed = await db.signals.update_one(
-            {"id": doc["id"], "user_id": user_id, "approval_status": "AGUARDANDO_REAVALIACAO"},
+            {"id": doc["id"], "user_id": user_id,
+             "approval_status": "AGUARDANDO_REAVALIACAO"},
             {"$set": {
                 "approval_status": "EXECUTANDO_REAVALIACAO",
-                "direction": doc["direction"],
-                "price": doc["price"],
+                "direction": direction,
                 "expires_at": doc["expires_at"],
                 "entry_review": review,
             }},
         )
-        if claimed.modified_count != 1:
-            continue
-
-        await _execute_revaluation_order(user_id, state, session, doc, review)
+        if claimed.modified_count == 1:
+            await _execute_revaluation_order(
+                user_id, state, session, doc, review
+            )
 
 
 async def _prepare_manual_entries(user_id: str, state: dict, session: BrokerSession) -> None:
@@ -2694,19 +2482,12 @@ async def _scan_loop(user_id: str) -> None:
             state["best"] = signal_results[0] if signal_results else None
 
             best = state["best"]
-            auto_candidate_ready = bool(
-                state.get("auto_trade")
-                and best
-                and best.get("signal_ready")
-                and str(best.get("direction") or "").upper() in {"CALL", "PUT"}
-                and best.get("execution_available")
-            )
             confirmed_candidate_ready = bool(
                 best
                 and best.get("entry_confirmed")
                 and float(best.get("confidence") or 0) >= float(state.get("min_confidence") or 0)
             )
-            if best and (confirmed_candidate_ready or auto_candidate_ready):
+            if best and confirmed_candidate_ready:
                 signal_key = f"{best['asset']}:{best.get('option_type') or 'binary'}"
                 last_candle = state["last_signal_candle"].get(signal_key)
                 same = await db.signals.find_one(
@@ -2726,14 +2507,11 @@ async def _scan_loop(user_id: str) -> None:
 
                     await db.signals.insert_one(doc)
 
-                    # O sinal é enfileirado para revalidação: automático somente após o
-                    # fechamento da vela; semiautomático prepara em T-20s.
+                    # Só enfileira sinais aprovados pela estratégia completa e pela
+                    # confiança mínima; no automático, aguarda somente o fechamento da vela.
                     state["message"] = (
-                        f"Candidato automático {tf} {str(best.get('option_type') or 'binary').upper()}: "
-                        f"{best['asset']} {best['direction']} ({best['confidence']}%) — aguardando revalidação final e confiança mínima."
-                        if auto_candidate_ready and not confirmed_candidate_ready else
-                        f"Sinal identificado {tf} {str(best.get('option_type') or 'binary').upper()}: "
-                        f"{best['asset']} {best['direction']} ({best['confidence']}%) — preparando entrada."
+                        f"Sinal aprovado {tf} {str(best.get('option_type') or 'binary').upper()}: "
+                        f"{best['asset']} {best['direction']} ({best['confidence']}%) — aguardando somente o fechamento da vela."
                     )
 
             elif best and bool(best.get("entry_confirmed")):
