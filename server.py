@@ -820,7 +820,7 @@ def _signal_doc(
         "prepare_at": prepare_iso,
         "entry_preparation": {
             "status": "PRONTA_PARA_REVALIDACAO_IMEDIATA",
-            "seconds_before_close": 20 if not state.get("auto_trade") else 0,
+            "seconds_before_close": 0,
             "prepared_at": None,
         },
         "expires_at": expires_iso,
