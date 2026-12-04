@@ -37,7 +37,7 @@ def kdj_custom(
     k_period: int = 9,
     d_period: int = 3,
 ):
-    """KDJ 14,9,3: janela RSV=14, suavização K=9, D=3 e J=3K-2D."""
+    """KDJ 9,3,3: janela RSV=9, suavização K=3, D=3 e J=3K-2D."""
     lowest = low.rolling(period, min_periods=period).min()
     highest = high.rolling(period, min_periods=period).max()
     spread = (highest - lowest).replace(0, np.nan)
@@ -559,11 +559,15 @@ def _analyze_candles_v5_legacy(candles: list[dict]) -> dict:
         return {"ready": False, "reason": "Candles válidos insuficientes para EMA 50"}
 
     close, high, low = df.close, df.high, df.low
-    ma9, ma20, ma100 = ema(close, 9), ema(close, 20), ema(close, 100)
+    ma5, ma10, ma20, ma50, ma100 = (
+        ema(close, 5), ema(close, 10), ema(close, 20), ema(close, 50), ema(close, 100)
+    )
+    # Alias legado preservado para módulos antigos e interface.
+    ma9 = ema(close, 9)
     
     rsi14 = rsi(close, 14)
     cog_series = center_of_gravity(close, period=10)
-    k, d, j = kdj_custom(high, low, close, period=14, k_period=9, d_period=3)
+    k, d, j = kdj_custom(high, low, close, period=9, k_period=3, d_period=3)
     fast_stoch, slow_stoch = dual_stochastic(df, fast_p=5, slow_p=21)
     
 
@@ -572,7 +576,9 @@ def _analyze_candles_v5_legacy(candles: list[dict]) -> dict:
     atr = (high - low).rolling(14).mean()
     atr_value = float(atr.iloc[i]) if pd.notna(atr.iloc[i]) else 0.0
 
-    ma9_value, ma20_value, ma100_value = float(ma9.iloc[i]), float(ma20.iloc[i]), float(ma100.iloc[i])
+    ma5_value, ma10_value = float(ma5.iloc[i]), float(ma10.iloc[i])
+    ma9_value, ma20_value = float(ma9.iloc[i]), float(ma20.iloc[i])
+    ma50_value, ma100_value = float(ma50.iloc[i]), float(ma100.iloc[i])
     rsi_value = float(rsi14.iloc[i])
     cog_value = float(cog_series.iloc[i])
     k_now, d_now, j_now = float(k.iloc[i]), float(d.iloc[i]), float(j.iloc[i])
@@ -1058,6 +1064,8 @@ def _analyze_candles_v5_legacy(candles: list[dict]) -> dict:
         "entry_context_warnings": entry_context_warnings,
         "ema_spread_atr": round(ema_spread_atr, 3),
         "ema_slope_atr": round(ema_slope_atr, 3),
+        "ema5": round(ma5_value, 6),
+        "ema10": round(ma10_value, 6),
         "ema9": round(ma9_value, 6),
         "ema20": round(ma20_value, 6),
         "ema50": round(ma50_value, 6),
@@ -1187,7 +1195,7 @@ def kdj_custom(
     k_period: int = 9,
     d_period: int = 3,
 ):
-    """KDJ 14,9,3: janela RSV=14, suavização K=9, D=3 e J=3K-2D."""
+    """KDJ 9,3,3: janela RSV=9, suavização K=3, D=3 e J=3K-2D."""
     lowest = low.rolling(period, min_periods=period).min()
     highest = high.rolling(period, min_periods=period).max()
     spread = (highest - lowest).replace(0, np.nan)
@@ -2024,7 +2032,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
 
     rsi14 = rsi(close, 14)
     cog_series = center_of_gravity(close, period=10)
-    k, d, j = kdj_custom(high, low, close, period=14, k_period=9, d_period=3)
+    k, d, j = kdj_custom(high, low, close, period=9, k_period=3, d_period=3)
     fast_stoch, slow_stoch = dual_stochastic(df, fast_p=5, slow_p=21)
 
     atr_series = wilder_atr(high, low, close, 14)
@@ -2661,12 +2669,19 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         ),
         "strength_inputs_are_soft_scores": True,
         "ema_slope_atr": round(ema_slope_atr, 3),
+        "ema5": round(ma5_value, 6),
+        "ema10": round(ma10_value, 6),
         "ema9": round(ma9_value, 6),
         "ema20": round(ma20_value, 6),
         "ema50": round(ma50_value, 6),
         "ema100": round(ma50_value, 6),  # alias legado para compatibilidade
         "ema_confirmation": ema_direction,
-        "ema_confirmation_role": "TREND_CONFIRMATION_ONLY_NOT_TRIGGER",
+        "ema_confirmation_role": "EMA_5_10_ENTRY_TIMING_EMA_20_50_MACRO_FILTER_EXCEPT_KDJ_EXHAUSTION_REVERSALS",
+        "ema_entry_pair": [5, 10],
+        "ema_macro_filter": [20, 50],
+        "kdj_parameters": [9, 3, 3],
+        "kdj_exhaustion_upper_zone": [80, 90],
+        "kdj_exhaustion_lower_zone": [10, 20],
         "ema_trend_periods": [9, 20, 50],
         "ema_trend_alignment": "9>20>50" if ma_bull else "9<20<50" if ma_bear else "MIXED",
         "ema_confirmation_passed": bool(
@@ -2781,7 +2796,7 @@ def _independent_strategy_modules(df: pd.DataFrame) -> dict:
 
     close, high, low, opn = df.close, df.high, df.low, df.open
     rsi_series = rsi(close, 14)
-    k_series, d_series, j_series = kdj_custom(high, low, close, period=14, k_period=9, d_period=3)
+    k_series, d_series, j_series = kdj_custom(high, low, close, period=9, k_period=3, d_period=3)
     ema9_series, ema20_series = ema(close, 9), ema(close, 20)
     atr_series = wilder_atr(high, low, close, 14)
     atr_value = float(atr_series.iloc[-1]) if pd.notna(atr_series.iloc[-1]) else 0.0
@@ -3148,12 +3163,16 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     kdj_put = j_cross_down_complete
     rsi_call = rsi_value > 50.0 and rsi_direction == "UP"
     rsi_put = rsi_value < 50.0 and rsi_direction == "DOWN"
-    ema9_value = float(indicators.get("ema9", 0.0) or 0.0)
+    ema5_value = float(indicators.get("ema5", 0.0) or 0.0)
+    ema10_value = float(indicators.get("ema10", 0.0) or 0.0)
     ema20_value = float(indicators.get("ema20", 0.0) or 0.0)
     ema50_value = float(indicators.get("ema50", 0.0) or 0.0)
-    ema_trend = (
-        "CALL" if ema9_value > ema20_value > ema50_value else
-        "PUT" if ema9_value < ema20_value < ema50_value else "NEUTRO"
+    # EMA 5/10 determina o timing; EMA 20/50 define o filtro macro.
+    ema_entry_call = bool(ema5_value > ema10_value)
+    ema_entry_put = bool(ema5_value < ema10_value)
+    ema_macro_trend = (
+        "CALL" if ema20_value > ema50_value else
+        "PUT" if ema20_value < ema50_value else "NEUTRO"
     )
     j_cross_up_into_band = j_cross_up_complete
     j_cross_down_into_band = j_cross_down_complete
@@ -3188,9 +3207,9 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     reversal_call = bool(flow_candidate == "PUT" and j_lower_exhaustion
                          and j_cross_up_complete and rsi_direction == "UP")
     normal_call = bool(flow_candidate == "CALL" and j_cross_up_complete
-                       and rsi_call and ema_trend == "CALL")
+                       and rsi_call and ema_entry_call and ema_macro_trend == "CALL")
     normal_put = bool(flow_candidate == "PUT" and j_cross_down_complete
-                      and rsi_put and ema_trend == "PUT")
+                      and rsi_put and ema_entry_put and ema_macro_trend == "PUT")
     candidate = ("CALL" if reversal_call or normal_call else
                  "PUT" if reversal_put or normal_put else "NEUTRO")
     reversal_mode = bool(reversal_call or reversal_put)
@@ -3254,11 +3273,13 @@ def _price_action_primary_gate(indicators: dict) -> dict:
             (rsi_direction == "DOWN" if reversal_mode else rsi_put))
     )
     ema_trend_confirmed = bool(
-        reversal_mode or (candidate in ("CALL", "PUT") and ema_trend == candidate)
+        reversal_mode
+        or (candidate == "CALL" and ema_entry_call and ema_macro_trend == "CALL")
+        or (candidate == "PUT" and ema_entry_put and ema_macro_trend == "PUT")
     )
     ma9_20_position_confirmed = ema_trend_confirmed
-    ma9_20_above_previous_candle = ema_trend == "PUT"
-    ma9_20_below_previous_candle = ema_trend == "CALL"
+    ma9_20_above_previous_candle = ema_macro_trend == "PUT"
+    ma9_20_below_previous_candle = ema_macro_trend == "CALL"
     opposing_flow = candidate in ("CALL", "PUT") and directional_flow <= -0.18
     opposing_trend = candidate in ("CALL", "PUT") and trend_direction in ("CALL", "PUT") and trend_direction != candidate
     strong_opposition = bool(not reversal_mode and opposing_flow and opposing_trend)
@@ -3291,7 +3312,7 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         "BLOQUEADO_POR_FLUXO_E_TENDENCIA_FORTEMENTE_CONTRARIOS" if strong_opposition else
         protection_reason if protection_reason else
         rsi_j_alert_reason if rsi_j_alert_reason else
-        "AGUARDANDO_TENDENCIA_EMA_9_20_50" if candidate in ("CALL", "PUT") and not ema_trend_confirmed else
+        "AGUARDANDO_EMA_5_10_OU_FILTRO_MACRO_20_50" if candidate in ("CALL", "PUT") and not ema_trend_confirmed else
         "AGUARDANDO_CRUZAMENTO_J_K_D_E_CONFIRMACAO_RSI" if candidate in ("CALL", "PUT") and not rsi_kdj_confirmed else
         "AGUARDANDO_GATILHO_RSI_KDJ" if candidate == "NEUTRO" else
         "REVERSAO_KDJ_EXAUSTAO_RSI_CONFIRMADA" if reversal_mode and direction in ("CALL", "PUT") else
@@ -3382,8 +3403,9 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         "reason": reason, "fallback_used": False,
         "minimum_score": 0, "minimum_confirmations": 0,
         "indicator_priority": ["LIQUIDITY_SELECTION", "FLOW_AND_VOLUME_PRIMARY_TRIGGER",
-                               "CANDLE_STRENGTH_CONFIRMATION", "RSI_DIRECTION_CONFIRMATION", "KDJ_J_DIRECTION_OR_REVERSAL_CONFIRMATION",
-                               "EMA_9_20_50_TREND_CONFIRMATION_EXCEPT_EXHAUSTION_REVERSALS", "PRICE_ACTION_AND_STRUCTURE_CONFIRMATION"],
+                               "EMA_5_10_ENTRY_TIMING", "EMA_20_50_MACRO_TREND_FILTER",
+                               "RSI_DIRECTION_CONFIRMATION", "KDJ_9_3_3_REVERSAL_CONFIRMATION",
+                               "PRICE_ACTION_AND_STRUCTURE_CONFIRMATION"],
     }
 
 
@@ -3553,7 +3575,7 @@ def analyze_candles(candles: list[dict]) -> dict:
     fusion = _simultaneous_fusion(indicators)
     direction = fusion["direction"]
     indicators.update({
-        "strategy_version": "V21_LIQUIDITY_FLOW_TREND_VOLUME_RSI_KDJ_PRIMARY_MA_CONFIRMATION",
+        "strategy_version": "V22_FLOW_VOLUME_EMA_5_10_ENTRY_EMA_20_50_MACRO_KDJ_9_3_3_RSI_REVERSAL",
         "primary_strategy": "LIQUIDITY_FLOW_TREND_VOLUME_RSI_KDJ_PRIMARY",
         "fusion_model": "CONTINUOUS_NORMALIZED_MULTI_GROUP",
         "fusion_mode": "SIMULTANEOUS_NO_VOTING_NO_FIXED_GATE",
@@ -3595,7 +3617,12 @@ def analyze_candles(candles: list[dict]) -> dict:
         "fusion_direction_before_trigger_gate": fusion["fusion_direction"],
         "fusion_confidence_is_probability": False,
         "ema_confirmation_bonus": fusion["ema_confirmation_bonus"],
-        "ema_confirmation_role": "TREND_CONFIRMATION_ONLY_NOT_TRIGGER",
+        "ema_confirmation_role": "EMA_5_10_ENTRY_TIMING_EMA_20_50_MACRO_FILTER_EXCEPT_KDJ_EXHAUSTION_REVERSALS",
+        "ema_entry_pair": [5, 10],
+        "ema_macro_filter": [20, 50],
+        "kdj_parameters": [9, 3, 3],
+        "kdj_exhaustion_upper_zone": [80, 90],
+        "kdj_exhaustion_lower_zone": [10, 20],
         "strategy_modules_mode": "ADVISORY_DIAGNOSTICS_ONLY",
         "strategy_modules_contribute_to_direction": False,
         "strategy_modules_contribute_to_confidence": False,
