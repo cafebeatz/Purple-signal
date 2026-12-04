@@ -2082,7 +2082,8 @@ async def _scan_loop(user_id: str) -> None:
             progress = {
                 "total": len(assets), "fetched": 0, "analyzed": 0,
                 "remaining": len(assets), "errors": 0, "empty": 0,
-                "broker_errors": 0, "not_active": 0, "analysis_errors": 0,
+                "missing": 0, "broker_errors": 0, "not_active": 0,
+                "analysis_errors": 0,
             }
             state["scan_progress"] = dict(progress)
 
