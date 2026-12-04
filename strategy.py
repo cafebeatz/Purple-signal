@@ -991,6 +991,15 @@ def _analyze_candles_v5_legacy(candles: list[dict]) -> dict:
         "smc_score": int(advanced_structure["smc_score"]),
         "smc_confluence": advanced_structure["smc_confluence"],
         "current_price": round(price, 8),
+        "signal_candle_direction": (
+            "CALL" if float(df.iloc[-1].close) > float(df.iloc[-1].open)
+            else "PUT" if float(df.iloc[-1].close) < float(df.iloc[-1].open)
+            else "NEUTRO"
+        ),
+        "signal_candle_open": round(float(df.iloc[-1].open), 8),
+        "signal_candle_close": round(float(df.iloc[-1].close), 8),
+        "signal_candle_high": round(float(df.iloc[-1].high), 8),
+        "signal_candle_low": round(float(df.iloc[-1].low), 8),
         "previous_candle_direction": previous_direction,
         "previous_candle_strength": previous_candle_strength,
         "previous_candle_body_ratio": round(previous_body_ratio, 3),
@@ -3129,7 +3138,9 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     put_trigger = bool(rsi_put and (kdj_put or j_cross_down_into_band))
     candidate = "CALL" if call_trigger and not put_trigger else "PUT" if put_trigger and not call_trigger else "NEUTRO"
 
-    # Proteção contra entrada atrasada em exaustão; não transforma extremo em reversão automática.
+    # Exaustão RSI: nunca perseguir o impulso que levou ao extremo.
+    # A vela mais recente do conjunto é a vela M1 já fechada; só libera
+    # a operação contrária quando RSI + KDJ/J + essa vela confirmam retração.
     overbought_recent = bool(indicators.get(
         "exhaustion_overbought_recent", indicators.get("exhaustion_overbought", False)
     ))
@@ -3138,13 +3149,32 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     ))
     exhaustion_call = bool(rsi_value >= 70.0 or overbought_recent)
     exhaustion_put = bool(rsi_value <= 23.0 or oversold_recent)
+    confirmation_candle = str(indicators.get("signal_candle_direction", "NEUTRO")).upper()
+
+    # Correção de sobrecompra: RSI perde força, KDJ vira para baixo e vela fecha bearish.
+    overbought_pullback_confirmed = bool(
+        exhaustion_call
+        and rsi_direction == "DOWN"
+        and (kdj_put or j_cross_down_into_band)
+        and confirmation_candle == "PUT"
+    )
+    # Correção de sobrevenda: RSI ganha força, KDJ vira para cima e vela fecha bullish.
+    oversold_pullback_confirmed = bool(
+        exhaustion_put
+        and rsi_direction == "UP"
+        and (kdj_call or j_cross_up_into_band)
+        and confirmation_candle == "CALL"
+    )
+
     protection_reason = None
-    if candidate == "CALL" and exhaustion_call:
-        protection_reason = "AGUARDANDO_RSI_SAIR_DA_EXAUSTAO_COM_REVERSAO_CONFIRMADA"
-        candidate = "NEUTRO"
-    elif candidate == "PUT" and exhaustion_put:
-        protection_reason = "AGUARDANDO_RSI_SAIR_DA_SOBREVENDA_COM_REVERSAO_CONFIRMADA"
-        candidate = "NEUTRO"
+    if exhaustion_call:
+        candidate = "PUT" if overbought_pullback_confirmed else "NEUTRO"
+        if not overbought_pullback_confirmed:
+            protection_reason = "AGUARDANDO_RETRACAO_APOS_SOBRECOMPRA_RSI_VELA_KDJ"
+    elif exhaustion_put:
+        candidate = "CALL" if oversold_pullback_confirmed else "NEUTRO"
+        if not oversold_pullback_confirmed:
+            protection_reason = "AGUARDANDO_RETRACAO_APOS_SOBREVENDA_RSI_VELA_KDJ"
 
     flow_direction = str(indicators.get("flow_direction", "NEUTRO")).upper()
     trend_direction = str(indicators.get("trend_direction", "NEUTRO")).upper()
@@ -3230,6 +3260,11 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         "kdj_j_between_k_d": bool(min(k, d) < j < max(k, d)),
         "rsi": round(rsi_value, 2), "rsi_direction": rsi_direction,
         "kdj_k": round(k, 2), "kdj_d": round(d, 2), "kdj_j": round(j, 2),
+        "signal_candle_direction": confirmation_candle,
+        "exhaustion_overbought_pullback_confirmed": overbought_pullback_confirmed,
+        "exhaustion_oversold_pullback_confirmed": oversold_pullback_confirmed,
+        "exhaustion_confirmation_candle_required": True,
+        "exhaustion_entry_mode": "COUNTER_TREND_PULLBACK_AFTER_CLOSED_CANDLE",
         "rsi_overbought_exhaustion": exhaustion_call, "rsi_oversold_exhaustion": exhaustion_put,
         "exhaustion_priority": "WAIT_OVERBOUGHT" if exhaustion_call else "WAIT_OVERSOLD" if exhaustion_put else "NORMAL",
         "flow_passed": flow_confirmed, "volume_passed": volume_confirmed,
