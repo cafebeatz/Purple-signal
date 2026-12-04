@@ -4056,51 +4056,31 @@ async def confirm_signal(signal_id: str, user=Depends(get_current_user)):
     preparation = pending_doc.get("entry_preparation") or {}
     if preparation.get("status") != "PREPARADA":
         raise HTTPException(status_code=409, detail="Sinal identificado. A ordem ainda está sendo preparada na janela de 20 segundos antes do fechamento da vela.")
-    # A pré-validação ocorre em T-20s; antes do envio, confirma novamente o
-    # candle mais recente para não encaminhar uma direção que já perdeu força.
-    asset = pending_doc.get("asset")
-    # O cache live_candles pode ser limpo na virada da vela. Reutiliza candles
-    # fechados e, se necessário, consulta a corretora antes de desistir da ordem.
-    live_candles = (
-        state.get("live_candles", {}).get(asset)
-        or state.get("candles", {}).get(asset)
-        or []
-    )
-    if len(live_candles) < 50:
-        try:
-            fresh_candles = await get_candles(session, asset, "M1", count=60)
-            if len(fresh_candles or []) >= 50:
-                live_candles = fresh_candles
-                state.setdefault("candles", {})[asset] = fresh_candles
-        except Exception as exc:  # noqa: BLE001
-            logger.warning(
-                "Não foi possível atualizar candles para confirmação manual user=%s signal=%s asset=%s: %s",
-                user_id, signal_id, asset, str(exc)[:180],
-            )
-    if len(live_candles) < 50:
-        raise HTTPException(status_code=409, detail="A corretora ainda não forneceu 50 candles válidos para revalidar a entrada. Nenhuma ordem foi enviada.")
-    fresh_analysis = _analyze_with_confirmed_momentum_reversal(live_candles)
-    manual_indicators = fresh_analysis.get("indicators") or {}
-    manual_status = str(manual_indicators.get("final_entry_confirmation", "NO_CANDIDATE")).upper()
-    manual_direction = str(fresh_analysis.get("direction") or "NEUTRO").upper()
-    if manual_direction not in {"CALL", "PUT"}:
-        manual_direction = str(fresh_analysis.get("candidate_direction") or manual_indicators.get("candidate_direction") or "NEUTRO").upper()
+    # A estratégia já foi calculada e preparada antecipadamente pelo scanner.
+    # No clique de confirmação, reaproveita o snapshot aprovado e valida apenas
+    # validade/estado operacional; não recalcula RSI, KDJ ou médias novamente.
+    manual_indicators = pending_doc.get("indicators") or {}
+    manual_status = str(
+        manual_indicators.get("final_entry_confirmation", "NO_CANDIDATE")
+    ).upper()
+    manual_direction = str(pending_doc.get("direction") or "NEUTRO").upper()
     if not (
-        bool(fresh_analysis.get("ready"))
-        and manual_direction == str(pending_doc.get("direction") or "NEUTRO").upper()
+        bool(pending_doc.get("entry_confirmed"))
         and manual_direction in {"CALL", "PUT"}
         and bool(manual_indicators.get("final_entry_confirmation_passed"))
         and _entry_status_approved(manual_status)
-        and float(fresh_analysis.get("confidence") or 0) >= float(state.get("min_confidence") or 0)
+        and float(pending_doc.get("confidence") or 0) >= float(state.get("min_confidence") or 0)
+        and float(pending_doc.get("expires_at") and parse_iso(pending_doc["expires_at"]).timestamp() or 0) > utc_now().timestamp()
     ):
-        # A validação manual declarou explicitamente este sinal perdido:
-        # descarta o registro, sem deixar resíduos no histórico ou no recente.
         await db.signals.delete_one({
             "id": signal_id, "user_id": user_id,
             "result": "PENDENTE", "approval_status": "AGUARDANDO_CONFIRMACAO",
             "trade.order_id": {"$in": [None, ""]},
         })
-        raise HTTPException(status_code=409, detail="O sinal perdeu a confirmação técnica e foi descartado. Nenhuma ordem foi enviada; aguarde um novo sinal.");
+        raise HTTPException(
+            status_code=409,
+            detail="A preparação não está mais válida. Nenhuma ordem foi enviada; aguarde um novo sinal.",
+        )
 
     claimed = await db.signals.update_one(
         {"id": signal_id, "user_id": user_id, "result": "PENDENTE", "approval_status": "AGUARDANDO_CONFIRMACAO", "expires_at": {"$gt": iso_now()}},
