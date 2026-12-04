@@ -3259,12 +3259,14 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     )
 
     protection_reason = None
-    if overbought_zone:
-        candidate = "NEUTRO"
-        protection_reason = "EXAUSTAO_COMPRA_RSI80_90_AGUARDANDO_SAIDA_E_1_CANDLE_PARA_VENDA"
-    elif oversold_zone:
+    # Prioridade explícita: verificar primeiro exaustão de venda (sobrevenda),
+    # depois exaustão de compra (sobrecompra), antes de qualquer entrada.
+    if oversold_zone:
         candidate = "NEUTRO"
         protection_reason = "EXAUSTAO_VENDA_RSI22_19_AGUARDANDO_SAIDA_E_1_CANDLE_PARA_COMPRA"
+    elif overbought_zone:
+        candidate = "NEUTRO"
+        protection_reason = "EXAUSTAO_COMPRA_RSI80_90_AGUARDANDO_SAIDA_E_1_CANDLE_PARA_VENDA"
     # Depois de respeitar a prioridade das zonas de exaustão,
     # a reversão pode ser candidata; a ordenação J/K/D e MA9/20
     # ainda serão exigidas abaixo antes de liberar a ordem.
@@ -3309,7 +3311,7 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     )
     rsi_kdj_confirmed = bool(
         (candidate == "CALL" and (
-            kdj_call and (rsi_call or oversold_pullback_confirmed)
+            kdj_call and rsi_call
         ))
         or (candidate == "PUT" and (
             kdj_put and (rsi_put or overbought_pullback_confirmed)
