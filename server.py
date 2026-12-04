@@ -1410,11 +1410,21 @@ async def _process_delayed_entries(user_id: str, state: dict, session: BrokerSes
             (chosen_direction == "CALL" and rsi_direction == "DOWN" and kdj_direction == "DOWN")
             or (chosen_direction == "PUT" and rsi_direction == "UP" and kdj_direction == "UP")
         )
+        # Sinais que já chegaram ao ranking como confirmados pela estratégia
+        # não passam por uma segunda confirmação técnica nem aguardam outra vela.
+        # A autorização de entrada usa a direção confirmada e o limite de confiança
+        # escolhido pelo usuário no ranking; os bloqueios operacionais e de risco
+        # continuam sendo aplicados em _auto_trade_locked().
         confirmed = (
             bool(analysis.get("ready"))
             and chosen_direction in {"CALL", "PUT"}
-            and final_passed
-            and _entry_status_approved(final_status)
+            and (
+                preconfirmed
+                or (
+                    final_passed
+                    and _entry_status_approved(final_status)
+                )
+            )
             and float(analysis.get("confidence") or 0) >= float(state.get("min_confidence") or 0)
         )
         if not confirmed:
