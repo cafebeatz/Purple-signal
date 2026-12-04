@@ -1,19 +1,18 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
 <defs>
- <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#24094c"/><stop offset=".58" stop-color="#10132f"/><stop offset="1" stop-color="#042c48"/></linearGradient>
- <linearGradient id="brain" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#f0abfc"/><stop offset=".48" stop-color="#a855f7"/><stop offset="1" stop-color="#22d3ee"/></linearGradient>
- <filter id="glow"><feGaussianBlur stdDeviation="7" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+ <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#35105f"/><stop offset=".55" stop-color="#160b2c"/><stop offset="1" stop-color="#080511"/></linearGradient>
+ <linearGradient id="line" x1="0" y1="0" x2="1" y2="0"><stop stop-color="#a855f7"/><stop offset=".55" stop-color="#d8b4fe"/><stop offset="1" stop-color="#7e22ce"/></linearGradient>
+ <filter id="glow"><feGaussianBlur stdDeviation="10" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
 </defs>
 <rect width="512" height="512" rx="112" fill="url(#bg)"/>
-<rect x="18" y="18" width="476" height="476" rx="98" fill="none" stroke="#a855f7" stroke-width="7" opacity=".75"/>
-<g fill="none" stroke="#22d3ee" stroke-width="5" opacity=".65"><path d="M38 150h55l20 20h24M450 140h-42l-20 20h-22M42 360h55l18-18h24M466 355h-55l-18-18h-20"/><circle cx="38" cy="150" r="7"/><circle cx="450" cy="140" r="7"/><circle cx="42" cy="360" r="7"/><circle cx="466" cy="355" r="7"/></g>
-<g filter="url(#glow)" fill="url(#brain)" stroke="#f5d0fe" stroke-width="5" stroke-linejoin="round">
-<path d="M254 105c-22-27-66-25-82 7-34-7-61 20-55 53-29 17-33 57-7 78-14 31 4 66 35 72 5 34 38 53 68 39 16 24 47 27 66 8 24 18 57 8 66-20 32-4 48-37 34-65 25-25 19-63-10-79 5-35-25-63-58-54-11-31-43-45-69-30-5-4-11-7-18-9z"/>
+<rect x="18" y="18" width="476" height="476" rx="98" fill="none" stroke="#a855f7" stroke-width="8" opacity=".8"/>
+<g fill="none" stroke="#6b21a8" stroke-width="5" opacity=".65"><path d="M70 390h372M70 300h372M70 210h372M70 120h372"/></g>
+<g fill="#7e22ce" stroke="#d8b4fe" stroke-width="5">
+<rect x="105" y="265" width="42" height="125" rx="9"/><rect x="235" y="190" width="42" height="200" rx="9"/><rect x="365" y="105" width="42" height="285" rx="9"/>
 </g>
-<g fill="none" stroke="#25104f" stroke-width="8" stroke-linecap="round" opacity=".9"><path d="M251 118v217M178 151l28 28-18 26 28 22-20 24 24 27-10 34M322 151l-27 25 17 27-24 22 19 26-22 25 12 31M130 222h39l17 17M350 213h-35l-19 18M147 291h43l16 19M337 288h-37l-18 21"/></g>
-<g fill="#67e8f9" filter="url(#glow)"><circle cx="178" cy="151" r="7"/><circle cx="322" cy="151" r="7"/><circle cx="130" cy="222" r="7"/><circle cx="350" cy="213" r="7"/><circle cx="147" cy="291" r="7"/><circle cx="337" cy="288" r="7"/></g>
-<path d="M112 365c67 42 222 42 289-1" fill="none" stroke="#c084fc" stroke-width="10" stroke-linecap="round"/>
-<text x="256" y="303" text-anchor="middle" font-family="Arial,sans-serif" font-size="104" font-weight="900" font-style="italic" fill="#fff" stroke="#581c87" stroke-width="3" paint-order="stroke">PS</text>
-<text x="256" y="431" text-anchor="middle" font-family="Arial,sans-serif" font-size="34" font-weight="800" letter-spacing="7" fill="#e9d5ff">PURPLE</text>
-<text x="256" y="468" text-anchor="middle" font-family="Arial,sans-serif" font-size="22" font-weight="700" letter-spacing="5" fill="#67e8f9">ANALYST</text>
+<g fill="none" stroke="url(#line)" stroke-width="19" stroke-linecap="round" stroke-linejoin="round" filter="url(#glow)">
+<path d="m78 235 92-65 85 31 154-105"/>
+<path d="M357 96h52v52"/>
+</g>
+<g fill="#f3e8ff" filter="url(#glow)"><circle cx="170" cy="170" r="9"/><circle cx="255" cy="201" r="9"/><circle cx="409" cy="96" r="10"/></g>
 </svg>
