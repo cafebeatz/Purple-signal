@@ -33,8 +33,8 @@ def kdj_custom(
     high: pd.Series,
     low: pd.Series,
     close: pd.Series,
-    period: int = 14,
-    k_period: int = 9,
+    period: int = 9,
+    k_period: int = 3,
     d_period: int = 3,
 ):
     """KDJ 9,3,3: janela RSV=9, suavização K=3, D=3 e J=3K-2D."""
@@ -1191,8 +1191,8 @@ def kdj_custom(
     high: pd.Series,
     low: pd.Series,
     close: pd.Series,
-    period: int = 14,
-    k_period: int = 9,
+    period: int = 9,
+    k_period: int = 3,
     d_period: int = 3,
 ):
     """KDJ 9,3,3: janela RSV=9, suavização K=3, D=3 e J=3K-2D."""
@@ -3139,10 +3139,10 @@ def _rsi_kdj_flow_gate(indicators: dict) -> dict:
 
 
 def _price_action_primary_gate(indicators: dict) -> dict:
-    """Liquidez/fluxo/tendência/volume contextualizam; RSI e KDJ disparam a entrada.
+    """Fluxo/volume selecionam; EMA 5/10 marca timing e EMA 20/50 filtra macro.
 
-    Price Action, médias e estruturas ficam como confirmações adicionais,
-    nunca como gatilho obrigatório.
+    KDJ 9,3,3 identifica cruzamentos e exaustão; RSI confirma direção.
+    Nas zonas de exaustão, a reversão ignora o filtro das EMAs.
     """
     rsi_value = float(indicators.get("rsi", 50.0) or 50.0)
     rsi_direction = str(indicators.get("rsi_direction", "FLAT")).upper()
@@ -3256,8 +3256,8 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     else:
         directional_volume = 0.0
 
-    # Normal: EMA 9/20/50, KDJ e RSI confirmam a direção da varredura.
-    # Reversão: EMAs e oposição do fluxo não bloqueiam; RSI confirma a virada.
+    # Normal: EMA 5/10 marca entrada e EMA 20/50 filtra a tendência macro.
+    # Reversão: o filtro das EMAs é ignorado; RSI confirma a virada KDJ.
     aligned_strength = (
         primary_buyer - primary_seller if candidate == "CALL"
         else primary_seller - primary_buyer if candidate == "PUT" else 0.0
