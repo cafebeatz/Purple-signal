@@ -3140,35 +3140,24 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     # Fluxo e volume escolhem primeiro o lado da varredura.
     # RSI e KDJ/J entram depois como confirmação da entrada.
     j_direction = "UP" if j > j_prev else "DOWN" if j < j_prev else "FLAT"
-    # O KDJ só confirma quando J COMPLETA a travessia das duas linhas.
-    # CALL: J estava abaixo de K e D e fecha acima das duas.
-    # PUT: J estava acima de K e D e fecha abaixo das duas.
-    j_cross_up_into_band = bool(
-        j_prev <= min(k_prev, d_prev) and j > max(k, d)
-    )
-    j_cross_down_into_band = bool(
-        j_prev >= max(k_prev, d_prev) and j < min(k, d)
-    )
-    kdj_call = j_cross_up_into_band
-    kdj_put = j_cross_down_into_band
-    rsi_call = rsi_value > 50.0
-    rsi_put = rsi_value < 50.0
-    call_trigger = bool(rsi_call and j_cross_up_into_band)
-    put_trigger = bool(rsi_put and j_cross_down_into_band)
-
-    # As duas médias devem estar inteiramente de um lado da vela anterior.
+    # J só confirma após concluir a travessia das duas linhas K/D.
+    j_cross_up_complete = bool(j_prev <= min(k_prev, d_prev) and j > max(k, d))
+    j_cross_down_complete = bool(j_prev >= max(k_prev, d_prev) and j < min(k, d))
+    kdj_call = j_cross_up_complete
+    kdj_put = j_cross_down_complete
+    rsi_call = rsi_value > 50.0 and rsi_direction == "UP"
+    rsi_put = rsi_value < 50.0 and rsi_direction == "DOWN"
     ema9_value = float(indicators.get("ema9", 0.0) or 0.0)
     ema20_value = float(indicators.get("ema20", 0.0) or 0.0)
-    previous_candle_high = float(indicators.get("previous_candle_high", 0.0) or 0.0)
-    previous_candle_low = float(indicators.get("previous_candle_low", 0.0) or 0.0)
-    ma9_20_above_previous_candle = bool(
-        ema9_value > 0 and ema20_value > 0 and previous_candle_high > 0
-        and ema9_value > previous_candle_high and ema20_value > previous_candle_high
+    ema50_value = float(indicators.get("ema50", 0.0) or 0.0)
+    ema_trend = (
+        "CALL" if ema9_value > ema20_value > ema50_value else
+        "PUT" if ema9_value < ema20_value < ema50_value else "NEUTRO"
     )
-    ma9_20_below_previous_candle = bool(
-        ema9_value > 0 and ema20_value > 0 and previous_candle_low > 0
-        and ema9_value < previous_candle_low and ema20_value < previous_candle_low
-    )
+    j_cross_up_into_band = j_cross_up_complete
+    j_cross_down_into_band = j_cross_down_complete
+    call_trigger = bool(rsi_call and j_cross_up_complete)
+    put_trigger = bool(rsi_put and j_cross_down_complete)
 
     primary_flow = 0.60 * float(indicators.get("market_flow", 0.0) or 0.0) + 0.40 * float(indicators.get("candle_flow", 0.0) or 0.0)
     flow_volume_available = bool(indicators.get("flow_volume_available", False))
@@ -3188,107 +3177,26 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     )
     candidate = flow_candidate
 
-    # Posição do J em relação a K/D é usada especificamente para reconhecer
-    # extremos de exaustão, não para definir a direção normal.
-    j_below_both = bool(j < k and j < d)
-    j_above_both = bool(j > k and j > d)
-    rsi_j_call_alert = False
-    rsi_j_put_alert = False
-
-    alert_market_flow = float(indicators.get("market_flow", 0.0) or 0.0)
-    alert_candle_flow = float(indicators.get("candle_flow", 0.0) or 0.0)
-    alert_flow = 0.60 * alert_market_flow + 0.40 * alert_candle_flow
-    alert_trend = str(indicators.get("trend_direction", "NEUTRO")).upper()
-    alert_buyer = float(indicators.get("buyer_strength_score", 0.0) or 0.0)
-    alert_seller = float(indicators.get("seller_strength_score", 0.0) or 0.0)
-    alert_volume_available = bool(indicators.get("flow_volume_available", False))
-    alert_volume_call = max(
-        float(indicators.get("market_volume_flow", 0.0) or 0.0),
-        float(indicators.get("candle_volume_flow", 0.0) or 0.0),
-    ) if alert_volume_available else max(alert_market_flow, alert_candle_flow)
-    alert_volume_put = max(
-        -float(indicators.get("market_volume_flow", 0.0) or 0.0),
-        -float(indicators.get("candle_volume_flow", 0.0) or 0.0),
-    ) if alert_volume_available else max(-alert_market_flow, -alert_candle_flow)
-
-    strong_force_call = bool(
-        rsi_direction == "UP" and alert_trend == "CALL"
-        and alert_flow >= 0.20 and alert_buyer >= 65
-        and alert_volume_call >= 0.15
-    )
-    strong_force_put = bool(
-        rsi_direction == "DOWN" and alert_trend == "PUT"
-        and alert_flow <= -0.20 and alert_seller >= 65
-        and alert_volume_put >= 0.15
-    )
-    rsi_j_call_allowed = bool(rsi_j_call_alert and strong_force_call)
-    rsi_j_put_allowed = bool(rsi_j_put_alert and strong_force_put)
+    # Primeiro a varredura por fluxo/volume qualifica o ativo.
+    # Em exaustão KDJ, o cruzamento de J contra K/D busca reversão;
+    # RSI precisa apontar na direção da operação.
+    j_upper_exhaustion = bool(80.0 <= j <= 90.0 or 80.0 <= j_prev <= 90.0)
+    j_lower_exhaustion = bool(10.0 <= j <= 20.0 or 10.0 <= j_prev <= 20.0)
+    reversal_put = bool(flow_candidate == "CALL" and j_upper_exhaustion
+                        and j_cross_down_complete and rsi_direction == "DOWN")
+    reversal_call = bool(flow_candidate == "PUT" and j_lower_exhaustion
+                         and j_cross_up_complete and rsi_direction == "UP")
+    normal_call = bool(flow_candidate == "CALL" and j_cross_up_complete
+                       and rsi_call and ema_trend == "CALL")
+    normal_put = bool(flow_candidate == "PUT" and j_cross_down_complete
+                      and rsi_put and ema_trend == "PUT")
+    candidate = ("CALL" if reversal_call or normal_call else
+                 "PUT" if reversal_put or normal_put else "NEUTRO")
+    reversal_mode = bool(reversal_call or reversal_put)
+    overbought_pullback_confirmed = reversal_put
+    oversold_pullback_confirmed = reversal_call
     rsi_j_alert_reason = None
-    if rsi_j_call_alert:
-        candidate = "CALL" if rsi_j_call_allowed else "NEUTRO"
-        if not rsi_j_call_allowed:
-            rsi_j_alert_reason = "ALERTA_RSI_ACIMA_51_J_ABAIXO_SEM_FORCA_COMPRADORA"
-    elif rsi_j_put_alert:
-        candidate = "PUT" if rsi_j_put_allowed else "NEUTRO"
-        if not rsi_j_put_allowed:
-            rsi_j_alert_reason = "ALERTA_RSI_ABAIXO_41_J_ACIMA_SEM_FORCA_VENDEDORA"
-
-    # Exaustão RSI: nunca perseguir o impulso que levou ao extremo.
-    # A vela mais recente do conjunto é a vela M1 já fechada; só libera
-    # a operação contrária quando RSI + KDJ/J + essa vela confirmam retração.
-    overbought_recent = bool(indicators.get(
-        "exhaustion_overbought_recent", indicators.get("exhaustion_overbought", False)
-    ))
-    oversold_recent = bool(indicators.get(
-        "exhaustion_oversold_recent", indicators.get("exhaustion_oversold", False)
-    ))
-    rsi_previous = float(indicators.get("rsi_previous", rsi_value) or rsi_value)
-    rsi_previous_previous = float(
-        indicators.get("rsi_previous_previous", rsi_previous) or rsi_previous
-    )
-    # Exaustão: 80+ suspende CALL; 22- suspende PUT.
-    # A reversão só pode entrar no candle fechado seguinte ao candle que saiu da zona.
-    overbought_zone = bool(rsi_value >= 80.0 or overbought_recent)
-    oversold_zone = bool(rsi_value <= 22.0 or oversold_recent)
-    confirmation_candle = str(indicators.get("signal_candle_direction", "NEUTRO")).upper()
-
-    # O candle anterior (i-1) precisa ter saído da zona; o atual (i) é
-    # exatamente um candle depois. RSI, J e candle precisam confirmar a reversão.
-    overbought_exit_one_candle_later = bool(
-        80.0 <= rsi_previous_previous <= 100.0
-        and rsi_previous < 80.0 and rsi_value < 80.0
-    )
-    oversold_exit_one_candle_later = bool(
-        0.0 <= rsi_previous_previous <= 22.0
-        and rsi_previous > 22.0 and rsi_value > 22.0
-    )
-    overbought_pullback_confirmed = bool(
-        overbought_exit_one_candle_later
-        and rsi_direction == "DOWN" and j_direction == "DOWN"
-        and confirmation_candle == "PUT"
-    )
-    oversold_pullback_confirmed = bool(
-        oversold_exit_one_candle_later
-        and rsi_direction == "UP" and j_direction == "UP"
-        and confirmation_candle == "CALL"
-    )
-
     protection_reason = None
-    # Prioridade explícita: verificar primeiro exaustão de venda (sobrevenda),
-    # depois exaustão de compra (sobrecompra), antes de qualquer entrada.
-    if oversold_zone:
-        candidate = "NEUTRO"
-        protection_reason = "EXAUSTAO_VENDA_RSI22_19_AGUARDANDO_SAIDA_E_1_CANDLE_PARA_COMPRA"
-    elif overbought_zone:
-        candidate = "NEUTRO"
-        protection_reason = "EXAUSTAO_COMPRA_RSI80_90_AGUARDANDO_SAIDA_E_1_CANDLE_PARA_VENDA"
-    # Depois de respeitar a prioridade das zonas de exaustão,
-    # a reversão pode ser candidata; a ordenação J/K/D e MA9/20
-    # ainda serão exigidas abaixo antes de liberar a ordem.
-    elif overbought_pullback_confirmed:
-        candidate = "PUT"
-    elif oversold_pullback_confirmed:
-        candidate = "CALL"
 
     flow_direction = str(indicators.get("flow_direction", "NEUTRO")).upper()
     trend_direction = str(indicators.get("trend_direction", "NEUTRO")).upper()
@@ -3313,37 +3221,35 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     else:
         directional_volume = 0.0
 
-    # O fluxo/volume são o gatilho principal; candle forte confirma o lado.
-    # RSI e J precisam confirmar esse mesmo lado antes de liberar a entrada.
+    # Normal: EMA 9/20/50, KDJ e RSI confirmam a direção da varredura.
+    # Reversão: EMAs e oposição do fluxo não bloqueiam; RSI confirma a virada.
     aligned_strength = (
         primary_buyer - primary_seller if candidate == "CALL"
         else primary_seller - primary_buyer if candidate == "PUT" else 0.0
     )
     candle_primary_confirmed = bool(
-        candidate in ("CALL", "PUT")
-        and primary_candle == candidate
+        candidate in ("CALL", "PUT") and primary_candle == candidate
         and aligned_strength >= 10
     )
     rsi_kdj_confirmed = bool(
-        (candidate == "CALL" and (
-            kdj_call and rsi_call
-        ))
-        or (candidate == "PUT" and (
-            kdj_put and (rsi_put or overbought_pullback_confirmed)
-        ))
+        (candidate == "CALL" and kdj_call and
+         (rsi_direction == "UP" if reversal_mode else rsi_call))
+        or (candidate == "PUT" and kdj_put and
+            (rsi_direction == "DOWN" if reversal_mode else rsi_put))
     )
-    ma9_20_position_confirmed = bool(
-        (candidate == "CALL" and ma9_20_below_previous_candle)
-        or (candidate == "PUT" and ma9_20_above_previous_candle)
+    ema_trend_confirmed = bool(
+        reversal_mode or (candidate in ("CALL", "PUT") and ema_trend == candidate)
     )
+    ma9_20_position_confirmed = ema_trend_confirmed
+    ma9_20_above_previous_candle = ema_trend == "PUT"
+    ma9_20_below_previous_candle = ema_trend == "CALL"
     opposing_flow = candidate in ("CALL", "PUT") and directional_flow <= -0.18
     opposing_trend = candidate in ("CALL", "PUT") and trend_direction in ("CALL", "PUT") and trend_direction != candidate
-    strong_opposition = bool(opposing_flow and opposing_trend)
+    strong_opposition = bool(not reversal_mode and opposing_flow and opposing_trend)
     passed = bool(
-        candidate in ("CALL", "PUT")
-        and ma9_20_position_confirmed
+        candidate in ("CALL", "PUT") and ema_trend_confirmed
         and rsi_kdj_confirmed
-        and candle_primary_confirmed
+        and (reversal_mode or candle_primary_confirmed)
         and not strong_opposition
     )
     direction = candidate if passed else "NEUTRO"
@@ -3369,10 +3275,10 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         "BLOQUEADO_POR_FLUXO_E_TENDENCIA_FORTEMENTE_CONTRARIOS" if strong_opposition else
         protection_reason if protection_reason else
         rsi_j_alert_reason if rsi_j_alert_reason else
-        "AGUARDANDO_MA9_20_FORA_DA_VELA_ANTERIOR" if candidate in ("CALL", "PUT") and not ma9_20_position_confirmed else
-        "AGUARDANDO_ORDENACAO_KDJ_J_K_D_E_RSI" if candidate in ("CALL", "PUT") and not rsi_kdj_confirmed else
+        "AGUARDANDO_TENDENCIA_EMA_9_20_50" if candidate in ("CALL", "PUT") and not ema_trend_confirmed else
+        "AGUARDANDO_CRUZAMENTO_J_K_D_E_CONFIRMACAO_RSI" if candidate in ("CALL", "PUT") and not rsi_kdj_confirmed else
         "AGUARDANDO_GATILHO_RSI_KDJ" if candidate == "NEUTRO" else
-        "RSI_KDJ_REVERSAO_J_CONFIRMADA" if j_cross_up_into_band and direction == "CALL" or j_cross_down_into_band and direction == "PUT" else
+        "REVERSAO_KDJ_EXAUSTAO_RSI_CONFIRMADA" if reversal_mode and direction in ("CALL", "PUT") else
         "RSI_KDJ_DIRECAO_CONFIRMADA"
     )
     confirmations = sum((trend_confirmed, flow_confirmed, candle_confirmed, volume_confirmed,
