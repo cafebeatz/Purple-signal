@@ -3198,6 +3198,21 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     oversold_pullback_confirmed = reversal_call
     rsi_j_alert_reason = None
     protection_reason = None
+    # Metadados compatíveis com o painel legado; os alertas RSI/J antigos
+    # foram substituídos pela confirmação objetiva de reversão acima.
+    j_below_both = bool(j < k and j < d)
+    j_above_both = bool(j > k and j > d)
+    rsi_j_call_alert = False
+    rsi_j_put_alert = False
+    rsi_j_call_allowed = False
+    rsi_j_put_allowed = False
+    strong_force_call = False
+    strong_force_put = False
+    confirmation_candle = str(indicators.get("signal_candle_direction", "NEUTRO")).upper()
+    overbought_zone = j_upper_exhaustion
+    oversold_zone = j_lower_exhaustion
+    overbought_exit_one_candle_later = reversal_put
+    oversold_exit_one_candle_later = reversal_call
 
     flow_direction = str(indicators.get("flow_direction", "NEUTRO")).upper()
     trend_direction = str(indicators.get("trend_direction", "NEUTRO")).upper()
@@ -3342,14 +3357,14 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         "exhaustion_overbought_pullback_confirmed": overbought_pullback_confirmed,
         "exhaustion_oversold_pullback_confirmed": oversold_pullback_confirmed,
         "exhaustion_confirmation_candle_required": True,
-        "exhaustion_entry_mode": "EXIT_ZONE_THEN_WAIT_ONE_CLOSED_CANDLE",
+        "exhaustion_entry_mode": "J_CROSSES_K_D_WITH_RSI_CONFIRMATION",
         "exhaustion_overbought_zone": [80.0, 90.0],
-        "exhaustion_oversold_zone": [22.0, 19.0],
-        "exhaustion_wait_one_candle_after_exit": True,
+        "exhaustion_oversold_zone": [10.0, 20.0],
+        "exhaustion_wait_one_candle_after_exit": False,
         "exhaustion_overbought_exit_one_candle_later": overbought_exit_one_candle_later,
         "exhaustion_oversold_exit_one_candle_later": oversold_exit_one_candle_later,
         "rsi_overbought_exhaustion": overbought_zone, "rsi_oversold_exhaustion": oversold_zone,
-        "exhaustion_priority": "WAIT_OVERBOUGHT" if overbought_zone else "WAIT_OVERSOLD" if oversold_zone else "NORMAL",
+        "exhaustion_priority": "REVERSAL_PUT" if reversal_put else "REVERSAL_CALL" if reversal_call else "NORMAL",
         "flow_passed": flow_confirmed, "volume_passed": volume_confirmed,
         "volume_available": volume_available,
         "volume_source": "REAL_VOLUME" if volume_available else "OHLC_ESTIMATED",
@@ -3357,7 +3372,7 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         "candle_reference_confirmed": candle_confirmed,
         "candle_strength_balance": round(aligned_candle, 2),
         "structure_confirmation": structure_confirmed, "ema_confirmation": ema_confirmed,
-        "ema_role": "ADDITIONAL_CONFIRMATION_NOT_TRIGGER",
+        "ema_role": "PRIMARY_TREND_FILTER_9_20_50_EXCEPT_KDJ_EXHAUSTION_REVERSALS",
         "confirmations_count": confirmations, "confirmations": evidence,
         "rsi_kdj_confirmation": bool(call_trigger or put_trigger),
         "trend_direction": trend_direction, "flow_direction": flow_direction,
@@ -3368,7 +3383,7 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         "minimum_score": 0, "minimum_confirmations": 0,
         "indicator_priority": ["LIQUIDITY_SELECTION", "FLOW_AND_VOLUME_PRIMARY_TRIGGER",
                                "CANDLE_STRENGTH_CONFIRMATION", "RSI_DIRECTION_CONFIRMATION", "KDJ_J_DIRECTION_OR_REVERSAL_CONFIRMATION",
-                               "MA9_20_100_CONFIRMATION", "PRICE_ACTION_AND_STRUCTURE_CONFIRMATION"],
+                               "EMA_9_20_50_TREND_CONFIRMATION_EXCEPT_EXHAUSTION_REVERSALS", "PRICE_ACTION_AND_STRUCTURE_CONFIRMATION"],
     }
 
 
