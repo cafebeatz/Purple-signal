@@ -3209,34 +3209,48 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     oversold_recent = bool(indicators.get(
         "exhaustion_oversold_recent", indicators.get("exhaustion_oversold", False)
     ))
-    exhaustion_call = bool(rsi_value >= 75.0 or overbought_recent)
-    exhaustion_put = bool(rsi_value <= 23.0 or oversold_recent)
+    rsi_previous = float(indicators.get("rsi_previous", rsi_value) or rsi_value)
+    rsi_previous_previous = float(
+        indicators.get("rsi_previous_previous", rsi_previous) or rsi_previous
+    )
+    # Exaustão: 80+ suspende CALL; 22- suspende PUT.
+    # A reversão só pode entrar no candle fechado seguinte ao candle que saiu da zona.
+    overbought_zone = bool(rsi_value >= 80.0 or overbought_recent)
+    oversold_zone = bool(rsi_value <= 22.0 or oversold_recent)
     confirmation_candle = str(indicators.get("signal_candle_direction", "NEUTRO")).upper()
 
-    # RSI em 75+ com J abaixo de K e D: suspende compra e procura reversão
-    # vendedora. A venda só é liberada com RSI e J descendentes e candle PUT.
+    # O candle anterior (i-1) precisa ter saído da zona; o atual (i) é
+    # exatamente um candle depois. RSI, J e candle precisam confirmar a reversão.
+    overbought_exit_one_candle_later = bool(
+        80.0 <= rsi_previous_previous <= 100.0
+        and rsi_previous < 80.0 and rsi_value < 80.0
+    )
+    oversold_exit_one_candle_later = bool(
+        0.0 <= rsi_previous_previous <= 22.0
+        and rsi_previous > 22.0 and rsi_value > 22.0
+    )
     overbought_pullback_confirmed = bool(
-        exhaustion_call and j_below_both
+        overbought_exit_one_candle_later
         and rsi_direction == "DOWN" and j_direction == "DOWN"
         and confirmation_candle == "PUT"
     )
-    # RSI em 23 ou menos com J acima de K e D: muda a busca para compra.
-    # CALL só é liberada com RSI e J ascendentes e candle CALL.
     oversold_pullback_confirmed = bool(
-        exhaustion_put and j_above_both
+        oversold_exit_one_candle_later
         and rsi_direction == "UP" and j_direction == "UP"
         and confirmation_candle == "CALL"
     )
 
     protection_reason = None
-    if exhaustion_call:
-        candidate = "PUT" if overbought_pullback_confirmed else "NEUTRO"
-        if not overbought_pullback_confirmed:
-            protection_reason = "ZONA_RSI75_80_OU_SUPERIOR_AGUARDANDO_VENDA"
-    elif exhaustion_put:
-        candidate = "CALL" if oversold_pullback_confirmed else "NEUTRO"
-        if not oversold_pullback_confirmed:
-            protection_reason = "ZONA_RSI23_18_OU_INFERIOR_AGUARDANDO_COMPRA"
+    if overbought_zone:
+        candidate = "NEUTRO"
+        protection_reason = "EXAUSTAO_COMPRA_RSI80_90_AGUARDANDO_SAIDA_E_1_CANDLE_PARA_VENDA"
+    elif oversold_zone:
+        candidate = "NEUTRO"
+        protection_reason = "EXAUSTAO_VENDA_RSI22_19_AGUARDANDO_SAIDA_E_1_CANDLE_PARA_COMPRA"
+    elif overbought_pullback_confirmed:
+        candidate = "PUT"
+    elif oversold_pullback_confirmed:
+        candidate = "CALL"
 
     flow_direction = str(indicators.get("flow_direction", "NEUTRO")).upper()
     trend_direction = str(indicators.get("trend_direction", "NEUTRO")).upper()
@@ -3273,8 +3287,12 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         and aligned_strength >= 10
     )
     rsi_kdj_confirmed = bool(
-        (candidate == "CALL" and call_trigger)
-        or (candidate == "PUT" and put_trigger)
+        (candidate == "CALL" and (
+            call_trigger or oversold_pullback_confirmed
+        ))
+        or (candidate == "PUT" and (
+            put_trigger or overbought_pullback_confirmed
+        ))
     )
     opposing_flow = candidate in ("CALL", "PUT") and directional_flow <= -0.18
     opposing_trend = candidate in ("CALL", "PUT") and trend_direction in ("CALL", "PUT") and trend_direction != candidate
@@ -3363,7 +3381,12 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         "exhaustion_overbought_pullback_confirmed": overbought_pullback_confirmed,
         "exhaustion_oversold_pullback_confirmed": oversold_pullback_confirmed,
         "exhaustion_confirmation_candle_required": True,
-        "exhaustion_entry_mode": "COUNTER_TREND_PULLBACK_AFTER_CLOSED_CANDLE",
+        "exhaustion_entry_mode": "EXIT_ZONE_THEN_WAIT_ONE_CLOSED_CANDLE",
+        "exhaustion_overbought_zone": [80.0, 90.0],
+        "exhaustion_oversold_zone": [22.0, 19.0],
+        "exhaustion_wait_one_candle_after_exit": True,
+        "exhaustion_overbought_exit_one_candle_later": overbought_exit_one_candle_later,
+        "exhaustion_oversold_exit_one_candle_later": oversold_exit_one_candle_later,
         "rsi_overbought_exhaustion": exhaustion_call, "rsi_oversold_exhaustion": exhaustion_put,
         "exhaustion_priority": "WAIT_OVERBOUGHT" if exhaustion_call else "WAIT_OVERSOLD" if exhaustion_put else "NORMAL",
         "flow_passed": flow_confirmed, "volume_passed": volume_confirmed,
