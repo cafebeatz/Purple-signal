@@ -60,8 +60,32 @@ def score_asset(candles: list[dict]) -> dict:
     trend_strength = abs(slope) * (len(close) - 1) / price_scale
     trend_direction = "CALL" if slope > 0 else "PUT" if slope < 0 else "NEUTRO"
 
+    # Primeira etapa: liquidez/atividade negociável antes do estudo direcional.
+    # O feed de opções pode não expor volume real; nesse caso usamos atividade OHLC
+    # como proxy e identificamos explicitamente a origem, sem chamar isso de volume.
+    recent_ranges = np.maximum(high[-20:] - low[-20:], 0.0)
+    recent_scale = np.maximum(np.abs(close[-20:]), 1e-12)
+    active_ratio = float(np.mean((recent_ranges / recent_scale) > 1e-6))
+    volume = pd.to_numeric(df.get("volume", pd.Series(dtype=float)), errors="coerce").fillna(0).clip(lower=0)
+    has_volume = bool(len(volume) and float(volume.sum()) > 0)
+    if has_volume:
+        volume_reference = max(float(volume.median()), 1e-12)
+        liquidity_volume_ratio = float(volume.tail(5).mean() / volume_reference)
+        liquid = bool(active_ratio >= 0.60 and liquidity_volume_ratio >= 0.25)
+        liquidity_source = "OHLC_ACTIVITY_AND_FEED_VOLUME"
+        liquidity_points = min(15.0, 9.0 * min(active_ratio / 0.80, 1.0) + 6.0 * min(liquidity_volume_ratio / 1.0, 1.0))
+    else:
+        liquidity_volume_ratio = None
+        liquid = bool(active_ratio >= 0.65)
+        liquidity_source = "OHLC_ACTIVITY_PROXY_NO_REAL_VOLUME"
+        liquidity_points = min(15.0, 15.0 * min(active_ratio / 0.85, 1.0))
     criteria: dict[str, dict] = {}
-    score = 0.0
+    criteria["liquidez"] = {
+        "liquid": liquid, "active_candle_ratio": round(active_ratio, 3),
+        "volume_ratio": round(liquidity_volume_ratio, 2) if liquidity_volume_ratio is not None else None,
+        "source": liquidity_source, "points": round(liquidity_points, 1), "max": 15,
+    }
+    score = liquidity_points
 
     flow_points = min(20.0, abs(flow) * 25.0)
     criteria["fluxo_candles"] = {"value": round(flow, 3), "points": round(flow_points, 1), "max": 20}
@@ -111,9 +135,9 @@ def score_asset(candles: list[dict]) -> dict:
     result.update({
         # Com OHLCV válido, o ativo segue para o motor técnico. A pontuação
         # permanece disponível apenas para ordenar/inspecionar o ranking.
-        "qualified": True, "score": round(score, 1),
+        "qualified": True, "liquid": liquid, "liquidity_score": round(liquidity_points, 1), "liquidity_source": liquidity_source, "score": round(score / 115.0 * 100.0, 1),
         "direction_bias": direction if direction != "NEUTRO" else trend_direction,
         "criteria": criteria,
-        "reason": "ANALISADO_SEM_NOTA_MINIMA",
+        "reason": "ATIVO_LIQUIDO_ANALISADO" if liquid else "LIQUIDEZ_INSUFICIENTE",
     })
     return result
