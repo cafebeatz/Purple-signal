@@ -1460,18 +1460,14 @@ async def _prepare_manual_entries(user_id: str, state: dict, session: BrokerSess
             continue
 
         asset = doc.get("asset")
-        candles = state.get("live_candles", {}).get(asset) or []
-        if len(candles) < 50:
-            continue
-
-        analysis = _analyze_with_confirmed_momentum_reversal(candles)
-        indicators = analysis.get("indicators") or {}
+        # Reaproveita a análise já aprovada no scanner; só verifica condições
+        # operacionais e a autorização técnica persistida, sem recalcular RSI/KDJ/EMAs.
+        indicators = doc.get("indicators") or {}
         final_status = str(indicators.get("final_entry_confirmation", "NO_CANDIDATE")).upper()
         final_passed = bool(indicators.get("final_entry_confirmation_passed"))
-        direction = str(analysis.get("direction") or "NEUTRO").upper()
-        if direction not in {"CALL", "PUT"}:
-            direction = str(analysis.get("candidate_direction") or indicators.get("candidate_direction") or "NEUTRO").upper()
-        expected_direction = str(doc.get("direction") or "NEUTRO").upper()
+        direction = str(doc.get("direction") or "NEUTRO").upper()
+        expected_direction = direction
+        confidence = float(doc.get("confidence") or 0)
 
         await _refresh_risk_state(user_id)
         ready = (
@@ -1479,12 +1475,13 @@ async def _prepare_manual_entries(user_id: str, state: dict, session: BrokerSess
             and not state.get("paused")
             and asset in session.assets
             and not state.get("risk_halted")
-            and bool(analysis.get("ready"))
+            and bool(doc.get("ready", doc.get("signal_ready", False)))
+            and bool(doc.get("entry_confirmed"))
             and direction == expected_direction
             and direction in {"CALL", "PUT"}
             and final_passed
             and _entry_status_approved(final_status)
-            and float(analysis.get("confidence") or 0) >= float(state.get("min_confidence") or 0)
+            and confidence >= float(state.get("min_confidence") or 0)
         )
 
         current = doc.get("entry_preparation") or {}
@@ -1494,13 +1491,13 @@ async def _prepare_manual_entries(user_id: str, state: dict, session: BrokerSess
 
         preparation = {
             "status": status,
-            "seconds_before_close": 0,
+            "seconds_before_close": 20,
             "prepared_at": iso_now() if ready else None,
             "last_checked_at": iso_now(),
             "reason": (
-                "Pré-validação concluída; aguardando autorização do operador."
+                "Análise do scanner reaproveitada; validações operacionais concluídas, aguardando autorização do operador."
                 if ready else
-                "Aguardando confirmação técnica, conexão, ativo ou liberação de risco."
+                "Aguardando confirmação técnica já registrada ou liberação operacional."
             ),
         }
         await db.signals.update_one(
@@ -1512,7 +1509,6 @@ async def _prepare_manual_entries(user_id: str, state: dict, session: BrokerSess
             },
             {"$set": {
                 "entry_preparation": preparation,
-                "indicators": indicators,
             }},
         )
 
@@ -2034,6 +2030,7 @@ async def _scan_loop(user_id: str) -> None:
                 )
                 fetched_at = utc_now().timestamp()
                 progress["fetched"] += len(batch)
+                batch_signal_results = []
 
                 for asset in batch:
                     incoming = batch_data.get(asset) or []
@@ -2320,6 +2317,7 @@ async def _scan_loop(user_id: str) -> None:
                                 ranking_results.append(mode_item)
                                 if is_candidate and can_execute_m1:
                                     signal_results.append(mode_item)
+                                    batch_signal_results.append(mode_item)
                     else:
                         batch_diagnostics["candles_missing"] += 1
                         # Ativo confirmado sem retorno de candles também permanece
@@ -2362,6 +2360,59 @@ async def _scan_loop(user_id: str) -> None:
                     progress["analyzed"] += 1
                     progress["remaining"] = max(0, progress["total"] - progress["analyzed"])
                     state["scan_progress"] = dict(progress)
+
+                # Persiste o melhor candidato confirmado deste lote imediatamente.
+                # Assim o automático/semiautomático não depende do fim da varredura total.
+                eligible_batch = [
+                    item for item in batch_signal_results
+                    if bool(item.get("entry_confirmed"))
+                    and float(item.get("confidence") or 0) >= float(state.get("min_confidence") or 0)
+                ]
+                if eligible_batch:
+                    eligible_batch.sort(
+                        key=lambda item: (
+                            float(item.get("confidence") or 0),
+                            float(item.get("scanner_score") or 0),
+                            int(item.get("candle_ts") or 0),
+                        ),
+                        reverse=True,
+                    )
+                    candidate = eligible_batch[0]
+                    signal_key = f"{candidate['asset']}:{candidate.get('option_type') or 'binary'}"
+                    last_candle = state["last_signal_candle"].get(signal_key)
+                    queued_or_open = await db.signals.find_one(
+                        {
+                            "user_id": user_id,
+                            "session_id": state["session_id"],
+                            "result": "PENDENTE",
+                            "approval_status": {"$in": [
+                                "AGUARDANDO_REAVALIACAO", "EXECUTANDO_REAVALIACAO",
+                                "EXECUTANDO", "AUTOMATICO_ENVIADO", "CONFIRMADO",
+                                "ENVIO_INDETERMINADO", "AGUARDANDO_CONFIRMACAO",
+                            ]},
+                        },
+                        {"_id": 1},
+                    )
+                    if last_candle != candidate.get("candle_ts") and not queued_or_open:
+                        same = await db.signals.find_one(
+                            {
+                                "user_id": user_id,
+                                "session_id": state["session_id"],
+                                "asset": candidate["asset"],
+                                "option_type": candidate.get("option_type") or "binary",
+                                "candle_ts": candidate["candle_ts"],
+                            },
+                            {"_id": 1},
+                        )
+                        if not same:
+                            doc = _signal_doc(user_id, candidate, tf, session, state)
+                            await db.signals.insert_one(doc)
+                            state["last_signal_candle"][signal_key] = candidate["candle_ts"]
+                            state["message"] = (
+                                f"Candidato confirmado no lote: {candidate['asset']} "
+                                f"{candidate['direction']} ({candidate['confidence']}%). "
+                                "Preparando entrada sem aguardar os demais ativos."
+                            )
 
                 logger.info(
                     "Scanner lote broker=%s tf=%s total=%d com_candles=%d sem_candles=%d "
@@ -2508,7 +2559,20 @@ async def _scan_loop(user_id: str) -> None:
                     {"_id": 1},
                 )
 
-                if last_candle != best["candle_ts"] and not same:
+                queued_or_open = await db.signals.find_one(
+                    {
+                        "user_id": user_id,
+                        "session_id": state["session_id"],
+                        "result": "PENDENTE",
+                        "approval_status": {"$in": [
+                            "AGUARDANDO_REAVALIACAO", "EXECUTANDO_REAVALIACAO",
+                            "EXECUTANDO", "AUTOMATICO_ENVIADO", "CONFIRMADO",
+                            "ENVIO_INDETERMINADO", "AGUARDANDO_CONFIRMACAO",
+                        ]},
+                    },
+                    {"_id": 1},
+                )
+                if last_candle != best["candle_ts"] and not same and not queued_or_open:
                     doc = _signal_doc(user_id, best, tf, session, state)
                     state["last_signal_candle"][signal_key] = best["candle_ts"]
 
