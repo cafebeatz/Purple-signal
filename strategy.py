@@ -2052,14 +2052,24 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     j_before_previous = float(j.iloc[i - 2])
     j_turning_up = bool(j_now > j_previous and j_previous <= j_before_previous)
     j_turning_down = bool(j_now < j_previous and j_previous >= j_before_previous)
-    kdj_call_alignment = bool(j_now > k_now > d_now)
-    kdj_put_alignment = bool(d_now > k_now > j_now)
+    # Gatilho KDJ por cruzamento completo de J através de K e D.
+    j_cross_up_complete = bool(
+        j_previous <= min(k_previous, d_previous)
+        and j_now > max(k_now, d_now)
+    )
+    j_cross_down_complete = bool(
+        j_previous >= max(k_previous, d_previous)
+        and j_now < min(k_now, d_now)
+    )
+    kdj_call_alignment = j_cross_up_complete
+    kdj_put_alignment = j_cross_down_complete
     # Região de sobrevenda: RSI entre 10 e 24, inclusive.
     rsi_oversold = 10 <= rsi_value <= 24
     kdj_oversold = j_now <= -13
     kdj_call_exhaustion = bool(rsi_oversold and kdj_oversold)
-    kdj_call_trigger = bool(kdj_call_exhaustion or kdj_call_alignment or (j_turning_up and rsi_value > 31))
-    kdj_put_trigger = bool(kdj_put_alignment or (j_turning_down and rsi_value < 41))
+    # Exaustão não substitui o cruzamento completo de J.
+    kdj_call_trigger = j_cross_up_complete
+    kdj_put_trigger = j_cross_down_complete
     entry_call_trigger = kdj_call_trigger
     entry_put_trigger = kdj_put_trigger
     rsi_overbought = rsi_value >= 70
@@ -3130,16 +3140,21 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     # Fluxo e volume escolhem primeiro o lado da varredura.
     # RSI e KDJ/J entram depois como confirmação da entrada.
     j_direction = "UP" if j > j_prev else "DOWN" if j < j_prev else "FLAT"
-    j_cross_up_into_band = bool(k > d and j_prev <= d_prev and d < j < k)
-    j_cross_down_into_band = bool(k < d and j_prev >= d_prev and k < j < d)
-    # Regra nova: a posição ordenada completa do KDJ é obrigatória.
-    # CALL: J > K > D. PUT: J < K < D.
-    kdj_call = bool(j > k > d)
-    kdj_put = bool(j < k < d)
+    # O KDJ só confirma quando J COMPLETA a travessia das duas linhas.
+    # CALL: J estava abaixo de K e D e fecha acima das duas.
+    # PUT: J estava acima de K e D e fecha abaixo das duas.
+    j_cross_up_into_band = bool(
+        j_prev <= min(k_prev, d_prev) and j > max(k, d)
+    )
+    j_cross_down_into_band = bool(
+        j_prev >= max(k_prev, d_prev) and j < min(k, d)
+    )
+    kdj_call = j_cross_up_into_band
+    kdj_put = j_cross_down_into_band
     rsi_call = rsi_value > 50.0
     rsi_put = rsi_value < 50.0
-    call_trigger = bool(rsi_call and kdj_call)
-    put_trigger = bool(rsi_put and kdj_put)
+    call_trigger = bool(rsi_call and j_cross_up_into_band)
+    put_trigger = bool(rsi_put and j_cross_down_into_band)
 
     # As duas médias devem estar inteiramente de um lado da vela anterior.
     ema9_value = float(indicators.get("ema9", 0.0) or 0.0)
