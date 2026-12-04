@@ -3077,10 +3077,99 @@ async def competition_join(user=Depends(get_current_user)):
 async def admin_competition_participants(user=Depends(get_current_user)):
     if not _member_admin(user):
         raise HTTPException(status_code=403, detail="Acesso exclusivo do administrador.")
+
     participants = await db.competition_participants.find(
         {}, {"_id": 0}
     ).sort("joined_at", DESCENDING).to_list(5000)
-    return {"items": participants, "total": len(participants)}
+    user_ids = [p.get("user_id") for p in participants if p.get("user_id")]
+    stats_by_user = {}
+
+    if user_ids:
+        # A semana da competição segue o calendário local de São Paulo.
+        local_tz = timezone(timedelta(hours=-3))
+        local_now = datetime.now(local_tz)
+        week_start_local = datetime.combine(
+            local_now.date() - timedelta(days=local_now.weekday()),
+            time.min,
+            tzinfo=local_tz,
+        )
+        week_start_utc = week_start_local.astimezone(timezone.utc).isoformat()
+
+        # Somente operações REAL, não simuladas, fechadas e com resultado
+        # financeiro confirmado pela corretora entram no placar.
+        settled = await db.signals.find(
+            {
+                "user_id": {"$in": user_ids},
+                "account_type": {"$regex": "^real$", "$options": "i"},
+                "simulated": {"$ne": True},
+                "trade.order_id": {"$nin": [None, ""]},
+                "trade.status": "FECHADA",
+                "trade.profit": {"$ne": None},
+                "result": {"$in": ["WIN", "LOSS", "EMPATE"]},
+                "settled_at": {"$ne": None},
+            },
+            {
+                "_id": 0, "user_id": 1, "result": 1,
+                "trade.profit": 1, "settled_at": 1,
+            },
+        ).to_list(20000)
+
+        for participant in participants:
+            uid = participant.get("user_id")
+            stats_by_user[uid] = {
+                "trades": 0, "wins": 0, "losses": 0, "ties": 0,
+                "profit": 0.0, "week_trades": 0,
+                "week_wins": 0, "week_losses": 0, "week_ties": 0,
+                "week_profit": 0.0,
+            }
+
+        for signal in settled:
+            uid = signal.get("user_id")
+            stats = stats_by_user.get(uid)
+            if stats is None:
+                continue
+            try:
+                profit = float((signal.get("trade") or {}).get("profit"))
+            except (TypeError, ValueError):
+                continue
+            result = str(signal.get("result") or "").upper()
+            stats["trades"] += 1
+            stats["profit"] += profit
+            if result == "WIN":
+                stats["wins"] += 1
+            elif result == "LOSS":
+                stats["losses"] += 1
+            else:
+                stats["ties"] += 1
+
+            settled_at = str(signal.get("settled_at") or "")
+            if settled_at >= week_start_utc:
+                stats["week_trades"] += 1
+                stats["week_profit"] += profit
+                if result == "WIN":
+                    stats["week_wins"] += 1
+                elif result == "LOSS":
+                    stats["week_losses"] += 1
+                else:
+                    stats["week_ties"] += 1
+
+    items = []
+    for participant in participants:
+        uid = participant.get("user_id")
+        stats = stats_by_user.get(uid, {})
+        items.append({
+            **participant,
+            **{key: round(value, 2) if key in {"profit", "week_profit"} else value
+               for key, value in stats.items()},
+        })
+    items.sort(key=lambda item: (item.get("profit", 0), item.get("week_profit", 0)), reverse=True)
+    return {
+        "items": items,
+        "total": len(items),
+        "account_scope": "REAL",
+        "week_start": week_start_utc if user_ids else None,
+        "counting_rule": "Somente ordens reais fechadas, não simuladas e confirmadas pela corretora.",
+    }
 
 
 @api.get("/admin/members")
