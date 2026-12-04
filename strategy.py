@@ -2068,11 +2068,11 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     recent_j_extremes = j.tail(exhaustion_window)
     overbought_positions = [
         pos for pos, value in enumerate(recent_rsi_extremes.tolist())
-        if pd.notna(value) and 75.0 <= float(value) <= 100.0
+        if pd.notna(value) and 80.0 <= float(value) <= 100.0
     ]
     oversold_positions = [
         pos for pos, value in enumerate(recent_rsi_extremes.tolist())
-        if pd.notna(value) and 0.0 <= float(value) <= 23.0
+        if pd.notna(value) and 0.0 <= float(value) <= 22.0
     ]
     exhaustion_overbought_age = (
         len(recent_rsi_extremes) - 1 - overbought_positions[-1]
