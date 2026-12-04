@@ -3193,7 +3193,7 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         "exhaustion_oversold_recent", indicators.get("exhaustion_oversold", False)
     ))
     exhaustion_call = bool(rsi_value >= 70.0 or overbought_recent)
-    exhaustion_put = bool(rsi_value <= 23.0 or oversold_recent)
+    exhaustion_put = bool(rsi_value <= 25.0 or oversold_recent)
     confirmation_candle = str(indicators.get("signal_candle_direction", "NEUTRO")).upper()
 
     # Correção de sobrecompra: RSI perde força, KDJ vira para baixo e vela fecha bearish.
@@ -3203,11 +3203,11 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         and (kdj_put or j_cross_down_into_band)
         and confirmation_candle == "PUT"
     )
-    # Correção de sobrevenda: RSI ganha força, KDJ vira para cima e vela fecha bullish.
+    # Exaustão de venda: RSI <=25, J acima de K e D, RSI apontando para cima e vela bullish fechada confirmam CALL.
     oversold_pullback_confirmed = bool(
         exhaustion_put
         and rsi_direction == "UP"
-        and (kdj_call or j_cross_up_into_band)
+        and j_above_both
         and confirmation_candle == "CALL"
     )
 
