@@ -357,6 +357,38 @@ def _flow_components(df: pd.DataFrame, window: int = 12) -> dict:
         if volume_available else market_flow
     )
 
+    # Rompimento: fechamento atual além da máxima/mínima das cinco barras anteriores.
+    breakout_up = breakout_down = False
+    if len(recent) >= 6:
+        prior = recent.iloc[:-1].tail(5)
+        last_close = float(recent.close.iloc[-1])
+        breakout_up = last_close > float(prior.high.max())
+        breakout_down = last_close < float(prior.low.min())
+
+    # Exaustão: volume perde força, amplitude dos candles desacelera e aparece pavio longo.
+    ranges = (recent.high - recent.low).clip(lower=0.0)
+    range_deceleration = False
+    if len(ranges) >= 5:
+        previous_range_mean = float(ranges.iloc[-5:-2].mean())
+        latest_range_mean = float(ranges.iloc[-2:].mean())
+        range_deceleration = bool(
+            previous_range_mean > 0 and latest_range_mean <= previous_range_mean * 0.75
+        )
+    prior_volumes = volume.iloc[:-1].tail(4)
+    prior_volume_mean = float(prior_volumes.mean()) if len(prior_volumes) else 0.0
+    last_volume = float(volume.iloc[-1]) if len(volume) else 0.0
+    volume_fading = bool(
+        prior_volume_mean > 0 and last_volume <= prior_volume_mean * 0.70
+    )
+    last_upper_wick = float(upper_wick.iloc[-1]) if len(upper_wick) else 0.0
+    last_lower_wick = float(lower_wick.iloc[-1]) if len(lower_wick) else 0.0
+    exhaustion_top = bool(
+        volume_fading and range_deceleration and last_upper_wick >= 0.45
+    )
+    exhaustion_bottom = bool(
+        volume_fading and range_deceleration and last_lower_wick >= 0.45
+    )
+
     values = {
         "market_flow": float(np.clip(market_flow, -1.0, 1.0)),
         "candle_flow": float(np.clip(candle_flow, -1.0, 1.0)),
@@ -364,6 +396,14 @@ def _flow_components(df: pd.DataFrame, window: int = 12) -> dict:
         "candle_wick_flow": float(np.clip(candle_wick_flow, -1.0, 1.0)),
         "candle_volume_flow": float(np.clip(candle_volume_flow, -1.0, 1.0)),
         "market_volume_flow": float(np.clip(market_volume_flow, -1.0, 1.0)),
+        "flow_breakout_up": bool(breakout_up),
+        "flow_breakout_down": bool(breakout_down),
+        "flow_volume_fading": bool(volume_fading),
+        "flow_range_deceleration": bool(range_deceleration),
+        "flow_exhaustion_top": bool(exhaustion_top),
+        "flow_exhaustion_bottom": bool(exhaustion_bottom),
+        "flow_upper_wick_ratio": round(last_upper_wick, 3),
+        "flow_lower_wick_ratio": round(last_lower_wick, 3),
     }
 
     active_values = (
@@ -3193,9 +3233,11 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     primary_candle = str(indicators.get("candle_strength_direction", "NEUTRO")).upper()
     primary_buyer = float(indicators.get("buyer_strength_score", 0.0) or 0.0)
     primary_seller = float(indicators.get("seller_strength_score", 0.0) or 0.0)
+    flow_breakout_up = bool(indicators.get("flow_breakout_up", False))
+    flow_breakout_down = bool(indicators.get("flow_breakout_down", False))
     flow_candidate = (
-        "CALL" if primary_flow >= 0.04 and primary_volume >= 0.03 else
-        "PUT" if primary_flow <= -0.04 and primary_volume <= -0.03 else
+        "CALL" if primary_flow >= 0.04 and primary_volume >= 0.03 and flow_breakout_up else
+        "PUT" if primary_flow <= -0.04 and primary_volume <= -0.03 and flow_breakout_down else
         "NEUTRO"
     )
     candidate = flow_candidate
@@ -3205,10 +3247,18 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     # RSI precisa apontar na direção da operação.
     j_upper_exhaustion = bool(80.0 <= j <= 90.0 or 80.0 <= j_prev <= 90.0)
     j_lower_exhaustion = bool(10.0 <= j <= 20.0 or 10.0 <= j_prev <= 20.0)
-    reversal_put = bool(flow_candidate == "CALL" and j_upper_exhaustion
-                        and j_cross_down_complete and rsi_direction == "DOWN")
-    reversal_call = bool(flow_candidate == "PUT" and j_lower_exhaustion
-                         and j_cross_up_complete and rsi_direction == "UP")
+    exhaustion_top = bool(indicators.get("flow_exhaustion_top", False))
+    exhaustion_bottom = bool(indicators.get("flow_exhaustion_bottom", False))
+    reversal_put = bool(
+        (flow_candidate == "CALL" or exhaustion_top) and j_upper_exhaustion
+        and j_cross_down_complete and rsi_direction == "DOWN"
+        and (exhaustion_top or flow_candidate == "CALL")
+    )
+    reversal_call = bool(
+        (flow_candidate == "PUT" or exhaustion_bottom) and j_lower_exhaustion
+        and j_cross_up_complete and rsi_direction == "UP"
+        and (exhaustion_bottom or flow_candidate == "PUT")
+    )
     normal_call = bool(flow_candidate == "CALL" and j_cross_up_complete
                        and rsi_call and ema_entry_call and ema_macro_trend == "CALL")
     normal_put = bool(flow_candidate == "PUT" and j_cross_down_complete
