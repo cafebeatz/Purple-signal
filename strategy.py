@@ -1095,7 +1095,7 @@ def analyze_candles(candles: list[dict]) -> dict:
         ),
         "rsi_period": 14,
         "rsi_overbought": 80,
-        "rsi_oversold": 20,
+        "rsi_oversold": 24,
         "entry_confirmations": int(confirm_count),
         "brain_score": int(brain_score),
         "signal_mode": signal_mode if direction != "NEUTRO" else "NONE",
@@ -2043,7 +2043,8 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     j_turning_down = bool(j_now < j_previous and j_previous >= j_before_previous)
     kdj_call_alignment = bool(j_now > k_now > d_now)
     kdj_put_alignment = bool(d_now > k_now > j_now)
-    rsi_oversold = rsi_value <= 20
+    # Região de sobrevenda: RSI entre 10 e 24, inclusive.
+    rsi_oversold = 10 <= rsi_value <= 24
     kdj_oversold = j_now <= -13
     kdj_call_exhaustion = bool(rsi_oversold and kdj_oversold)
     kdj_call_trigger = bool(kdj_call_exhaustion or kdj_call_alignment or (j_turning_up and rsi_value > 31))
@@ -2063,7 +2064,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     ]
     oversold_positions = [
         pos for pos, value in enumerate(recent_rsi_extremes.tolist())
-        if pd.notna(value) and float(value) <= 20.0
+        if pd.notna(value) and 10.0 <= float(value) <= 24.0
     ]
     exhaustion_overbought_age = (
         len(recent_rsi_extremes) - 1 - overbought_positions[-1]
@@ -2688,7 +2689,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         "rsi_overbought": 80,
         "rsi_oversold": 20,
         "rsi_overbought_range": [80, 100],
-        "rsi_oversold_range": [0, 20],
+        "rsi_oversold_range": [10, 24],
         "entry_confirmations": int(confirm_count),
         "brain_score": int(brain_score),
         "signal_mode": signal_mode if direction != "NEUTRO" else "NONE",
