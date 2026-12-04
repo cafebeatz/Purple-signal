@@ -90,7 +90,7 @@ JWT_SECRET = os.environ["JWT_SECRET"]
 JWT_ALG = "HS256"
 ACCESS_MIN = 60 * 24
 
-app = FastAPI(title="Purple Signal Analyst")
+app = FastAPI(title="Purple Analyst")
 api = APIRouter(prefix="/api")
 
 
@@ -2691,7 +2691,7 @@ async def market_news(pair: str = Query(default="ALL", max_length=24), user=Depe
 
 @api.get("/")
 async def api_root():
-    return {"service": "Purple Signal Analyst", "status": "ok"}
+    return {"service": "Purple Analyst", "status": "ok"}
 
 
 
