@@ -2125,7 +2125,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         else "NEUTRO"
     )
     ema50_bull = ema50_direction == "CALL"
-    ema50_bear = ema50_direction == "PUT'
+    ema50_bear = ema50_direction == "PUT"
 
     ema_spread_atr = (
         abs(ma9_value - ma20_value) / atr_value if atr_value > 0 else 0.0
