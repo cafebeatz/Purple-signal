@@ -3192,6 +3192,36 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     )
     passed = selected in {"CALL", "PUT"} and not strong_opposing_flow
     direction = selected if passed else "NEUTRO"
+
+    # Força da vela e volume são referências de confirmação/confiabilidade;
+    # não substituem RSI+KDJ nem bloqueiam sozinhos um gatilho alinhado.
+    directional_sign = 1.0 if selected == "CALL" else -1.0 if selected == "PUT" else 0.0
+    candle_strength_balance = buyer_strength - seller_strength
+    aligned_candle_strength = (
+        candle_strength_balance * directional_sign
+        if selected != "NEUTRO" else 0.0
+    )
+    candle_reference_confirmed = bool(
+        selected != "NEUTRO"
+        and candle_direction == selected
+        and aligned_candle_strength >= 15
+    )
+    volume_available = bool(indicators.get("flow_volume_available", False))
+    market_volume_flow = float(indicators.get("market_volume_flow", 0.0) or 0.0)
+    candle_volume_flow = float(indicators.get("candle_volume_flow", 0.0) or 0.0)
+    market_flow_reference = float(indicators.get("market_flow", 0.0) or 0.0)
+    candle_flow_reference = float(indicators.get("candle_flow", 0.0) or 0.0)
+    directional_volume_pressure = (
+        max(directional_sign * market_volume_flow, directional_sign * candle_volume_flow)
+        if volume_available and selected != "NEUTRO"
+        else max(directional_sign * market_flow_reference, directional_sign * candle_flow_reference)
+        if selected != "NEUTRO" else 0.0
+    )
+    volume_reference_confirmed = bool(
+        selected != "NEUTRO" and directional_volume_pressure >= 0.05
+    )
+    volume_reference_source = "REAL_VOLUME" if volume_available else "OHLC_ESTIMATED"
+
     reason = (
         "RSI_KDJ_EXHAUSTION_CONFIRMED" if passed and (exhaustion_put or exhaustion_call) else
         "RSI_KDJ_REVERSAL_CONFIRMED_AFTER_CLOSED_CANDLE" if passed and (central_reversal_call or central_reversal_put) else
@@ -3214,8 +3244,14 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         "fallback_confirmations": confirmations, "fallback_context_count": 0,
         "reason": reason, "primary_basis": "RSI14_KDJ1493_INTEGRATED_RULES",
         "flow_passed": bool(passed and not strong_opposing_flow),
-        "volume_passed": bool(passed), "volume_available": bool(indicators.get("flow_volume_available", False)),
-        "volume_source": "REAL_VOLUME" if indicators.get("flow_volume_available") else "OHLC_ESTIMATED",
+        "volume_passed": bool(volume_reference_confirmed),
+        "volume_available": volume_available,
+        "volume_source": volume_reference_source,
+        "candle_reference_confirmed": candle_reference_confirmed,
+        "candle_strength_balance": round(aligned_candle_strength, 2),
+        "volume_reference_confirmed": volume_reference_confirmed,
+        "directional_volume_pressure": round(directional_volume_pressure, 3),
+        "candle_volume_role": "CONFIRMATION_REFERENCE_NOT_PRIMARY_TRIGGER",
         "trend_direction": indicators.get("trend_direction", "NEUTRO"),
         "flow_direction": indicators.get("flow_direction", "NEUTRO"),
         "previous_candle_direction": indicators.get("previous_candle_direction", "NEUTRO"),
@@ -3354,6 +3390,15 @@ def _simultaneous_fusion(indicators: dict) -> dict:
         ))
         if trigger_gate.get("rsi_kdj_confirmation"):
             confidence += 5
+        # Vela e volume ajustam a confiança, mas não substituem nem anulam RSI+KDJ.
+        if trigger_gate.get("candle_reference_confirmed"):
+            confidence += 3
+        elif trigger_gate.get("candle_strength_balance", 0.0) <= -15:
+            confidence -= 2
+        if trigger_gate.get("volume_reference_confirmed"):
+            confidence += 3
+        elif trigger_gate.get("volume_available"):
+            confidence -= 1
         if trigger_gate.get("structure_confirmation"):
             confidence += 3
         # Peso adicional relevante para reversões confirmadas em extremos RSI.
@@ -3434,8 +3479,12 @@ def analyze_candles(candles: list[dict]) -> dict:
         "rsi_kdj_flow_gate_reason": fusion["trigger_gate"].get("reason"),
         "entry_requires_rsi_direction_confirmation": True,
         "entry_requires_kdj_j_position": True,
-        "entry_requires_candle_strength": True,
-        "entry_requires_directional_volume": True,
+        "entry_requires_candle_strength": False,
+        "entry_requires_directional_volume": False,
+        "candle_strength_role": "CONFIRMATION_REFERENCE",
+        "volume_role": "CONFIRMATION_REFERENCE",
+        "candle_volume_affect_direction": False,
+        "candle_volume_affect_confidence": True,
         "entry_flow_fallback": "OHLC_ESTIMATED_WHEN_FEED_VOLUME_UNAVAILABLE",
         "entry_requires_rsi_j_alignment": True,
         "trigger_precision_mode": "RSI_KDJ_PRIMARY_TRIGGER",
