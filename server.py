@@ -759,6 +759,15 @@ def _evaluate_asset_once(candles: list[dict]) -> tuple[dict, dict]:
         analysis["candidate_direction"] = "NEUTRO"
         analysis["confidence"] = 0
         indicators["entry_filter_passed"] = False
+        indicators["rsi_kdj_primary_trigger_passed"] = False
+        indicators["rsi_kdj_primary_trigger_reason"] = "LIQUIDEZ_INSUFICIENTE"
+        indicators["rsi_kdj_flow_gate_passed"] = False
+        indicators["rsi_kdj_flow_gate_reason"] = "LIQUIDEZ_INSUFICIENTE"
+        indicators["rsi_kdj_flow_gate"] = {
+            **dict(indicators.get("rsi_kdj_flow_gate") or {}),
+            "passed": False, "direction": "NEUTRO",
+            "reason": "LIQUIDEZ_INSUFICIENTE",
+        }
         indicators["final_entry_confirmation_passed"] = False
         indicators["final_entry_confirmation"] = "WAIT_LIQUIDITY_SELECTION"
         indicators["final_entry_confirmation_reason"] = "LIQUIDEZ_INSUFICIENTE"
