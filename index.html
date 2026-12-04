@@ -511,16 +511,25 @@ body:after{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;opac
   const API='/api';
   const DEVICE_ID_KEY='purple_signal_device_id';
   function createDeviceId(){
+    const valid=id=>typeof id==='string'&&/^[A-Za-z0-9._:-]{8,128}$/.test(id);
+    const generate=()=>((window.crypto&&crypto.randomUUID)?crypto.randomUUID():
+      'ps-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)+Math.random().toString(36).slice(2));
     try {
       let id=localStorage.getItem(DEVICE_ID_KEY);
-      if(!id){
-        id=(window.crypto&&crypto.randomUUID)?crypto.randomUUID():
-          'ps-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)+Math.random().toString(36).slice(2);
-        localStorage.setItem(DEVICE_ID_KEY,id);
-      }
+      if(valid(id))return id;
+      id=generate();
+      localStorage.setItem(DEVICE_ID_KEY,id);
       return id;
     } catch (_) {
-      return 'ps-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)+Math.random().toString(36).slice(2);
+      try {
+        let id=sessionStorage.getItem(DEVICE_ID_KEY);
+        if(valid(id))return id;
+        id=generate();
+        sessionStorage.setItem(DEVICE_ID_KEY,id);
+        return id;
+      } catch (_) {
+        return generate();
+      }
     }
   }
   const deviceId=createDeviceId();
