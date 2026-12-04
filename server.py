@@ -260,52 +260,27 @@ async def get_current_user(request: Request) -> dict:
 
 
 async def _claim_device_control(user_id: str, device_id: str, transfer: bool = False) -> tuple[dict, bool]:
-    """Registra um único dispositivo controlador usando compare-and-set no MongoDB."""
+    """Registra atividade sem bloquear outros dispositivos do mesmo usuário."""
     key = f"device-control:{user_id}"
-    for _ in range(5):
-        current = await db.device_control.find_one({"_id": key})
-        if current is None:
-            now = iso_now()
-            try:
-                await db.device_control.insert_one({
-                    "_id": key,
-                    "user_id": user_id,
-                    "device_id": device_id,
-                    "generation": 1,
-                    "created_at": now,
-                    "updated_at": now,
-                    "last_seen_at": now,
-                })
-            except DuplicateKeyError:
-                continue
-            current = await db.device_control.find_one({"_id": key})
-            return current or {}, True
-
-        if current.get("device_id") == device_id:
-            await db.device_control.update_one(
-                {"_id": key, "device_id": device_id},
-                {"$set": {"last_seen_at": iso_now()}},
-            )
-            return current, True
-
-        if not transfer:
-            return current, False
-
-        generation = int(current.get("generation") or 0)
-        changed = await db.device_control.update_one(
-            {"_id": key, "generation": generation},
-            {"$set": {
+    now = iso_now()
+    await db.device_control.update_one(
+        {"_id": key},
+        {
+            "$set": {"last_seen_at": now},
+            "$setOnInsert": {
+                "user_id": user_id,
                 "device_id": device_id,
-                "updated_at": iso_now(),
-                "last_seen_at": iso_now(),
-            }, "$inc": {"generation": 1}},
-        )
-        if changed.modified_count == 1:
-            updated = await db.device_control.find_one({"_id": key})
-            return updated or {}, True
-
-    current = await db.device_control.find_one({"_id": key}) or {}
-    return current, current.get("device_id") == device_id
+                "generation": 1,
+                "created_at": now,
+                "updated_at": now,
+            },
+        },
+        upsert=True,
+    )
+    current = await db.device_control.find_one({"_id": key}) or {
+        "user_id": user_id, "device_id": device_id, "generation": 1
+    }
+    return current, True
 
 
 def _validated_device_id(request: Request) -> str:
@@ -343,13 +318,9 @@ async def require_device_controller(
     request: Request,
     user=Depends(get_current_user),
 ):
+    # Qualquer aparelho autenticado do mesmo usuário pode operar a sessão compartilhada.
     device_id = _validated_device_id(request)
-    current, allowed = await _claim_device_control(user["id"], device_id)
-    if not allowed:
-        raise HTTPException(
-            status_code=423,
-            detail="Outro aparelho está controlando esta conta. Transfira o controle para este aparelho antes de enviar comandos.",
-        )
+    await _claim_device_control(user["id"], device_id)
     return True
 
 
@@ -3352,42 +3323,43 @@ async def me(request: Request, response: Response, user=Depends(get_current_user
 async def device_control_status(request: Request, user=Depends(get_current_user)):
     device_id = _validated_device_id(request)
     current = await db.device_control.find_one({"_id": f"device-control:{user['id']}"}) or {}
-    owner = current.get("device_id")
+    await _claim_device_control(user["id"], device_id)
     return {
         "ok": True,
-        "owner_device_id": owner,
-        "is_controller": bool(owner and owner == device_id),
+        "owner_device_id": current.get("device_id"),
+        "is_controller": True,
+        "shared": True,
         "generation": int(current.get("generation") or 0),
         "updated_at": current.get("updated_at"),
+        "message": "Sessão compartilhada ativa para os dispositivos desta conta.",
     }
 
 
 @api.post("/device-control/claim")
 async def device_control_claim(request: Request, user=Depends(get_current_user)):
     device_id = _validated_device_id(request)
-    current, allowed = await _claim_device_control(user["id"], device_id)
+    current, _ = await _claim_device_control(user["id"], device_id)
     return {
-        "ok": allowed,
-        "is_controller": allowed,
+        "ok": True,
+        "is_controller": True,
+        "shared": True,
         "owner_device_id": current.get("device_id"),
         "generation": int(current.get("generation") or 0),
-        "message": "Controle deste aparelho confirmado." if allowed else "Outro aparelho já está no controle.",
+        "message": "Aparelho integrado à sessão compartilhada desta conta.",
     }
 
 
 @api.post("/device-control/transfer")
 async def device_control_transfer(request: Request, user=Depends(get_current_user)):
     device_id = _validated_device_id(request)
-    current, allowed = await _claim_device_control(user["id"], device_id, transfer=True)
-    if not allowed:
-        raise HTTPException(status_code=409, detail="Não foi possível transferir o controle. Atualize o estado e tente novamente.")
-    logger.info("Controle transferido user=%s generation=%s", user["id"], current.get("generation"))
+    current, _ = await _claim_device_control(user["id"], device_id)
     return {
         "ok": True,
         "is_controller": True,
-        "owner_device_id": device_id,
+        "shared": True,
+        "owner_device_id": current.get("device_id"),
         "generation": int(current.get("generation") or 0),
-        "message": "Controle transferido. A sessão e as operações em andamento não foram reiniciadas.",
+        "message": "Sessão compartilhada ativa nos dispositivos desta conta.",
     }
 
 
