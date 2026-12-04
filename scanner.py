@@ -10,7 +10,7 @@ import math
 import numpy as np
 import pandas as pd
 
-MIN_CANDLES = 60
+MIN_CANDLES = 50
 
 
 def _safe_float(value: Any, default: float = 0.0) -> float:
@@ -30,7 +30,7 @@ def score_asset(candles: list[dict]) -> dict:
     if len(candles or []) < MIN_CANDLES:
         return result
 
-    df = pd.DataFrame(candles[-60:])
+    df = pd.DataFrame(candles[-50:])
     required = {"open", "high", "low", "close"}
     if not required.issubset(df.columns):
         result["reason"] = "OHLC_INCOMPLETO"
