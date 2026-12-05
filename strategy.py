@@ -33,8 +33,9 @@ def kdj_custom(high: pd.Series, low: pd.Series, close: pd.Series, period: int = 
     highest = high.rolling(period, min_periods=period).max()
     spread = (highest - lowest).replace(0, np.nan)
     rsv = (100 * (close - lowest) / spread).fillna(50)
-    k = rsv.ewm(alpha=1 / 3, adjust=False).mean()
-    d = k.ewm(alpha=1 / 3, adjust=False).mean()
+    # KDJ clássico 9-3-3: RSV de 9 períodos, K = SMA(3), D = SMA(3), J = 3K - 2D.
+    k = rsv.rolling(3, min_periods=1).mean()
+    d = k.rolling(3, min_periods=1).mean()
     j = 3 * k - 2 * d
     return k, d, j
 
@@ -2216,7 +2217,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         and k_now < 20.0 and d_now < 20.0
     )
     rsi_cross_up_30 = bool(
-        rsi_previous <= 30.0 and rsi_value > 30.0 and rsi_rising
+        rsi_previous <= 30.0 and rsi_value > 30.0 and rsi_value > rsi_previous
     )
     fast_stoch_val, slow_stoch_val = float(fast_stoch.iloc[i]), float(
         slow_stoch.iloc[i]
@@ -3391,6 +3392,9 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         "rsi_kdj_j_cross_priority": bool(rsi_kdj_j_priority),
         "kdj_j_cross_up_k_and_d": bool(j_crosses_up_kd),
         "kdj_j_cross_down_k_and_d": bool(j_crosses_down_kd),
+        "kdj_period": 9,
+        "kdj_smoothing_k": 3,
+        "kdj_smoothing_d": 3,
         "kdj_j_cross_entry_call": bool(normal_kdj_call),
         "kdj_kd_cross_up_oversold": bool(kdj_kd_cross_up_oversold),
         "rsi_cross_up_30": bool(rsi_cross_up_30),
