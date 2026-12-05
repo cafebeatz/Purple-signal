@@ -2990,6 +2990,28 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
                 )
 
     entry_context_warnings = []
+    # --- Gatilho direcional principal: cruzamento completo da linha J ---
+    # Fora da exaustão, o cruzamento de J sobre K e D, alinhado ao RSI,
+    # define diretamente a direção da entrada.
+    normal_kdj_call = bool(
+        j_crosses_up_kd and rsi_rising
+    )
+    normal_kdj_put = bool(
+        j_crosses_down_kd and rsi_falling
+    )
+    if not (
+        buy_exhausted or near_buy_exhaustion
+        or sell_exhausted or near_sell_exhaustion
+    ):
+        if normal_kdj_call:
+            direction = "CALL"
+            signal_mode = "KDJ_J_CROSS_RSI"
+            confirm_count = max(confirm_count, 3)
+        elif normal_kdj_put:
+            direction = "PUT"
+            signal_mode = "KDJ_J_CROSS_RSI"
+            confirm_count = max(confirm_count, 3)
+
     # --- Exaustão: aguardar SAÍDA da zona e operar no sentido da saída ---
     # Usa os 3 candles anteriores para identificar a zona e não perder a transição.
     distance_series = (close - ma20) / atr_series.replace(0, np.nan)
@@ -3018,15 +3040,13 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         prior_buy_exhaustion
         and not buy_exhaustion_active
         and rsi_falling
-        and j_falling
-        and j_now < min(k_now, d_now)
+        and j_crosses_down_kd
     )
     sell_exhaustion_exit = bool(
         prior_sell_exhaustion
         and not sell_exhaustion_active
         and rsi_rising
-        and j_rising
-        and j_now > max(k_now, d_now)
+        and j_crosses_up_kd
     )
 
     exhaustion_exit_pending_top = bool(
@@ -3312,6 +3332,8 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         "rsi_kdj_j_cross_priority": bool(rsi_kdj_j_priority),
         "kdj_j_cross_up_k_and_d": bool(j_crosses_up_kd),
         "kdj_j_cross_down_k_and_d": bool(j_crosses_down_kd),
+        "kdj_j_cross_entry_call": bool(normal_kdj_call),
+        "kdj_j_cross_entry_put": bool(normal_kdj_put),
         "rsi_extreme_call_trigger": bool(rsi_extreme_call_trigger),
         "rsi_extreme_put_trigger": bool(rsi_extreme_put_trigger),
         "fast_ma_turning_up": bool(fast_ma_turning_up),
