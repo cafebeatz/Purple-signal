@@ -2368,8 +2368,14 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     kdj_overbought = bool(118.0 <= j_now <= 133.0)
     kdj_oversold = bool(-33.0 <= j_now <= 3.0)
     # Zonas avaliadas no último candle FECHADO (índice ip), nunca na vela em formação.
-    buy_exhaustion_zone = bool(rsi_previous <= 23.0 or -33.0 <= j_previous <= 3.0)
-    sell_exhaustion_zone = bool(rsi_previous >= 77.0 or 118.0 <= j_previous <= 133.0)
+    buy_exhaustion_zone = bool(
+        rsi_value <= 23.0 or rsi_previous <= 23.0
+        or -33.0 <= j_now <= 3.0 or -33.0 <= j_previous <= 3.0
+    )
+    sell_exhaustion_zone = bool(
+        rsi_value >= 77.0 or rsi_previous >= 77.0
+        or 118.0 <= j_now <= 133.0 or 118.0 <= j_previous <= 133.0
+    )
     kdj_bull = kdj_flow_bull
     kdj_bear = kdj_flow_bear
     kdj_direction = "CALL" if kdj_bull else ("PUT" if kdj_bear else "NEUTRO")
