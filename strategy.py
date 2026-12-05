@@ -2394,6 +2394,35 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     distance_from_ema20_atr = (
         (price - ma20_value) / atr_value if atr_value > 0 else 0.0
     )
+
+    # --- Exaustão explícita: RSI 77/23, KDJ J 104/2 e distância ATR da EMA20 ---
+    near_buy_exhaustion = bool(
+        (70.0 <= rsi_value < 77.0)
+        or (90.0 <= j_now < 104.0)
+        or (1.0 <= distance_from_ema20_atr < 1.5)
+    )
+    near_sell_exhaustion = bool(
+        (23.0 < rsi_value <= 30.0)
+        or (2.0 < j_now <= 15.0)
+        or (-1.5 < distance_from_ema20_atr <= -1.0)
+    )
+    buy_exhausted = bool(
+        rsi_value >= 77.0
+        or j_now >= 104.0
+        or distance_from_ema20_atr >= 1.5
+    )
+    sell_exhausted = bool(
+        rsi_value <= 23.0
+        or j_now <= 2.0
+        or distance_from_ema20_atr <= -1.5
+    )
+    exhaustion_zone = (
+        "EXAUSTAO_COMPRA_TOPO" if buy_exhausted
+        else "EXAUSTAO_VENDA_FUNDO" if sell_exhausted
+        else "PRE_EXAUSTAO_COMPRA" if near_buy_exhaustion
+        else "PRE_EXAUSTAO_VENDA" if near_sell_exhaustion
+        else "NORMAL"
+    )
     previous_price = float(close.iloc[ip])
     last_open = float(df.open.iloc[i])
     last_close = float(df.close.iloc[i])
@@ -2946,14 +2975,52 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     if direction == "NEUTRO" and not reversal_alert_waiting_next_candle:
         call_score, put_score = candidate_scores["CALL"], candidate_scores["PUT"]
         if max(call_score, put_score) >= 4 and abs(call_score - put_score) >= 2:
-            direction = "CALL" if call_score > put_score else "PUT"
-            signal_mode = "CONFLUENCE_FORMING"
-            confirm_count = sum(candidate_conditions[direction].values())
-            brain_score = max(brain_score, min(88, 30 + candidate_scores[direction] * 4))
+            proposed_direction = "CALL" if call_score > put_score else "PUT"
+            # CONFLUENCE_FORMING representa tendência/fluxo, nunca reversão.
+            if (
+                (proposed_direction == "CALL" and not buy_exhausted)
+                or (proposed_direction == "PUT" and not sell_exhausted)
+            ):
+                direction = proposed_direction
+                signal_mode = "CONFLUENCE_FORMING"
+                confirm_count = sum(candidate_conditions[direction].values())
+                brain_score = max(
+                    brain_score,
+                    min(88, 30 + candidate_scores[direction] * 4),
+                )
+
+    # --- Bloqueio de entrada a favor da exaustão (preservando reversão válida) ---
+    entry_context_warnings = []
+    valid_reversal_modes = (
+        "MEAN_REVERSION",
+        "DIRECTIONAL_REVERSAL_ALERT",
+        "RSI_EXTREME_KDJ_FAST_MA_REVERSAL",
+        "EMA_MOMENTUM_CONFLICT_REVERSAL",
+        # Modo do gatilho prioritário RSI + KDJ J existente nesta MAIN.
+        "RSI_KDJ_J_CROSS",
+    )
+    is_valid_put_reversal = (
+        signal_mode in valid_reversal_modes and direction == "PUT"
+    )
+    is_valid_call_reversal = (
+        signal_mode in valid_reversal_modes and direction == "CALL"
+    )
+
+    if direction == "CALL" and buy_exhausted and not is_valid_call_reversal:
+        entry_context_warnings.append("EXAUSTAO_COMPRA_CALL_BLOQUEADA")
+        entry_filter_reasons.append("EXAUSTAO_COMPRA_CALL_BLOQUEADA")
+        direction = "NEUTRO"
+        signal_mode = "NONE"
+        confirm_count = 0
+    elif direction == "PUT" and sell_exhausted and not is_valid_put_reversal:
+        entry_context_warnings.append("EXAUSTAO_VENDA_PUT_BLOQUEADA")
+        entry_filter_reasons.append("EXAUSTAO_VENDA_PUT_BLOQUEADA")
+        direction = "NEUTRO"
+        signal_mode = "NONE"
+        confirm_count = 0
 
     # Alerta ainda não confirmado é informativo: não bloqueia o scanner nem
     # apaga o candidato principal. Quando a reversão confirma, ela prevalece.
-    entry_context_warnings = []
     if entry_conflict and not (reversal_put or reversal_call):
         entry_context_warnings.append("CONFLITO_ENTRE_FLUXO_E_REVERSAO_PONTUADO")
     if rsi_kdj_bullish_alignment and (
@@ -3239,6 +3306,11 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         "kdj_oversold_level": 2,
         "rsi_overbought_range": [77, 100],
         "rsi_oversold_range": [0, 23],
+        "exhaustion_zone": exhaustion_zone,
+        "near_buy_exhaustion": bool(near_buy_exhaustion),
+        "near_sell_exhaustion": bool(near_sell_exhaustion),
+        "buy_exhausted": bool(buy_exhausted),
+        "sell_exhausted": bool(sell_exhausted),
         "adx": round(adx_value, 2),
         "adx_status": (
             "FORTE"
