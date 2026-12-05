@@ -445,8 +445,8 @@ async def place_trade(
         raise ValueError(f"Expiração/timeframe não suportado: {timeframe!r}.")
     if option_type == "turbo" and timeframe != "M1":
         raise ValueError("Turbo exige expiração M1 nesta integração.")
-    if option_type == "binary" and timeframe == "M1":
-        raise ValueError("A API da IQ Option roteia expiração de 1 minuto como Turbo; use M5 ou M15 para Binary.")
+    if option_type == "binary" and timeframe == "M1" and str(session.broker).lower() == "iqoption":
+        raise ValueError("Na IQ Option, a expiração M1 deve ser enviada como Turbo; Binary exige M5 ou M15.")
     if session.simulated:
         if option_type != "binary":
             raise ValueError(f"A modalidade {option_type.upper()} não está disponível no modo simulado.")
