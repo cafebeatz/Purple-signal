@@ -3389,6 +3389,15 @@ def analyze_candles(candles: list[dict]) -> dict:
         "buy_setup": bool(setup.get("buy_setup", False)),
         "sell_setup": bool(setup.get("sell_setup", False)),
         "entry_filter_reasons": list(setup.get("reasons", [])),
+        "entry_filter_passed": setup["direction"] in ("CALL", "PUT"),
+        "final_entry_confirmation": "APPROVED" if setup["direction"] in ("CALL", "PUT") else "WAIT",
+        "final_entry_confirmation_passed": setup["direction"] in ("CALL", "PUT"),
+        "final_entry_confirmation_reason": (
+            "KDJ_RSI_EMA_CANDLE_VOLUME_CONFIRMADOS"
+            if setup["direction"] in ("CALL", "PUT")
+            else "AGUARDANDO_CONFLUENCIA_KDJ_RSI_EMA_CANDLE_VOLUME"
+        ),
+        "candidate_stage": "IDENTIFICADO" if setup["direction"] in ("CALL", "PUT") else "EM_FORMACAO",
         "ema_is_primary_trend_filter": True,
         "legacy_signal_rules_overridden": True,
     })
