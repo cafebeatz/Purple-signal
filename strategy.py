@@ -28,7 +28,7 @@ def rsi(series: pd.Series, period: int = 14) -> pd.Series:
     return (100 - 100 / (1 + rs)).fillna(50)
 
 
-def kdj_custom(high: pd.Series, low: pd.Series, close: pd.Series, period: int = 21):
+def kdj_custom(high: pd.Series, low: pd.Series, close: pd.Series, period: int = 9):
     lowest = low.rolling(period, min_periods=period).min()
     highest = high.rolling(period, min_periods=period).max()
     spread = (highest - lowest).replace(0, np.nan)
