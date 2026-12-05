@@ -547,6 +547,209 @@ def _advanced_structure_v5(df: pd.DataFrame, atr_value: float) -> dict:
 Direction = Literal["CALL", "PUT", "NEUTRO"]
 
 
+
+def _analyze_filters_primary(candles: list[dict]) -> dict:
+    """Estratégia principal sem RSI/KDJ: confluência de tendência, MACD,
+    ADX/ATR, fluxo OHLCV, estrutura, SMC, candle e pullback.
+    """
+    if not isinstance(candles, (list, tuple)) or len(candles) < 100:
+        return {"ready": False, "reason": "Candles insuficientes para EMA 100"}
+
+    df = pd.DataFrame(candles).copy()
+    for col in ("open", "high", "low", "close"):
+        if col not in df:
+            return {"ready": False, "reason": f"Campo obrigatório ausente: {col}"}
+        df[col] = pd.to_numeric(df[col], errors="coerce")
+    if "volume" not in df:
+        df["volume"] = 0.0
+    df["volume"] = pd.to_numeric(df["volume"], errors="coerce").fillna(0.0).clip(lower=0.0)
+    df = df.dropna(subset=["open", "high", "low", "close"]).reset_index(drop=True)
+    valid = (df.high >= df[["open", "close", "low"]].max(axis=1)) & (
+        df.low <= df[["open", "close", "high"]].min(axis=1)
+    )
+    df = df.loc[valid].reset_index(drop=True)
+    if len(df) < 100:
+        return {"ready": False, "reason": "Candles válidos insuficientes para EMA 100"}
+
+    close, high, low = df.close, df.high, df.low
+    i, ip = len(df) - 1, len(df) - 2
+    price = float(close.iloc[i])
+    ma9, ma20, ma50, ma100 = (ema(close, p) for p in (9, 20, 50, 100))
+    e9, e20, e50, e100 = (float(x.iloc[i]) for x in (ma9, ma20, ma50, ma100))
+    e9_prev, e20_prev, e50_prev, e100_prev = (
+        float(x.iloc[ip]) for x in (ma9, ma20, ma50, ma100)
+    )
+    macd_line, macd_signal, macd_hist = macd_indicator(close, 12, 26, 9)
+    ml, ms, mh = float(macd_line.iloc[i]), float(macd_signal.iloc[i]), float(macd_hist.iloc[i])
+    mh_prev = float(macd_hist.iloc[ip])
+    macd_side = "CALL" if ml > ms and mh > 0 and mh >= mh_prev else (
+        "PUT" if ml < ms and mh < 0 and mh <= mh_prev else "NEUTRO"
+    )
+
+    adx_series, atr_series = _adx(high, low, close, 14)
+    adx_value = float(adx_series.iloc[i])
+    atr_value = float(atr_series.iloc[i])
+    atr_reference = atr_series.tail(50).dropna()
+    atr_median = float(atr_reference.median()) if len(atr_reference) else 0.0
+    atr_ratio = atr_value / atr_median if atr_median > 0 else 1.0
+    volatility_too_low = bool(atr_median > 0 and atr_ratio < 0.35)
+    volatility_spike = bool(atr_median > 0 and atr_ratio > 2.50)
+    sideways = adx_value < 16
+
+    ema_call = e9 > e20 and e20 > e50 and price > e100 and e9 > e9_prev and e20 >= e20_prev
+    ema_put = e9 < e20 and e20 < e50 and price < e100 and e9 < e9_prev and e20 <= e20_prev
+    ema_side = "CALL" if ema_call else "PUT" if ema_put else "NEUTRO"
+
+    flow_data = _flow_components(df)
+    flow_side = flow_data["direction"]
+    flow_pressure = float(flow_data["pressure"])
+    trend_data = _trend_component(close, atr_value)
+    trend_side = trend_data["direction"]
+    diagnostics = _flow_diagnostics(df, atr_value)
+    structure = _market_structure_analysis(df, atr_value)
+    advanced = _advanced_structure_v5(df, atr_value)
+
+    last = df.iloc[i]
+    previous_close = float(close.iloc[ip])
+    rng = max(float(last.high - last.low), 1e-12)
+    lower_wick = float(min(last.open, last.close) - last.low)
+    upper_wick = float(last.high - max(last.open, last.close))
+    bullish_candle = bool(last.close > last.open and (lower_wick / rng >= 0.25 or last.close > previous_close))
+    bearish_candle = bool(last.close < last.open and (upper_wick / rng >= 0.25 or last.close < previous_close))
+
+    fib_high, fib_low = float(high.tail(100).max()), float(low.tail(100).min())
+    fib_range = fib_high - fib_low
+    fib_zone, fib_direction = "NONE", "NEUTRO"
+    fib_levels = {}
+    if fib_range > 0:
+        fib_levels = {
+            "38.2": fib_high - fib_range * 0.382,
+            "50.0": fib_high - fib_range * 0.500,
+            "61.8": fib_high - fib_range * 0.618,
+        }
+        tolerance = max(atr_value * 0.20, abs(price) * 0.00005)
+        nearest, level = min(fib_levels.items(), key=lambda x: abs(price - x[1]))
+        if abs(price - level) <= tolerance:
+            fib_zone = nearest
+            if bullish_candle:
+                fib_direction = "CALL"
+            elif bearish_candle:
+                fib_direction = "PUT"
+
+    pullback_call = bool(
+        ema_side == "CALL" and abs(float(df.tail(5).low.min()) - e20) <= max(atr_value * 0.45, abs(price) * 0.00005)
+        and bullish_candle
+    )
+    pullback_put = bool(
+        ema_side == "PUT" and abs(float(df.tail(5).high.max()) - e20) <= max(atr_value * 0.45, abs(price) * 0.00005)
+        and bearish_candle
+    )
+
+    # Cada bloco técnico vota sem depender de RSI/KDJ.
+    votes = {
+        "CALL": {
+            "ema_alignment": ema_side == "CALL",
+            "macd_momentum": macd_side == "CALL",
+            "trend_slope": trend_side == "CALL",
+            "flow_pressure": flow_side == "CALL" or flow_pressure >= 0.08,
+            "market_structure": structure["direction"] == "CALL",
+            "smc_confluence": advanced["smc_confluence"] == "CALL",
+            "candle_strength": diagnostics["candle_strength_direction"] == "CALL",
+            "pullback": pullback_call,
+            "fibonacci_rejection": fib_direction == "CALL",
+        },
+        "PUT": {
+            "ema_alignment": ema_side == "PUT",
+            "macd_momentum": macd_side == "PUT",
+            "trend_slope": trend_side == "PUT",
+            "flow_pressure": flow_side == "PUT" or flow_pressure <= -0.08,
+            "market_structure": structure["direction"] == "PUT",
+            "smc_confluence": advanced["smc_confluence"] == "PUT",
+            "candle_strength": diagnostics["candle_strength_direction"] == "PUT",
+            "pullback": pullback_put,
+            "fibonacci_rejection": fib_direction == "PUT",
+        },
+    }
+    weights = {
+        "ema_alignment": 2, "macd_momentum": 2, "trend_slope": 2,
+        "flow_pressure": 2, "market_structure": 2, "smc_confluence": 2,
+        "candle_strength": 1, "pullback": 2, "fibonacci_rejection": 1,
+    }
+    scores = {
+        side: sum(weights[k] for k, active in side_votes.items() if active)
+        for side, side_votes in votes.items()
+    }
+    direction = "NEUTRO"
+    if not sideways and not volatility_too_low and not volatility_spike:
+        if scores["CALL"] >= 5 and scores["CALL"] - scores["PUT"] >= 2:
+            direction = "CALL"
+        elif scores["PUT"] >= 5 and scores["PUT"] - scores["CALL"] >= 2:
+            direction = "PUT"
+
+    # Confirmação final por candle e ausência de pressão extrema contrária.
+    aligned_strength = diagnostics["buyer_strength_score"] if direction == "CALL" else diagnostics["seller_strength_score"]
+    opposing_strength = diagnostics["seller_strength_score"] if direction == "CALL" else diagnostics["buyer_strength_score"]
+    candle_body_ratio = float(diagnostics["candle_body_ratio"])
+    candle_side = diagnostics["candle_strength_direction"]
+    opposing_force = bool(
+        direction in ("CALL", "PUT")
+        and candle_side == ("PUT" if direction == "CALL" else "CALL")
+        and opposing_strength >= 45 and opposing_strength >= aligned_strength + 15
+        and candle_body_ratio >= 0.25
+    )
+    candle_confirmed = bullish_candle if direction == "CALL" else bearish_candle if direction == "PUT" else False
+    final_passed = bool(direction in ("CALL", "PUT") and candle_confirmed and not opposing_force)
+    if not final_passed:
+        direction = "NEUTRO"
+
+    score = scores["CALL"] if direction == "CALL" else scores["PUT"] if direction == "PUT" else 0
+    confidence = min(97, 35 + score * 5 + (5 if adx_value >= 25 else 0)) if direction != "NEUTRO" else 0
+    indicators = {
+        "strategy_version": "V6_FILTERS_PRIMARY_NO_RSI_KDJ",
+        "signal_mode": "FILTERS_CONFLUENCE" if direction != "NEUTRO" else "NONE",
+        "candidate_direction": direction,
+        "candidate_score_call": scores["CALL"],
+        "candidate_score_put": scores["PUT"],
+        "candidate_conditions_call": votes["CALL"],
+        "candidate_conditions_put": votes["PUT"],
+        "entry_confirmations": sum(votes[direction].values()) if direction != "NEUTRO" else 0,
+        "entry_filter_passed": final_passed,
+        "final_entry_confirmation": "APPROVED" if final_passed else "WAIT",
+        "final_entry_confirmation_passed": final_passed,
+        "final_entry_confirmation_reason": "CANDLE_CONFIRMADO_E_CONFLUENCIA" if final_passed else "AGUARDANDO_CONFLUENCIA_OU_CANDLE",
+        "opposing_force_detected": opposing_force,
+        "ema9": round(e9, 8), "ema20": round(e20, 8),
+        "ema50": round(e50, 8), "ema100": round(e100, 8),
+        "ema_direction": ema_side, "macd_direction": macd_side,
+        "macd": ml, "macd_signal": ms, "macd_histogram": mh,
+        "adx": round(adx_value, 2), "adx_status": "FORTE" if adx_value >= 25 else "MODERADO" if adx_value >= 20 else "FRACO",
+        "trend_direction": trend_side, "trend_strength": trend_data["strength"],
+        "flow_direction": flow_side, "flow_pressure": round(flow_pressure, 3),
+        "flow_strength": flow_data["strength"], "flow_source": "ESTIMADO_OHLCV",
+        "market_structure_direction": structure["direction"],
+        "market_structure": structure["structure"],
+        "smc_confluence": advanced["smc_confluence"],
+        "smc_score_call": advanced["smc_score_call"],
+        "smc_score_put": advanced["smc_score_put"],
+        "price_action_pattern": advanced["price_action_pattern"],
+        "price_action_direction": advanced["price_action_direction"],
+        "liquidity_sweep": advanced["liquidity_sweep"],
+        "liquidity_sweep_direction": advanced["liquidity_sweep_direction"],
+        "order_block": advanced["order_block"],
+        "fvg": advanced["fvg"],
+        "fibonacci_zone": fib_zone, "fibonacci_direction": fib_direction,
+        "pullback_call": pullback_call, "pullback_put": pullback_put,
+        "volatility_too_low": volatility_too_low, "volatility_spike": volatility_spike,
+        "sideways_market": sideways, "atr_value": round(atr_value, 8),
+        "candidate_stage": "IDENTIFICADO" if final_passed else "EM_FORMACAO" if direction != "NEUTRO" else "SEM_CONFLUENCIA",
+        **diagnostics,
+    }
+    return {
+        "ready": True, "direction": direction,
+        "candidate_direction": direction, "confidence": confidence,
+        "price": price, "indicators": indicators,
+    }
+
 def analyze_candles(candles: list[dict]) -> dict:
     if not isinstance(candles, (list, tuple)) or len(candles) < 100:
         return {"ready": False, "reason": "Candles insuficientes para EMA 100"}
@@ -3481,12 +3684,5 @@ def _consolidated_kdj_rsi_ema_setup(candles: list[dict]) -> dict:
 
 
 def analyze_candles(candles: list[dict]) -> dict:
-    """
-    Estratégia ativa conforme cabeçalho:
-    KDJ 21 (J rápido e extremos 104-134/2) + RSI 14 (77/23),
-    com médias, fluxo, estrutura e brain_score como confirmações.
-    """
-    # A implementação completa e consolidada já calcula direção, filtros,
-    # confirmações e confiança dinâmica. Não sobrescrever com o setup V14
-    # (KDJ 9 / RSI 7), que exigia cruzamento exato e volume obrigatório.
-    return _analyze_legacy_filters(candles)
+    """Estratégia principal baseada nos filtros técnicos; RSI/KDJ fora dos sinais."""
+    return _analyze_filters_primary(candles)
