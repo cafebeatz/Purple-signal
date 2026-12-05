@@ -4076,9 +4076,11 @@ async def signals_history(
     limit: int = Query(default=50, ge=1, le=500),
 ):
     state = _state(user["id"])
+    # O histórico é compartilhado por todos os dispositivos da mesma conta.
+    # Não filtrar pelo session_id em memória: cada worker/restart pode gerar
+    # um identificador local diferente e esconder ordens já gravadas no MongoDB.
     query = {
         "user_id": user["id"],
-        "session_id": state["session_id"],
         "result": {"$nin": ["REJEITADO", "FALHA", "DESCARTADO", "EXPIRADO"]},
         "approval_status": {"$nin": ["REJEITADO", "EXPIRADO", "FALHA"]},
     }
