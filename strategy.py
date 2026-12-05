@@ -3480,26 +3480,64 @@ def analyze_candles(candles: list[dict]) -> dict:
     atr_value = float(atr_series.iloc[i]) if pd.notna(atr_series.iloc[i]) else 0.0
     distance_ema9_atr = (price - e9) / atr_value if atr_value > 0 else 0.0
     distance_ema20_atr = (price - e20) / atr_value if atr_value > 0 else 0.0
-    stretched_below = bool(atr_value > 0 and price < e9 and price < e20 and distance_ema20_atr <= -0.65)
-    stretched_above = bool(atr_value > 0 and price > e9 and price > e20 and distance_ema20_atr >= 0.65)
+    # Estiramento é medido em ATR em relação às duas médias, não apenas em preço absoluto.
+    stretch_threshold_atr = 0.65
+    stretched_below = bool(
+        atr_value > 0 and price < e9 and price < e20
+        and distance_ema9_atr <= -stretch_threshold_atr
+        and distance_ema20_atr <= -stretch_threshold_atr
+    )
+    stretched_above = bool(
+        atr_value > 0 and price > e9 and price > e20
+        and distance_ema9_atr >= stretch_threshold_atr
+        and distance_ema20_atr >= stretch_threshold_atr
+    )
+    # Retorno à média: KDJ em exaustão dispara a correção; RSI permanece como confirmação.
     mean_call = stretched_below and kdj_oversold and rsi_oversold
     mean_put = stretched_above and kdj_overbought and rsi_overbought
 
-    # Tendência macro é contexto/penalidade, não bloqueio absoluto de reversão.
+    # EMA20 funciona como suporte/resistência dinâmica. Detecta reteste e retomada
+    # na direção da tendência, sem confundir retração com reversão de tendência.
     macro = "ALTA" if e9 > e20 else "BAIXA" if e9 < e20 else "LATERAL"
     macro_opposes_call = macro == "BAIXA"
     macro_opposes_put = macro == "ALTA"
+    pullback_tolerance = atr_value * 0.20 if atr_value > 0 else 0.0
+    last_low = float(low.iloc[i])
+    last_high = float(high.iloc[i])
+    previous_j = float(j_series.iloc[prev])
+    ema20_support_retest = bool(
+        macro == "ALTA" and atr_value > 0
+        and last_low <= e20 + pullback_tolerance
+        and last_low >= e20 - pullback_tolerance
+        and price > e9 and price > float(close.iloc[prev])
+    )
+    ema20_resistance_retest = bool(
+        macro == "BAIXA" and atr_value > 0
+        and last_high >= e20 - pullback_tolerance
+        and last_high <= e20 + pullback_tolerance
+        and price < e9 and price < float(close.iloc[prev])
+    )
+    pullback_call = bool(ema20_support_retest and j_up and j_now > k_now)
+    pullback_put = bool(ema20_resistance_retest and j_down and j_now < k_now)
 
     candidate = "NEUTRO"
     signal_mode = "NONE"
-    call_score = int(bollinger_call) * 2 + int(mean_call)
-    put_score = int(bollinger_put) * 2 + int(mean_put)
+    call_score = int(bollinger_call) * 2 + int(mean_call) + int(pullback_call)
+    put_score = int(bollinger_put) * 2 + int(mean_put) + int(pullback_put)
     if call_score > put_score and call_score > 0:
         candidate = "CALL"
-        signal_mode = "BOLLINGER_REVERSAL" if bollinger_call else "EMA_MEAN_REVERSION"
+        signal_mode = (
+            "BOLLINGER_REVERSAL" if bollinger_call else
+            "EMA_MEAN_REVERSION" if mean_call else
+            "EMA20_PULLBACK_CONTINUATION" if pullback_call else "NONE"
+        )
     elif put_score > call_score and put_score > 0:
         candidate = "PUT"
-        signal_mode = "BOLLINGER_REVERSAL" if bollinger_put else "EMA_MEAN_REVERSION"
+        signal_mode = (
+            "BOLLINGER_REVERSAL" if bollinger_put else
+            "EMA_MEAN_REVERSION" if mean_put else
+            "EMA20_PULLBACK_CONTINUATION" if pullback_put else "NONE"
+        )
     elif call_score and put_score:
         signal_mode = "CONFLUENCIA_CONFLITANTE"
 
@@ -3556,6 +3594,21 @@ def analyze_candles(candles: list[dict]) -> dict:
         "macro_opposes_candidate": bool((candidate == "CALL" and macro_opposes_call) or (candidate == "PUT" and macro_opposes_put)),
         "ema_distance_9_atr": round(distance_ema9_atr, 4),
         "ema_distance_20_atr": round(distance_ema20_atr, 4),
+        "ema_stretch_threshold_atr": stretch_threshold_atr,
+        "ema_stretched_below_both": stretched_below,
+        "ema_stretched_above_both": stretched_above,
+        "ema20_dynamic_role": "SUPPORT" if macro == "ALTA" else "RESISTANCE" if macro == "BAIXA" else "PIVOT",
+        "ema20_support_retest": ema20_support_retest,
+        "ema20_resistance_retest": ema20_resistance_retest,
+        "ema20_pullback_call_setup": pullback_call,
+        "ema20_pullback_put_setup": pullback_put,
+        "ema20_pullback_tolerance_atr": 0.20,
+        "mean_reversion_target_primary": "EMA9",
+        "mean_reversion_target_primary_price": round(e9, 8),
+        "mean_reversion_target_secondary": "EMA20",
+        "mean_reversion_target_secondary_price": round(e20, 8),
+        "mean_reversion_distance_to_ema9": round(abs(price - e9), 8),
+        "mean_reversion_distance_to_ema20": round(abs(price - e20), 8),
         "rsi": round(rsi_now, 2), "rsi_previous": round(rsi_prev, 2),
         "rsi_period": 14, "rsi_oversold_level": 30, "rsi_overbought_level": 70,
         "rsi_oversold_confluence": rsi_oversold, "rsi_overbought_confluence": rsi_overbought,
@@ -3567,6 +3620,8 @@ def analyze_candles(candles: list[dict]) -> dict:
         "kdj_oversold_exhaustion": kdj_oversold, "kdj_overbought_exhaustion": kdj_overbought,
         "atr14": round(atr_value, 8),
         "mean_reversion_call_setup": mean_call, "mean_reversion_put_setup": mean_put,
+        "mean_reversion_trigger": "KDJ_EXHAUSTION_WITH_RSI_CONFIRMATION",
+        "ema_pullback_monitoring": True,
         "bollinger_call_setup": bollinger_call, "bollinger_put_setup": bollinger_put,
         "candidate_direction": candidate, "entry_filter_passed": entry_passed,
         "final_entry_confirmation": "APPROVED" if entry_passed else "WAIT_VOLUME_OR_SETUP",
