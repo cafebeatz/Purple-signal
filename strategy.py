@@ -3466,12 +3466,14 @@ def analyze_candles(candles: list[dict]) -> dict:
     # RSI deve estar na região extrema ou ter saído dela há no máximo duas velas.
     rsi_oversold = bool(min(rsi_now, rsi_prev, rsi_older) <= 30 and rsi_up)
     rsi_overbought = bool(max(rsi_now, rsi_prev, rsi_older) >= 70 and rsi_down)
-    kdj_oversold = bool(min(j_prev, j_now) <= 25 and j_up)
-    kdj_overbought = bool(max(j_prev, j_now) >= 75 and j_down)
+    # KDJ considera a exaustão recente nas últimas três velas e exige virada atual.
+    j_recent = j_series.iloc[max(0, i - 2):i + 1]
+    kdj_oversold = bool(float(j_recent.min()) <= 25 and j_up)
+    kdj_overbought = bool(float(j_recent.max()) >= 75 and j_down)
 
-    # A borda pode ter sido tocada em qualquer uma das últimas três velas.
-    lower_touch = bool((low.tail(3) <= lower.tail(3)).any())
-    upper_touch = bool((high.tail(3) >= upper.tail(3)).any())
+    # A borda pode ter sido tocada em qualquer uma das últimas quatro velas.
+    lower_touch = bool((low.tail(4) <= lower.tail(4)).any())
+    upper_touch = bool((high.tail(4) >= upper.tail(4)).any())
     lower_recovery = bool(price > float(close.iloc[prev]) or price > float(lower.iloc[i]))
     upper_recovery = bool(price < float(close.iloc[prev]) or price < float(upper.iloc[i]))
     bollinger_call = lower_touch and lower_recovery and kdj_oversold and rsi_oversold
@@ -3481,16 +3483,17 @@ def analyze_candles(candles: list[dict]) -> dict:
     distance_ema9_atr = (price - e9) / atr_value if atr_value > 0 else 0.0
     distance_ema20_atr = (price - e20) / atr_value if atr_value > 0 else 0.0
     # Estiramento é medido em ATR em relação às duas médias, não apenas em preço absoluto.
-    stretch_threshold_atr = 0.65
+    stretch_threshold_atr = 0.45
+    secondary_stretch_threshold_atr = 0.25
     stretched_below = bool(
         atr_value > 0 and price < e9 and price < e20
-        and distance_ema9_atr <= -stretch_threshold_atr
         and distance_ema20_atr <= -stretch_threshold_atr
+        and distance_ema9_atr <= -secondary_stretch_threshold_atr
     )
     stretched_above = bool(
         atr_value > 0 and price > e9 and price > e20
-        and distance_ema9_atr >= stretch_threshold_atr
         and distance_ema20_atr >= stretch_threshold_atr
+        and distance_ema9_atr >= secondary_stretch_threshold_atr
     )
     # Retorno à média: KDJ em exaustão dispara a correção; RSI permanece como confirmação.
     mean_call = stretched_below and kdj_oversold and rsi_oversold
@@ -3501,13 +3504,13 @@ def analyze_candles(candles: list[dict]) -> dict:
     macro = "ALTA" if e9 > e20 else "BAIXA" if e9 < e20 else "LATERAL"
     macro_opposes_call = macro == "BAIXA"
     macro_opposes_put = macro == "ALTA"
-    pullback_tolerance = atr_value * 0.20 if atr_value > 0 else 0.0
+    pullback_tolerance = atr_value * 0.30 if atr_value > 0 else 0.0
     last_low = float(low.iloc[i])
     last_high = float(high.iloc[i])
     previous_j = float(j_series.iloc[prev])
     # Aceita pavio que atravesse a faixa da EMA20, sem exigir que o extremo
     # fique inteiramente dentro de uma banda estreita. Penetração máxima: 0.45 ATR.
-    pullback_max_penetration = atr_value * 0.45 if atr_value > 0 else 0.0
+    pullback_max_penetration = atr_value * 0.60 if atr_value > 0 else 0.0
     ema20_support_retest = bool(
         macro == "ALTA" and atr_value > 0
         and last_low <= e20 + pullback_tolerance
@@ -3562,8 +3565,8 @@ def analyze_candles(candles: list[dict]) -> dict:
     )
     volume_ratio = current_volume / baseline if baseline > 0 else 0.0
     volume_spike = bool(
-        volume_available and current_volume >= baseline * 1.35
-        and current_volume >= float(prior_volume.mean()) * 1.20
+        volume_available and current_volume >= baseline * 1.20
+        and current_volume >= float(prior_volume.mean()) * 1.10
     )
     last_body = float((close.iloc[i] - df.open.iloc[i]) / max(high.iloc[i] - low.iloc[i], 1e-12))
     volume_direction = "CALL" if last_body > 0.08 else "PUT" if last_body < -0.08 else "NEUTRO"
@@ -3612,7 +3615,7 @@ def analyze_candles(candles: list[dict]) -> dict:
         ))
 
     indicators = {
-        "strategy_version": "BOLLINGER_20_2_KDJ_9_3_3_RSI_14_EMA_9_20_NEUTRAL_FIX",
+        "strategy_version": "BOLLINGER_20_2_KDJ_9_3_3_RSI_14_EMA_9_20_ENTRY_FLOW_FIX",
         "primary_strategy": "BOLLINGER_KDJ_RSI_REVERSAL",
         "signal_mode": signal_mode,
         "bollinger_period": 20, "bollinger_deviation": 2.0,
@@ -3625,6 +3628,7 @@ def analyze_candles(candles: list[dict]) -> dict:
         "ema_distance_9_atr": round(distance_ema9_atr, 4),
         "ema_distance_20_atr": round(distance_ema20_atr, 4),
         "ema_stretch_threshold_atr": stretch_threshold_atr,
+        "ema_secondary_stretch_threshold_atr": secondary_stretch_threshold_atr,
         "ema_stretched_below_both": stretched_below,
         "ema_stretched_above_both": stretched_above,
         "ema20_dynamic_role": "SUPPORT" if macro == "ALTA" else "RESISTANCE" if macro == "BAIXA" else "PIVOT",
@@ -3632,8 +3636,8 @@ def analyze_candles(candles: list[dict]) -> dict:
         "ema20_resistance_retest": ema20_resistance_retest,
         "ema20_pullback_call_setup": pullback_call,
         "ema20_pullback_put_setup": pullback_put,
-        "ema20_pullback_tolerance_atr": 0.20,
-        "ema20_pullback_max_penetration_atr": 0.45,
+        "ema20_pullback_tolerance_atr": 0.30,
+        "ema20_pullback_max_penetration_atr": 0.60,
         "mean_reversion_target_primary": "EMA9",
         "mean_reversion_target_primary_price": round(e9, 8),
         "mean_reversion_target_secondary": "EMA20",
@@ -3669,7 +3673,8 @@ def analyze_candles(candles: list[dict]) -> dict:
         "volume_positive_candle_count": positive_volume_count,
         "volume_available": volume_available, "volume_current": round(current_volume, 4),
         "volume_baseline_median_20": round(baseline, 4),
-        "volume_ratio": round(volume_ratio, 3), "volume_spike_threshold": 1.35,
+        "volume_ratio": round(volume_ratio, 3), "volume_spike_threshold": 1.20,
+        "volume_mean_spike_threshold": 1.10,
         "volume_spike_detected": volume_spike, "volume_direction": volume_direction,
         "volume_aligned": volume_aligned,
         "institutional_volume_claim_verified": False,
