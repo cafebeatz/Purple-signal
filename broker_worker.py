@@ -142,6 +142,11 @@ def _asset_groups(assets: list[str]) -> dict[str, list[str]]:
     return groups
 
 
+def _asset_match_key(asset: object) -> str:
+    """Chave estável para associar nomes de ativos entre processos."""
+    return "".join(char for char in str(asset or "").strip().upper() if char.isalnum())
+
+
 def _candles(client, asset: str, tf: int, count: int):
     raw = client.get_candles(asset, tf, count, time.time())
     if not raw:
@@ -275,35 +280,41 @@ def worker_main(conn, broker: str, email: str, password: str, account_type: str)
                 totals = {"ok": 0, "empty": 0, "error": 0, "not_active": 0}
                 started_batch = time.monotonic()
                 requested_assets = list(cmd.get("assets") or [])
-                for asset in requested_assets:
+                active_assets_by_key = {
+                    _asset_match_key(name): name for name in active_asset_names
+                }
+                for requested_asset in requested_assets:
+                    requested_asset = str(requested_asset or "").strip()
                     candles = []
                     status = "ok"
                     error_detail = None
-                    if asset not in active_asset_names:
+                    broker_asset = active_assets_by_key.get(_asset_match_key(requested_asset))
+                    if not broker_asset:
                         status = "not_active"
                         error_detail = "Ativo não consta na lista ativa confirmada no início da sessão."
                     else:
                         try:
-                            candles = _candles(client, asset, cmd["tf"], cmd["count"]) or []
+                            # Consulta com o símbolo oficial da corretora, mas mantém
+                            # o nome solicitado como chave de retorno para o scanner.
+                            candles = _candles(client, broker_asset, cmd["tf"], cmd["count"]) or []
                             if not candles:
                                 status = "empty"
                                 error_detail = "A API da corretora retornou zero candles para este ativo."
                             else:
-                                out[asset] = candles
+                                out[requested_asset] = candles
                         except Exception as exc:
                             status = "error"
                             error_detail = f"{type(exc).__name__}: {exc}"[:400]
-                            logger.exception("Falha real ao buscar candles do ativo %s", asset)
+                            logger.exception("Falha real ao buscar candles do ativo %s", broker_asset)
                     totals[status] += 1
                     logger.info(
-                        "Candles ativo=%s status=%s quantidade=%d solicitado=%d detalhe=%s",
-                        asset, status, len(candles), int(cmd.get("count") or 0),
-                        error_detail or "-"
+                        "Candles ativo=%s simbolo_broker=%s status=%s quantidade=%d solicitado=%d detalhe=%s",
+                        requested_asset, broker_asset or "-", status, len(candles),
+                        int(cmd.get("count") or 0), error_detail or "-"
                     )
-                    # Resposta parcial mantém o fluxo de atualização por ativo.
-                    # O status permite diferenciar lista vazia de exceção e ativo inválido.
+                    # A resposta parcial usa a chave solicitada pelo scanner.
                     conn.send({
-                        "ok": True, "partial": True, "asset": asset,
+                        "ok": True, "partial": True, "asset": requested_asset,
                         "candles": candles, "candle_status": status,
                         "candle_error": error_detail, "candle_count": len(candles),
                     })
