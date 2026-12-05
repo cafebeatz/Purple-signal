@@ -2534,48 +2534,62 @@ async def _scan_loop(user_id: str) -> None:
             state["last_scan_ts"] = iso_now()
             state["best"] = signal_results[0] if signal_results else None
 
-            best = state["best"]
-            auto_candidate_ready = bool(
-                state.get("auto_trade")
-                and best
-                and best.get("signal_ready")
-                and str(best.get("direction") or "").upper() in {"CALL", "PUT"}
-                and best.get("execution_available")
-            )
-            confirmed_candidate_ready = bool(
-                best
-                and best.get("entry_confirmed")
-                and float(best.get("confidence") or 0) >= float(state.get("min_confidence") or 0)
-            )
-            if best and (confirmed_candidate_ready or auto_candidate_ready):
-                signal_key = f"{best['asset']}:{best.get('option_type') or 'binary'}"
-                last_candle = state["last_signal_candle"].get(signal_key)
-                same = await db.signals.find_one(
+            # O ranking pode manter no topo um sinal que já foi registrado para
+            # este candle. Procura o próximo candidato executável ainda não
+            # enfileirado, para o automático não ficar preso ao primeiro item.
+            dispatch_candidate = None
+            for ranked_candidate in signal_results:
+                ranked_asset = str(ranked_candidate.get("asset") or "")
+                ranked_option = str(ranked_candidate.get("option_type") or "binary").lower()
+                ranked_candle = int(ranked_candidate.get("candle_ts") or 0)
+                ranked_key = f"{ranked_asset}:{ranked_option}"
+                if not ranked_asset or ranked_candle <= 0:
+                    continue
+                if state["last_signal_candle"].get(ranked_key) == ranked_candle:
+                    continue
+                already_registered = await db.signals.find_one(
                     {
                         "user_id": user_id,
                         "session_id": state["session_id"],
-                        "asset": best["asset"],
-                        "option_type": best.get("option_type") or "binary",
-                        "candle_ts": best["candle_ts"],
+                        "asset": ranked_asset,
+                        "option_type": ranked_option,
+                        "candle_ts": ranked_candle,
                     },
                     {"_id": 1},
                 )
+                if already_registered:
+                    state["last_signal_candle"][ranked_key] = ranked_candle
+                    continue
+                dispatch_candidate = ranked_candidate
+                break
 
-                if last_candle != best["candle_ts"] and not same:
-                    doc = _signal_doc(user_id, best, tf, session, state)
-                    state["last_signal_candle"][signal_key] = best["candle_ts"]
+            best = state["best"]
+            auto_candidate_ready = bool(
+                state.get("auto_trade")
+                and dispatch_candidate
+                and dispatch_candidate.get("signal_ready")
+                and str(dispatch_candidate.get("direction") or "").upper() in {"CALL", "PUT"}
+                and dispatch_candidate.get("execution_available")
+            )
+            confirmed_candidate_ready = bool(
+                dispatch_candidate
+                and dispatch_candidate.get("entry_confirmed")
+                and float(dispatch_candidate.get("confidence") or 0) >= float(state.get("min_confidence") or 0)
+            )
+            if dispatch_candidate and (confirmed_candidate_ready or auto_candidate_ready):
+                selected = dispatch_candidate
+                signal_key = f"{selected['asset']}:{selected.get('option_type') or 'binary'}"
+                doc = _signal_doc(user_id, selected, tf, session, state)
+                state["last_signal_candle"][signal_key] = int(selected["candle_ts"])
+                await db.signals.insert_one(doc)
 
-                    await db.signals.insert_one(doc)
-
-                    # O sinal é enfileirado para revalidação: automático somente após o
-                    # fechamento da vela; semiautomático prepara em T-20s.
-                    state["message"] = (
-                        f"Candidato automático {tf} {str(best.get('option_type') or 'binary').upper()}: "
-                        f"{best['asset']} {best['direction']} ({best['confidence']}%) — aguardando revalidação final e confiança mínima."
-                        if auto_candidate_ready and not confirmed_candidate_ready else
-                        f"Sinal identificado {tf} {str(best.get('option_type') or 'binary').upper()}: "
-                        f"{best['asset']} {best['direction']} ({best['confidence']}%) — preparando entrada."
-                    )
+                state["message"] = (
+                    f"Candidato automático {tf} {str(selected.get('option_type') or 'binary').upper()}: "
+                    f"{selected['asset']} {selected['direction']} ({selected['confidence']}%) — aguardando revalidação final."
+                    if auto_candidate_ready and not confirmed_candidate_ready else
+                    f"Sinal identificado {tf} {str(selected.get('option_type') or 'binary').upper()}: "
+                    f"{selected['asset']} {selected['direction']} ({selected['confidence']}%) — preparando entrada."
+                )
 
             elif best and bool(best.get("entry_confirmed")):
                 state["message"] = (
