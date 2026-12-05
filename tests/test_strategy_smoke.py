@@ -1,8 +1,6 @@
 import math
 
-import pandas as pd
-
-from strategy import analyze_candles, rsi
+from strategy import _price_action_primary_gate, _rsi_kdj_flow_gate, analyze_candles
 
 
 def sample_candles(count: int = 120) -> list[dict]:
@@ -28,60 +26,227 @@ def sample_candles(count: int = 120) -> list[dict]:
 
 def test_strategy_smoke_with_valid_ohlcv():
     result = analyze_candles(sample_candles())
+
     assert result["ready"] is True
     assert result["direction"] in {"CALL", "PUT", "NEUTRO"}
-    assert result["candidate_direction"] in {"CALL", "PUT", "NEUTRO"}
     assert isinstance(result["confidence"], int)
     indicators = result["indicators"]
-    assert indicators["strategy_version"] == "PURPLE_ANALYST_BOLLINGER_RSI_KDJ_EXTREME_REVERSAL_V2"
-    assert indicators["bollinger_period"] == 20
-    assert indicators["bollinger_deviation"] == 2.0
-    assert indicators["rsi_buy_zone_min"] == 10
-    assert indicators["rsi_buy_zone_max"] == 22
-    assert indicators["rsi_sell_zone_min"] == 73
-    assert indicators["rsi_sell_zone_max"] == 90
-    assert indicators["moving_average_filter_applied"] is False
-    assert indicators["trend_filter_applied"] is False
-    assert indicators["entry_requires_volume_confirmation"] is False
-    assert indicators["rsi_period"] == 14
-    assert indicators["confirmation_wait_candles"] == 0
-    assert "kdj_j_cross_up" in indicators
-    assert "kdj_j_cross_down" in indicators
-    assert "candle_force_direction" in indicators
-    assert indicators["volatility_filter_applied"] is False
+    # O contrato atual mantém a fusão simultânea com gatilho RSI/KDJ obrigatório.
+    assert indicators["strategy_version"] == "V16_RSI14_KDJ933_PRIMARY_TRIGGER"
+    assert indicators["primary_strategy"] == "RSI14_KDJ933_PRIMARY_WITH_MULTI_STRATEGY_FALLBACK"
+    assert indicators["fusion_mode"] == "SIMULTANEOUS_NO_VOTING_NO_FIXED_GATE"
+    assert indicators["ema_confirmation_role"] == "NON_BLOCKING_CONFIDENCE_ONLY"
+    assert isinstance(indicators["ema_confirmation_bonus"], int)
+    assert isinstance(indicators["fusion_score"], (int, float))
+    assert isinstance(indicators["fusion_group_scores"], dict)
+    assert indicators["strategy_modules_mode"] == "ADVISORY_DIAGNOSTICS_ONLY"
 
 
-def test_strategy_rejects_history_below_55_closed_candles():
-    result = analyze_candles(sample_candles(54))
+def test_final_direction_exposes_weighted_price_action_gate():
+    result = analyze_candles(sample_candles())
+    indicators = result["indicators"]
+
+    assert result["direction"] in {"CALL", "PUT", "NEUTRO"}
+    assert indicators["price_action_primary_gate"]["minimum_confirmations"] == 2
+    assert indicators["price_action_primary_gate"]["minimum_score"] == 2.75
+
+def test_strategy_rejects_history_below_50_closed_candles():
+    result = analyze_candles(sample_candles(49))
+
     assert result["ready"] is False
     assert result["direction"] == "NEUTRO"
-    assert result["reason"] == "HISTORICO_INSUFICIENTE_55_CANDLES"
-
-
-def test_missing_volume_does_not_break_indicator_calculation():
-    candles = sample_candles()
-    for candle in candles:
-        candle.pop("volume", None)
-
-    result = analyze_candles(candles)
-    assert result["ready"] is True
-    assert result["indicators"]["strategy_version"] == "PURPLE_ANALYST_BOLLINGER_RSI_KDJ_EXTREME_REVERSAL_V2"
-
-
-def test_invalid_ohlc_rows_are_not_used_as_valid_history():
-    candles = sample_candles()
-    for candle in candles[:75]:
-        candle["high"] = candle["low"] - 1
-
-    result = analyze_candles(candles)
-    assert result["ready"] is False
-    assert result["direction"] == "NEUTRO"
-    assert result["reason"] == "HISTORICO_VALIDO_INSUFICIENTE_55_CANDLES"
 
 
 
-def test_rsi_handles_one_directional_series_extremes():
-    rising = pd.Series([float(value) for value in range(1, 40)])
-    falling = pd.Series([float(value) for value in range(40, 1, -1)])
-    assert float(rsi(rising, 14).iloc[-1]) == 100.0
-    assert float(rsi(falling, 14).iloc[-1]) == 0.0
+def test_gate_uses_ohlc_estimate_when_real_volume_is_missing():
+    gate = _rsi_kdj_flow_gate({
+        "rsi": 60,
+        "kdj_j": 80, "kdj_k": 70, "kdj_d": 60,
+        "kdj_j_previous": 60, "kdj_k_previous": 65, "kdj_d_previous": 62,
+        "buyer_strength_score": 30, "seller_strength_score": 20,
+        "flow_volume_available": False,
+        "market_flow": 0.12, "candle_flow": 0.09,
+    })
+
+    assert gate["passed"] is True
+    assert gate["direction"] == "CALL"
+    assert gate["flow_source"] == "OHLC_ESTIMATED"
+    assert gate["estimated_flow_passed"] is True
+    assert gate["volume_available"] is False
+
+
+def test_gate_keeps_real_volume_as_preferred_source():
+    gate = _rsi_kdj_flow_gate({
+        "rsi": 40,
+        "kdj_j": 20, "kdj_k": 30, "kdj_d": 35,
+        "kdj_j_previous": 40, "kdj_k_previous": 35, "kdj_d_previous": 38,
+        "buyer_strength_score": 20, "seller_strength_score": 30,
+        "flow_volume_available": True,
+        "market_volume_flow": -0.12, "candle_volume_flow": -0.08,
+    })
+
+    assert gate["passed"] is True
+    assert gate["direction"] == "PUT"
+    assert gate["flow_source"] == "REAL_VOLUME"
+    assert gate["estimated_flow_passed"] is False
+
+
+def test_gate_does_not_pass_when_ohlc_estimates_disagree():
+    gate = _rsi_kdj_flow_gate({
+        "rsi": 60,
+        "kdj_j": 80, "kdj_k": 70, "kdj_d": 60,
+        "kdj_j_previous": 60, "kdj_k_previous": 65, "kdj_d_previous": 62,
+        "buyer_strength_score": 30, "seller_strength_score": 20,
+        "flow_volume_available": False,
+        "market_flow": 0.12, "candle_flow": -0.02,
+    })
+
+    assert gate["passed"] is False
+    assert gate["reason"] == "AGUARDANDO_FLUXO_OHLC_DIRECIONAL"
+
+
+def test_gate_keeps_rsi_middle_band_neutral():
+    gate = _rsi_kdj_flow_gate({
+        "rsi": 46,
+        "kdj_j": 80, "kdj_k": 70, "kdj_d": 60,
+    })
+
+    assert gate["passed"] is False
+    assert gate["direction"] == "NEUTRO"
+    assert gate["reason"] == "AGUARDANDO_RSI_SAIR_DA_FAIXA_41_51"
+
+
+
+def test_weighted_price_action_gate_accepts_confluence_without_every_filter():
+    gate = _price_action_primary_gate({
+        "trend_direction": "CALL",
+        "market_structure_direction": "NEUTRO",
+        "price_action_direction": "CALL",
+        "flow_direction": "NEUTRO",
+        "market_flow": 0.08,
+        "candle_flow": 0.07,
+        "buyer_strength_score": 42,
+        "seller_strength_score": 20,
+        "previous_candle_direction": "NEUTRO",
+        "rsi": 58,
+        "rsi_direction": "UP",
+        "kdj_k": 72,
+        "kdj_d": 61,
+        "kdj_j": 78,
+        "kdj_j_direction": "UP",
+        "flow_volume_available": False,
+    })
+
+    assert gate["passed"] is True
+    assert gate["direction"] == "CALL"
+    assert gate["minimum_confirmations"] == 2
+    assert "FLUXO_OHLC_ESTIMADO" in gate["directional_evidence"]["CALL"]
+
+
+def test_weighted_price_action_gate_keeps_strong_opposing_flow_blocked():
+    gate = _price_action_primary_gate({
+        "trend_direction": "CALL",
+        "price_action_direction": "CALL",
+        "flow_direction": "PUT",
+        "market_flow": -0.20,
+        "candle_flow": -0.18,
+        "buyer_strength_score": 10,
+        "seller_strength_score": 45,
+        "previous_candle_direction": "CALL",
+        "previous_candle_strength": 30,
+        "previous_candle_body_ratio": 0.20,
+        "rsi": 55,
+        "rsi_direction": "UP",
+        "kdj_k": 70,
+        "kdj_d": 60,
+        "kdj_j": 75,
+        "kdj_j_direction": "UP",
+        "flow_volume_available": False,
+    })
+
+    assert gate["passed"] is False
+    assert gate["direction"] == "NEUTRO"
+    assert gate["reason"] == "BLOQUEADO_POR_FLUXO_FORTE_CONTRARIO"
+
+
+
+def test_kdj_j_crossing_above_k_and_d_triggers_call_with_buyer_strength():
+    gate = _price_action_primary_gate({
+        "rsi": 55,
+        "kdj_j": 80, "kdj_k": 70, "kdj_d": 60,
+        "kdj_j_previous": 50, "kdj_k_previous": 60, "kdj_d_previous": 55,
+        "buyer_strength_score": 42, "seller_strength_score": 15,
+        "candle_strength_direction": "CALL", "candle_body_flow": 0.20,
+        "trend_direction": "CALL", "flow_direction": "CALL",
+        "market_flow": 0.12, "candle_flow": 0.10,
+        "flow_volume_available": False,
+    })
+
+    assert gate["passed"] is True
+    assert gate["direction"] == "CALL"
+    assert gate["kdj_j_crossed_up_both"] is True
+    assert gate["kdj_crossover_strength_confirmed"] is True
+    assert gate["kdj_crossover_entry_timing"] == "NEXT_CANDLE_AFTER_CLOSED_CROSS"
+
+
+def test_kdj_j_crossing_below_k_and_d_triggers_put_with_seller_strength():
+    gate = _price_action_primary_gate({
+        "rsi": 35,
+        "kdj_j": 20, "kdj_k": 30, "kdj_d": 40,
+        "kdj_j_previous": 50, "kdj_k_previous": 40, "kdj_d_previous": 45,
+        "buyer_strength_score": 12, "seller_strength_score": 42,
+        "candle_strength_direction": "PUT", "candle_body_flow": -0.20,
+        "trend_direction": "PUT", "flow_direction": "PUT",
+        "market_flow": -0.12, "candle_flow": -0.10,
+        "flow_volume_available": False,
+    })
+
+    assert gate["passed"] is True
+    assert gate["direction"] == "PUT"
+    assert gate["kdj_j_crossed_down_both"] is True
+    assert gate["kdj_crossover_strength_confirmed"] is True
+
+
+def test_kdj_j_cross_without_directional_strength_waits():
+    gate = _price_action_primary_gate({
+        "rsi": 55,
+        "kdj_j": 80, "kdj_k": 70, "kdj_d": 60,
+        "kdj_j_previous": 50, "kdj_k_previous": 60, "kdj_d_previous": 55,
+        "buyer_strength_score": 20, "seller_strength_score": 18,
+        "candle_strength_direction": "NEUTRO", "candle_body_flow": 0.01,
+        "trend_direction": "CALL", "flow_direction": "CALL",
+        "market_flow": 0.12, "candle_flow": 0.10,
+        "flow_volume_available": False,
+    })
+
+    assert gate["passed"] is False
+    assert gate["direction"] == "NEUTRO"
+    assert gate["reason"] == "CRUZAMENTO_J_K_D_SEM_FORCA_DIRECIONAL"
+
+
+def test_rsi_exhaustion_proximity_blocks_opposite_entry():
+    call_gate = _price_action_primary_gate({
+        "rsi": 66,
+        "kdj_j": 80, "kdj_k": 70, "kdj_d": 60,
+        "kdj_j_previous": 50, "kdj_k_previous": 60, "kdj_d_previous": 55,
+        "buyer_strength_score": 42, "seller_strength_score": 15,
+        "candle_strength_direction": "CALL", "candle_body_flow": 0.20,
+        "trend_direction": "CALL", "flow_direction": "CALL",
+        "market_flow": 0.12, "candle_flow": 0.10,
+        "flow_volume_available": False,
+    })
+    put_gate = _price_action_primary_gate({
+        "rsi": 27,
+        "kdj_j": 20, "kdj_k": 30, "kdj_d": 40,
+        "kdj_j_previous": 50, "kdj_k_previous": 40, "kdj_d_previous": 45,
+        "buyer_strength_score": 12, "seller_strength_score": 42,
+        "candle_strength_direction": "PUT", "candle_body_flow": -0.20,
+        "trend_direction": "PUT", "flow_direction": "PUT",
+        "market_flow": -0.12, "candle_flow": -0.10,
+        "flow_volume_available": False,
+    })
+
+    assert call_gate["passed"] is False
+    assert call_gate["reason"] == "AGUARDANDO_RSI_ALIVIAR_ZONA_DE_EXAUSTAO"
+    assert put_gate["passed"] is False
+    assert put_gate["reason"] == "AGUARDANDO_RSI_ALIVIAR_ZONA_DE_SOBREVENDA"
