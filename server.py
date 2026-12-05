@@ -722,7 +722,11 @@ def _signal_doc(
         "session_id": state["session_id"],
         "session_started_at": state["session_started_at"],
         "asset": best["asset"],
-        "option_type": str(best.get("option_type") or "binary").lower(),
+        "option_type": (
+            "turbo" if session.broker == "iqoption" and tf == "M1"
+            and "turbo" in session.asset_modes.get(best["asset"], [])
+            else str(best.get("option_type") or "binary").lower()
+        ),
         "market_type": best.get("market_type") or market_type_for_asset(best["asset"]),
         "direction": best["direction"],
         "confidence": best["confidence"],
@@ -1102,7 +1106,33 @@ async def _auto_trade_locked(
         _mark_order_blocked(doc, "ATIVO_NAO_CONFIRMADO", state["message"])
         return False
     option_type = str(doc.get("option_type") or "binary").strip().lower()
-    if option_type not in session.asset_modes.get(doc.get("asset"), ["binary"]):
+    confirmed_modes = {
+        str(mode).strip().lower()
+        for mode in (session.asset_modes.get(doc.get("asset")) or [])
+    }
+
+    # Na IQ Option, a expiração M1 é roteada como TURBO pela API.
+    # Alguns candidatos/seleções antigas chegam marcados como BINARY por
+    # compatibilidade do ranking; normaliza antes do envio para não rejeitar
+    # uma ordem válida por divergência de modalidade.
+    if session.broker == "iqoption" and str(doc.get("timeframe") or "M1").upper() == "M1":
+        if "turbo" in confirmed_modes:
+            if option_type != "turbo":
+                logger.warning(
+                    "Modalidade M1 normalizada de %s para TURBO broker=iqoption ativo=%s",
+                    option_type.upper(), doc.get("asset"),
+                )
+            option_type = "turbo"
+            doc["option_type"] = "turbo"
+        else:
+            state["message"] = (
+                f"Ordem bloqueada: {doc.get('asset')} não possui modalidade TURBO "
+                "confirmada pela IQ Option para expiração M1."
+            )
+            _mark_order_blocked(doc, "TURBO_M1_NAO_CONFIRMADO", state["message"])
+            return False
+
+    if option_type not in confirmed_modes:
         state["message"] = f"Ordem bloqueada: ativo não confirmado na modalidade {option_type.upper()}."
         _mark_order_blocked(doc, "MODALIDADE_NAO_CONFIRMADA", state["message"])
         return False
