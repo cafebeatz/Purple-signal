@@ -650,6 +650,9 @@ def _analyze_last_three_closed(candles: list[dict]) -> dict:
             "ready": False, "direction": "NEUTRO", "confidence": 0,
             "price": float(candles[-1].get("close", 0)) if candles else 0,
             "indicators": {},
+            "entry_confirmation_status": "NO_DIRECTION",
+            "neutral_reason": "HISTORICO_INSUFICIENTE_50_CANDLES",
+            "pending_reason": None,
             "candle_confirmation": {
                 "ready": False, "confirmation_passed": False,
                 "reason": "Aguardando mínimo de 50 candles fechados para calcular os indicadores."
@@ -693,8 +696,28 @@ def _analyze_last_three_closed(candles: list[dict]) -> dict:
         and final_passed
         and final_approved
     )
+    final_reason = str(
+        indicators.get("final_entry_confirmation_reason")
+        or latest.get("reason") or ""
+    )
+    if not is_ready:
+        entry_confirmation_status = "NO_DIRECTION"
+    elif entry_confirmed:
+        entry_confirmation_status = "CONFIRMED"
+    elif "VOLUME" in final_reason.upper():
+        entry_confirmation_status = "WAITING_VOLUME"
+    else:
+        entry_confirmation_status = "WAITING_TECHNICAL"
 
     indicators["candidate_direction"] = direction
+    indicators["entry_confirmation_status"] = entry_confirmation_status
+    indicators["neutral_reason"] = (
+        str(indicators.get("neutral_reason") or latest.get("reason") or "SEM_DIRECAO_TECNICA")
+        if direction == "NEUTRO" else None
+    )
+    indicators["pending_reason"] = (
+        final_reason if is_ready and not entry_confirmed else None
+    )
     indicators["candle_confirmation_passed"] = candle_confirmation_passed
     indicators["single_candle_analysis"] = True
     indicators["final_entry_confirmation_passed"] = entry_confirmed
@@ -2296,6 +2319,19 @@ async def _scan_loop(user_id: str) -> None:
                                 ],
                                 "signal_ready": is_candidate,
                                 "entry_confirmed": is_confirmed,
+                                "entry_confirmation_status": (
+                                    "CONFIRMED" if is_confirmed else
+                                    str(indicators.get("entry_confirmation_status") or "WAITING_TECHNICAL")
+                                    if is_candidate else "NO_DIRECTION"
+                                ),
+                                "pending_reason": (
+                                    indicators.get("pending_reason") or indicators.get("final_entry_confirmation_reason")
+                                    if is_candidate and not is_confirmed else None
+                                ),
+                                "neutral_reason": (
+                                    indicators.get("neutral_reason") or analysis.get("reason")
+                                    if not is_candidate else None
+                                ),
                                 "candidate_stage": "IDENTIFICADO" if is_confirmed else "EM_FORMACAO" if is_candidate else "SEM_CONFLUENCIA",
                                 "candidate_score_call": int(indicators.get("candidate_score_call") or 0),
                                 "candidate_score_put": int(indicators.get("candidate_score_put") or 0),
