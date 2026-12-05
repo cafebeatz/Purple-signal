@@ -1189,15 +1189,8 @@ async def _auto_trade_locked(
         _mark_order_blocked(doc, "MERCADO_INCONSISTENTE", state["message"])
         return False
 
-    if str(state.get("progression_mode") or "none").lower() == "gale" and int(state.get("progression_level") or 0) == 1:
-        required_asset = state.get("gale_asset")
-        if not required_asset or doc.get("asset") != required_asset:
-            state["message"] = (
-                f"Martingale aguardando novo sinal válido no mesmo ativo do LOSS: {required_asset or 'não identificado'}."
-            )
-            _mark_order_blocked(doc, "GALE_ATIVO_DIFERENTE", state["message"])
-            return False
-
+    # O Gale pode usar qualquer ativo elegível do scanner; a estratégia e os filtros
+    # de execução continuam sendo validados normalmente abaixo.
     amount = float(doc.get("trade_amount") or _next_progression_amount(state))
     if amount < 1 or amount > 10000:
         state["message"] = "Ordem bloqueada: valor fora do limite permitido."
@@ -1581,7 +1574,7 @@ def _advance_progression(state: dict, result: str, profit: float, asset: str | N
 
 
 async def _process_semiauto_gale(user_id: str, state: dict, session: BrokerSession) -> None:
-    """Após LOSS semiautomático, reavalia e envia no máximo um Gale no mesmo ativo."""
+    """Após LOSS semiautomático, reavalia e envia no máximo um Gale no melhor ativo M1 elegível."""
     if (
         not state.get("running")
         or state.get("auto_trade")
@@ -1593,8 +1586,7 @@ async def _process_semiauto_gale(user_id: str, state: dict, session: BrokerSessi
         return
 
     parent_id = state.get("gale_parent_signal_id")
-    asset = str(state.get("gale_asset") or "").strip()
-    if not parent_id or not asset:
+    if not parent_id:
         return
     parent = await db.signals.find_one({
         "id": parent_id,
@@ -1618,36 +1610,89 @@ async def _process_semiauto_gale(user_id: str, state: dict, session: BrokerSessi
         return
 
     await _refresh_risk_state(user_id)
-    if state.get("risk_halted") or asset not in session.assets:
-        return
-    option_type = str(parent.get("option_type") or "binary").lower()
-    if option_type not in _m1_operable_modes(session, asset):
-        state["message"] = f"Gale aguardando modalidade M1 disponível no mesmo ativo: {asset}."
+    if state.get("risk_halted"):
         return
 
-    candles = state.get("candles", {}).get(asset) or []
-    if len(candles) < 50:
-        return
-    latest_candle_ts = int(candles[-1].get("ts") or 0)
-    if latest_candle_ts <= int(state.get("gale_after_candle_ts") or parent.get("candle_ts") or 0):
+    # Seleciona a melhor oportunidade M1 do ranking geral, sem limitar ao ativo
+    # que originou o LOSS. Cada candidato já passou pela estratégia da varredura.
+    parent_candle_ts = int(parent.get("candle_ts") or state.get("gale_after_candle_ts") or 0)
+    candidates = list(state.get("ranking") or [])
+    candidates.sort(
+        key=lambda item: (
+            bool(item.get("entry_confirmed")),
+            float(item.get("confidence") or 0) >= float(state.get("min_confidence") or 0),
+            float((item.get("indicators") or {}).get("module_filter_score") or 0),
+            float(item.get("scanner_score") or 0),
+            float(item.get("learning_score", item.get("confidence") or 0)),
+            float(item.get("confidence") or 0),
+            int(item.get("candle_ts") or 0),
+        ),
+        reverse=True,
+    )
+
+    selected = None
+    analysis = None
+    candles = []
+    asset = ""
+    option_type = "binary"
+    latest_candle_ts = 0
+    for candidate in candidates:
+        candidate_asset = str(candidate.get("asset") or "").strip()
+        candidate_option = str(candidate.get("option_type") or "binary").lower()
+        if (
+            not candidate_asset
+            or candidate_asset not in session.assets
+            or not candidate.get("execution_available")
+            or not candidate.get("entry_confirmed")
+            or not candidate.get("signal_ready")
+            or str(candidate.get("direction") or "").upper() not in {"CALL", "PUT"}
+            or float(candidate.get("confidence") or 0) < float(state.get("min_confidence") or 0)
+            or int(candidate.get("candle_ts") or 0) <= parent_candle_ts
+            or candidate_option not in _m1_operable_modes(session, candidate_asset)
+        ):
+            continue
+        candidate_candles = state.get("candles", {}).get(candidate_asset) or []
+        if len(candidate_candles) < 50:
+            continue
+        candidate_ts = int(candidate_candles[-1].get("ts") or 0)
+        if candidate_ts <= parent_candle_ts:
+            continue
+
+        # Revalida os candles fechados; nunca reaproveita a direção do LOSS.
+        candidate_analysis = _analyze_last_three_closed(candidate_candles)
+        candidate_indicators = candidate_analysis.get("indicators") or {}
+        candidate_direction = str(candidate_analysis.get("direction") or "NEUTRO").upper()
+        candidate_final = str(candidate_indicators.get("final_entry_confirmation") or "").upper()
+        candidate_confidence = float(candidate_analysis.get("confidence") or 0)
+        if not (
+            bool(candidate_analysis.get("ready"))
+            and bool(candidate_analysis.get("entry_confirmed"))
+            and candidate_direction in {"CALL", "PUT"}
+            and bool(candidate_indicators.get("final_entry_confirmation_passed"))
+            and _entry_status_approved(candidate_final)
+            and candidate_confidence >= float(state.get("min_confidence") or 0)
+        ):
+            continue
+
+        selected = candidate
+        analysis = candidate_analysis
+        candles = candidate_candles
+        asset = candidate_asset
+        option_type = candidate_option
+        latest_candle_ts = candidate_ts
+        break
+
+    if not selected or not analysis:
+        state["message"] = (
+            "Martingale prioritário: aguardando sinal M1 confirmado em qualquer ativo; "
+            "a estratégia permanece ativa e nenhuma entrada será forçada."
+        )
         return
 
-    # Reavaliação completa em candles fechados: não reutiliza a direção do LOSS.
-    analysis = _analyze_last_three_closed(candles)
     indicators = analysis.get("indicators") or {}
     direction = str(analysis.get("direction") or "NEUTRO").upper()
     final_status = str(indicators.get("final_entry_confirmation") or "").upper()
     confidence = float(analysis.get("confidence") or 0)
-    if not (
-        bool(analysis.get("ready"))
-        and bool(analysis.get("entry_confirmed"))
-        and direction in {"CALL", "PUT"}
-        and bool(indicators.get("final_entry_confirmation_passed"))
-        and _entry_status_approved(final_status)
-        and confidence >= float(state.get("min_confidence") or 0)
-    ):
-        state["message"] = f"Gale aguardando nova confirmação técnica em {asset}; nenhuma ordem foi enviada."
-        return
 
     # Reserva a tentativa no registro original antes de criar/enviar a ordem.
     claimed = await db.signals.update_one(
@@ -1670,7 +1715,7 @@ async def _process_semiauto_gale(user_id: str, state: dict, session: BrokerSessi
         "candle_ts": latest_candle_ts,
         "candle_close_at": int(now.timestamp()) + TIMEFRAME_SECONDS["M1"],
         "indicators": indicators,
-        "scanner_snapshot": {"source": "SEMIAUTO_GALE_REVALIDATED", "parent_signal_id": parent_id},
+        "scanner_snapshot": {"source": "SEMIAUTO_GALE_REVALIDATED_ANY_ASSET", "parent_signal_id": parent_id},
         "brain_snapshot": analysis.get("brain_snapshot"),
     }
     gale_doc = _signal_doc(user_id, best, "M1", session, state)
@@ -1684,6 +1729,8 @@ async def _process_semiauto_gale(user_id: str, state: dict, session: BrokerSessi
         "execution_started_at": iso_now(),
         "entry_review": {
             "status": "GALE_REVALIDADO_AUTOMATICAMENTE",
+            "selected_by": "RANKING_GERAL_M1",
+            "selected_asset": asset,
             "final_direction": direction,
             "final_confirmation": final_status,
             "confidence": confidence,
@@ -2488,21 +2535,8 @@ async def _scan_loop(user_id: str) -> None:
                 ),
                 reverse=True,
             )
-            # Durante o Martingale, só o ativo que originou o LOSS pode gerar
-            # a próxima entrada. Os demais continuam visíveis no ranking,
-            # mas não podem receber a ordem de recuperação.
-            if (
-                str(state.get("progression_mode") or "none").lower() == "gale"
-                and int(state.get("progression_level") or 0) == 1
-            ):
-                gale_asset = state.get("gale_asset")
-                signal_results = [item for item in signal_results if item.get("asset") == gale_asset]
-                if not signal_results:
-                    state["message"] = (
-                        f"Martingale aguardando novo sinal válido em {gale_asset or 'ativo do LOSS'}; "
-                        "nenhum outro ativo será usado para recuperar a perda."
-                    )
-
+            # Durante o Gale, todos os ativos seguem concorrendo pelo ranking normal.
+            # A recuperação não força direção nem ignora confirmação/confiança da estratégia.
             # Todos os ativos analisados ficam disponíveis no ranking.
             state["ranking"] = sorted(
                 ranking_results,
