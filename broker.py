@@ -61,11 +61,18 @@ async def _call(
     on_partial: Optional[Callable[[dict], Awaitable[None]]] = None,
 ) -> dict:
     """Executa um comando; consome mensagens parciais até a resposta final."""
+    queued_at = time.monotonic()
     async with session.lock:
+        lock_wait = time.monotonic() - queued_at
+        operation = str(cmd.get("op") or "desconhecida")
+        if lock_wait >= 0.10:
+            logger.warning(
+                "Fila da corretora: comando=%s broker=%s espera_lock=%.3fs",
+                operation, session.broker, lock_wait,
+            )
         if session.conn is None or session.proc is None or not session.proc.is_alive():
             session.connected = False
             raise ConnectionError("Conexão com a corretora perdida; reconecte a sessão.")
-        operation = str(cmd.get("op") or "desconhecida")
         try:
             session.conn.send(cmd)
         except (EOFError, OSError, BrokenPipeError) as exc:
@@ -354,6 +361,11 @@ async def get_candles_many(
             timeout=30.0,
             on_partial=receive_partial,
         )
+        # Cede o loop ao servidor entre ativos. Isso permite que uma ordem
+        # recém-aprovada entre na fila do lock antes da próxima consulta de candle.
+        # O lock asyncio preserva a ordem de espera: a varredura não deve
+        # reconquistar o canal repetidamente antes de uma ordem já enfileirada.
+        await asyncio.sleep(0)
         if not response.get("ok"):
             reason = str(response.get("error") or "Falha ao consultar candles.")
             diagnostics["error"] += 1
