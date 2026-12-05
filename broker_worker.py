@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import time
 import traceback
 
@@ -437,9 +438,9 @@ def worker_main(conn, broker: str, email: str, password: str, account_type: str)
                     conn.send({"ok": False, "error": f"A modalidade {option_type.upper()} está habilitada somente para IQ Option."})
                     continue
                 if action not in {"call", "put"}:
-                    conn.send({"ok": False, "error": f"Direção inválida para IQ Option API: '{action}'. Use call/put."})
+                    conn.send({"ok": False, "error": f"Direção inválida para a API da corretora: '{action}'. Use call/put."})
                     continue
-                if amount < 1 or amount > 10000:
+                if not math.isfinite(amount) or amount < 1 or amount > 10000:
                     conn.send({"ok": False, "error": f"Valor da ordem fora do limite: {amount}."})
                     continue
                 if minutes not in {1, 5, 15}:
