@@ -1490,7 +1490,13 @@ async def _prepare_manual_entries(user_id: str, state: dict, session: BrokerSess
             continue
 
         asset = doc.get("asset")
-        candles = state.get("live_candles", {}).get(asset) or []
+        # A cache intrabar pode ser limpa na virada da vela. Usa candles
+        # fechados como fallback para não deixar a preparação presa.
+        candles = (
+            state.get("live_candles", {}).get(asset)
+            or state.get("candles", {}).get(asset)
+            or []
+        )
         if len(candles) < 50:
             continue
 
@@ -1750,18 +1756,34 @@ async def _settle_pending(user_id: str, session: BrokerSession) -> None:
         "simulated": bool(session.simulated),
     }
 
-    # Se o processo caiu durante o envio, a reserva não pode ficar eternamente
-    # em EXECUTANDO_REAVALIACAO. Sem prova de recusa, converte para indeterminado.
+    # Recupera envios automáticos e confirmações manuais interrompidas.
+    # Sem resposta conclusiva, mantém quarentena até expiração + tolerância.
     stale_execution_cutoff = (now - timedelta(seconds=120)).isoformat()
     await db.signals.update_many(
         {
             **account_scope,
             "result": "PENDENTE",
-            "approval_status": "EXECUTANDO_REAVALIACAO",
-            "revaluation_started_at": {"$lte": stale_execution_cutoff},
+            "trade.order_id": {"$in": [None, ""]},
+            "$or": [
+                {
+                    "approval_status": "EXECUTANDO_REAVALIACAO",
+                    "revaluation_started_at": {"$lte": stale_execution_cutoff},
+                },
+                {
+                    "approval_status": "EXECUTANDO",
+                    "$or": [
+                        {"execution_started_at": {"$lte": stale_execution_cutoff}},
+                        {"approved_at": {"$lte": stale_execution_cutoff}},
+                        {"ts": {"$lte": stale_execution_cutoff}},
+                    ],
+                },
+            ],
         },
         {"$set": {
             "approval_status": "ENVIO_INDETERMINADO",
+            "trade.status": "ENVIO_INDETERMINADO",
+            "trade.error_code": "EXECUCAO_INTERROMPIDA",
+            "trade.error": "Processo interrompido durante o envio; conferir o histórico da corretora antes de nova ordem.",
             "entry_review.recovery_note": "Processo interrompido durante o envio; aguardando vencimento e reconciliação segura.",
         }},
     )
@@ -3849,7 +3871,12 @@ async def confirm_signal(signal_id: str, user=Depends(get_current_user)):
         raise HTTPException(status_code=409, detail="Sinal identificado. A ordem ainda está sendo preparada na janela de 20 segundos antes do fechamento da vela.")
     # A pré-validação ocorre em T-20s; antes do envio, confirma novamente o
     # candle mais recente para não encaminhar uma direção que já perdeu força.
-    live_candles = state.get("live_candles", {}).get(pending_doc.get("asset")) or []
+    asset = pending_doc.get("asset")
+    live_candles = (
+        state.get("live_candles", {}).get(asset)
+        or state.get("candles", {}).get(asset)
+        or []
+    )
     if len(live_candles) < 50:
         raise HTTPException(status_code=409, detail="Aguardando atualização dos candles para validar a entrada.")
     fresh_analysis = _analyze_with_confirmed_momentum_reversal(live_candles)
@@ -3877,7 +3904,11 @@ async def confirm_signal(signal_id: str, user=Depends(get_current_user)):
 
     claimed = await db.signals.update_one(
         {"id": signal_id, "user_id": user_id, "result": "PENDENTE", "approval_status": "AGUARDANDO_CONFIRMACAO", "expires_at": {"$gt": iso_now()}},
-        {"$set": {"approval_status": "EXECUTANDO", "approved_at": iso_now()}},
+        {"$set": {
+            "approval_status": "EXECUTANDO",
+            "approved_at": iso_now(),
+            "execution_started_at": iso_now(),
+        }},
     )
     if claimed.modified_count != 1:
         raise HTTPException(status_code=409, detail="Sinal não está mais aguardando confirmação ou já foi processado.")
