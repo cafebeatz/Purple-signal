@@ -31,15 +31,22 @@ def test_strategy_smoke_with_valid_ohlcv():
     assert result["candidate_direction"] in {"CALL", "PUT", "NEUTRO"}
     assert isinstance(result["confidence"], int)
     indicators = result["indicators"]
-    assert indicators["strategy_version"] == "PURPLE_ANALYST_BOLLINGER_RSI_KDJ_M1_V1"
+    assert indicators["strategy_version"] == "PURPLE_ANALYST_BOLLINGER_RSI_KDJ_EXTREME_REVERSAL_V2"
     assert indicators["bollinger_period"] == 20
     assert indicators["bollinger_deviation"] == 2.0
+    assert indicators["rsi_buy_zone_min"] == 10
+    assert indicators["rsi_buy_zone_max"] == 22
+    assert indicators["rsi_sell_zone_min"] == 73
+    assert indicators["rsi_sell_zone_max"] == 90
+    assert indicators["moving_average_filter_applied"] is False
+    assert indicators["trend_filter_applied"] is False
+    assert indicators["entry_requires_volume_confirmation"] is False
     assert indicators["rsi_period"] == 14
     assert indicators["confirmation_wait_candles"] == 1
     assert "kdj_j_cross_up" in indicators
     assert "kdj_j_cross_down" in indicators
     assert "candle_force_direction" in indicators
-    assert "trend_qualified" in indicators
+    assert indicators["volatility_filter_applied"] is False
     assert "volatility_qualified" in indicators
 
 
@@ -57,7 +64,7 @@ def test_missing_volume_does_not_break_indicator_calculation():
 
     result = analyze_candles(candles)
     assert result["ready"] is True
-    assert result["indicators"]["strategy_version"] == "PURPLE_ANALYST_BOLLINGER_RSI_KDJ_M1_V1"
+    assert result["indicators"]["strategy_version"] == "PURPLE_ANALYST_BOLLINGER_RSI_KDJ_EXTREME_REVERSAL_V2"
 
 
 def test_invalid_ohlc_rows_are_not_used_as_valid_history():
