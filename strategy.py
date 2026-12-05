@@ -1,6 +1,6 @@
 """Purple Signal — estratégia consolidada v5 (Modificada).
 
-Base: KDJ 21 com linha rápida direcional e extremos J 104-134/2; RSI 14 com extremos 77/23 e direção de momentum. Períodos e demais parâmetros preservados. """
+Base: KDJ 21 com linha rápida direcional e extremos J 118-133/-33 a 3; RSI 14 com extremos 77/23 e direção de momentum. Períodos e demais parâmetros preservados. """
 from __future__ import annotations
 
 from typing import Literal
@@ -2328,8 +2328,8 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     kdj_flow_bull = bool(k_now > k_previous)
     kdj_flow_bear = bool(k_now < k_previous)
     # A linha J identifica os extremos próprios do KDJ.
-    kdj_overbought = bool(104.0 <= j_now <= 134.0)
-    kdj_oversold = bool(j_now <= 2.0)
+    kdj_overbought = bool(118.0 <= j_now <= 133.0)
+    kdj_oversold = bool(-33.0 <= j_now <= 3.0)
     kdj_bull = kdj_flow_bull
     kdj_bear = kdj_flow_bear
     kdj_direction = "CALL" if kdj_bull else ("PUT" if kdj_bear else "NEUTRO")
@@ -3235,8 +3235,8 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         ),
         "kdj_overbought": bool(kdj_overbought),
         "kdj_oversold": bool(kdj_oversold),
-        "kdj_overbought_range": [104, 134],
-        "kdj_oversold_level": 2,
+        "kdj_overbought_range": [118, 133],
+        "kdj_oversold_range": [-33, 3],
         "rsi_overbought_range": [77, 100],
         "rsi_oversold_range": [0, 23],
         "adx": round(adx_value, 2),
