@@ -3409,3 +3409,207 @@ def analyze_candles(candles: list[dict]) -> dict:
         "indicators": indicators,
     })
     return base
+
+
+# ---------------------------------------------------------------------------
+# Estratégia ativa: Bollinger 20/2 + KDJ 9/3/3 + RSI 14 + EMA 9/20
+# ---------------------------------------------------------------------------
+def analyze_candles(candles: list[dict]) -> dict:
+    """Reversão nas bandas e retorno à média com exaustão KDJ e pico de volume.
+
+    O campo volume é tratado como volume reportado pelo feed. Não é possível
+    afirmar que represente fluxo institucional sem identificação do provedor.
+    """
+    neutral = {
+        "ready": False, "direction": "NEUTRO", "candidate_direction": "NEUTRO",
+        "confidence": 0, "price": 0.0, "indicators": {},
+    }
+    if not isinstance(candles, (list, tuple)) or len(candles) < 50:
+        return {**neutral, "reason": "HISTORICO_INSUFICIENTE_50_CANDLES"}
+
+    df = pd.DataFrame(candles).copy()
+    for col in ("open", "high", "low", "close"):
+        if col not in df:
+            return {**neutral, "reason": f"CAMPO_OHLC_AUSENTE_{col.upper()}"}
+        df[col] = pd.to_numeric(df[col], errors="coerce")
+    if "volume" not in df:
+        df["volume"] = 0.0
+    df["volume"] = pd.to_numeric(df["volume"], errors="coerce").fillna(0.0).clip(lower=0.0)
+    df = df.replace([np.inf, -np.inf], np.nan).dropna(
+        subset=["open", "high", "low", "close"]
+    ).reset_index(drop=True)
+    valid = (
+        (df.high >= df[["open", "close", "low"]].max(axis=1))
+        & (df.low <= df[["open", "close", "high"]].min(axis=1))
+    )
+    df = df.loc[valid].reset_index(drop=True)
+    if len(df) < 50:
+        return {**neutral, "reason": "CANDLES_OHLC_VALIDOS_INSUFICIENTES"}
+
+    close, high, low = df.close, df.high, df.low
+    mid = close.rolling(20, min_periods=20).mean()
+    deviation = close.rolling(20, min_periods=20).std(ddof=0)
+    upper = mid + 2.0 * deviation
+    lower = mid - 2.0 * deviation
+    ema9_series, ema20_series = ema(close, 9), ema(close, 20)
+    rsi_series = rsi(close, 14)
+    k_series, d_series, j_series = kdj_custom(high, low, close, 9, d_period=3)
+    atr_series = wilder_atr(high, low, close, 14)
+
+    i, prev = len(df) - 1, len(df) - 2
+    price = float(close.iloc[i])
+    e9, e20 = float(ema9_series.iloc[i]), float(ema20_series.iloc[i])
+    rsi_now, rsi_prev = float(rsi_series.iloc[i]), float(rsi_series.iloc[prev])
+    k_now, d_now, j_now = float(k_series.iloc[i]), float(d_series.iloc[i]), float(j_series.iloc[i])
+    j_prev = float(j_series.iloc[prev])
+    rsi_cross_up = bool(rsi_prev <= 50.0 and rsi_now > 50.0)
+    rsi_cross_down = bool(rsi_prev >= 50.0 and rsi_now < 50.0)
+    j_turn_up = bool(j_now > j_prev)
+    j_turn_down = bool(j_now < j_prev)
+
+    upper_now, lower_now = float(upper.iloc[i]), float(lower.iloc[i])
+    middle_now = float(mid.iloc[i])
+    # Exige toque/ultrapassagem da banda e fechamento de retorno para dentro.
+    lower_band_rejection = bool(float(low.iloc[i]) <= lower_now and price > lower_now)
+    upper_band_rejection = bool(float(high.iloc[i]) >= upper_now and price < upper_now)
+    kdj_oversold = bool(min(j_prev, j_now) <= 20.0 and j_turn_up)
+    kdj_overbought = bool(max(j_prev, j_now) >= 80.0 and j_turn_down)
+
+    atr_value = float(atr_series.iloc[i]) if pd.notna(atr_series.iloc[i]) else 0.0
+    distance_ema9_atr = (price - e9) / atr_value if atr_value > 0 else 0.0
+    distance_ema20_atr = (price - e20) / atr_value if atr_value > 0 else 0.0
+    ema_spread_atr = abs(e9 - e20) / atr_value if atr_value > 0 else 0.0
+
+    # O pico é calculado contra as 20 velas anteriores, sem incluir a vela atual.
+    volume = df.volume.astype(float)
+    prior_volume = volume.iloc[max(0, i - 20):i]
+    volume_baseline = float(prior_volume.median()) if len(prior_volume) else 0.0
+    current_volume = float(volume.iloc[i])
+    volume_ratio = current_volume / volume_baseline if volume_baseline > 0 else 0.0
+    volume_available = bool(float(volume.sum()) > 0 and volume_baseline > 0)
+    volume_spike = bool(
+        volume_available and current_volume >= volume_baseline * 1.8
+        and current_volume >= float(prior_volume.mean()) * 1.5
+    )
+
+    # Setup A: reversão na borda da Bollinger, com exaustão KDJ e cruzamento RSI 50.
+    bollinger_call = bool(
+        lower_band_rejection and kdj_oversold and rsi_cross_up and volume_spike
+    )
+    bollinger_put = bool(
+        upper_band_rejection and kdj_overbought and rsi_cross_down and volume_spike
+    )
+
+    # Setup B: retorno à média quando preço está esticado em relação às EMAs.
+    # O J precisa sair da exaustão na direção da correção; o pico de volume
+    # continua obrigatório na vela de entrada.
+    stretched_below_emas = bool(
+        atr_value > 0 and price < e9 and price < e20
+        and distance_ema20_atr <= -1.0
+    )
+    stretched_above_emas = bool(
+        atr_value > 0 and price > e9 and price > e20
+        and distance_ema20_atr >= 1.0
+    )
+    mean_call = bool(stretched_below_emas and kdj_oversold and volume_spike)
+    mean_put = bool(stretched_above_emas and kdj_overbought and volume_spike)
+
+    direction = "NEUTRO"
+    signal_mode = "NONE"
+    if bollinger_call and not (bollinger_put or mean_put):
+        direction, signal_mode = "CALL", "BOLLINGER_LOWER_REVERSAL"
+    elif bollinger_put and not (bollinger_call or mean_call):
+        direction, signal_mode = "PUT", "BOLLINGER_UPPER_REVERSAL"
+    elif mean_call and not (mean_put or bollinger_put):
+        direction, signal_mode = "CALL", "EMA_MEAN_REVERSION"
+    elif mean_put and not (mean_call or bollinger_call):
+        direction, signal_mode = "PUT", "EMA_MEAN_REVERSION"
+
+    if direction == "NEUTRO":
+        if not volume_available:
+            reason = "AGUARDANDO_VOLUME_REAL_DO_FEED"
+        elif not volume_spike:
+            reason = "AGUARDANDO_PICO_DE_VOLUME_1_8X"
+        elif not (bollinger_call or bollinger_put or mean_call or mean_put):
+            reason = "AGUARDANDO_BORDA_BOLLINGER_OU_DISTANCIAMENTO_EMA_COM_EXAUSTAO_KDJ"
+        else:
+            reason = "CONFLITO_ENTRE_SETUP_CALL_E_PUT"
+    else:
+        reason = "SETUP_CONFIRMADO_COM_PICO_DE_VOLUME"
+
+    confidence = 0
+    if direction != "NEUTRO":
+        confidence = int(np.clip(
+            65 + min(20.0, max(0.0, volume_ratio - 1.8) * 8.0)
+            + (5 if (direction == "CALL" and rsi_cross_up) or (direction == "PUT" and rsi_cross_down) else 0),
+            0, 95
+        ))
+
+    indicators = {
+        "strategy_version": "BOLLINGER_20_2_KDJ_9_3_3_RSI_14_EMA_9_20",
+        "primary_strategy": "BOLLINGER_EDGE_AND_EMA_MEAN_REVERSION",
+        "signal_mode": signal_mode,
+        "bollinger_period": 20, "bollinger_deviation": 2.0,
+        "bollinger_middle": round(middle_now, 8),
+        "bollinger_upper": round(upper_now, 8),
+        "bollinger_lower": round(lower_now, 8),
+        "bollinger_lower_rejection": lower_band_rejection,
+        "bollinger_upper_rejection": upper_band_rejection,
+        "ema9": round(e9, 8), "ema20": round(e20, 8),
+        "ema9_20_spread_atr": round(ema_spread_atr, 4),
+        "ema_distance_9_atr": round(distance_ema9_atr, 4),
+        "ema_distance_20_atr": round(distance_ema20_atr, 4),
+        "rsi": round(rsi_now, 2), "rsi_previous": round(rsi_prev, 2),
+        "rsi_period": 14, "rsi_midline": 50,
+        "rsi_cross_up_50": rsi_cross_up, "rsi_cross_down_50": rsi_cross_down,
+        "rsi_direction": "UP" if rsi_now > rsi_prev else "DOWN" if rsi_now < rsi_prev else "FLAT",
+        "kdj_period": 9, "kdj_k_smoothing": 3, "kdj_d_smoothing": 3,
+        "kdj_k": round(k_now, 2), "kdj_d": round(d_now, 2), "kdj_j": round(j_now, 2),
+        "kdj_j_previous": round(j_prev, 2),
+        "kdj_j_direction": "UP" if j_turn_up else "DOWN" if j_turn_down else "FLAT",
+        "kdj_oversold_exhaustion": kdj_oversold,
+        "kdj_overbought_exhaustion": kdj_overbought,
+        "kdj_oversold_level": 20, "kdj_overbought_level": 80,
+        "atr14": round(atr_value, 8),
+        "mean_reversion_distance_atr": round(distance_ema20_atr, 4),
+        "mean_reversion_threshold_atr": 1.0,
+        "mean_reversion_call_setup": mean_call,
+        "mean_reversion_put_setup": mean_put,
+        "bollinger_call_setup": bollinger_call,
+        "bollinger_put_setup": bollinger_put,
+        "volume_source": "FEED_REPORTED_VOLUME" if volume_available else "UNAVAILABLE",
+        "volume_available": volume_available,
+        "volume_current": round(current_volume, 4),
+        "volume_baseline_median_20": round(volume_baseline, 4),
+        "volume_ratio": round(volume_ratio, 3),
+        "volume_spike_threshold": 1.8,
+        "volume_spike_detected": volume_spike,
+        "institutional_volume_claim_verified": False,
+        "entry_requires_volume_spike": True,
+        "entry_filter_passed": direction in ("CALL", "PUT"),
+        "candidate_direction": direction,
+        "final_entry_confirmation": "APPROVED" if direction != "NEUTRO" else "WAIT_VOLUME_OR_SETUP",
+        "final_entry_confirmation_passed": direction in ("CALL", "PUT"),
+        "final_entry_confirmation_reason": reason,
+        "entry_filter_reasons": [] if direction != "NEUTRO" else [reason],
+        "entry_confirmations": int(sum([
+            volume_spike,
+            kdj_oversold if direction == "CALL" else kdj_overbought if direction == "PUT" else False,
+            rsi_cross_up if direction == "CALL" and signal_mode.startswith("BOLLINGER") else
+            rsi_cross_down if direction == "PUT" and signal_mode.startswith("BOLLINGER") else False,
+            lower_band_rejection if direction == "CALL" and signal_mode.startswith("BOLLINGER") else
+            upper_band_rejection if direction == "PUT" and signal_mode.startswith("BOLLINGER") else
+            (stretched_below_emas if direction == "CALL" else stretched_above_emas) if direction != "NEUTRO" else False,
+        ])),
+        "confidence_is_probability": False,
+        "flow_source": "NOT_USED_AS_INSTITUTIONAL_VOLUME",
+    }
+    return {
+        "ready": True,
+        "direction": direction,
+        "candidate_direction": direction,
+        "confidence": confidence,
+        "price": price,
+        "reason": reason,
+        "indicators": indicators,
+    }
