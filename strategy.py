@@ -1,6 +1,6 @@
 """Purple Signal — estratégia consolidada v5 (Modificada).
 
-Base: KDJ(3,9,3) e RSI 9; exaustão exige saída confirmada da zona antes de operar na direção do movimento de saída. """
+Base: KDJ(3,9,3) e RSI 9; zonas extremas do J acionam busca de reversão sem bloqueio por exaustão. """
 from __future__ import annotations
 
 from typing import Literal
@@ -576,9 +576,9 @@ def analyze_candles(candles: list[dict]) -> dict:
     close, high, low = df.close, df.high, df.low
     ma9, ma20, ma100 = ema(close, 9), ema(close, 20), ema(close, 100)
     
-    rsi14 = rsi(close, 14)
+    rsi14 = rsi(close, 9)
     cog_series = center_of_gravity(close, period=10)
-    k, d, j = kdj_custom(high, low, close, period=21)
+    k, d, j = kdj_custom(high, low, close, period=9)
     fast_stoch, slow_stoch = dual_stochastic(df, fast_p=5, slow_p=21)
     
     i, ip = len(df) - 1, len(df) - 2
@@ -825,6 +825,16 @@ def analyze_candles(candles: list[dict]) -> dict:
     ema_stack_bull = bool(ma9_value > ma20_value > ma100_value)
     ema_stack_bear = bool(ma9_value < ma20_value < ma100_value)
 
+    # Extremos do J: fundo extremo procura reversão para CALL;
+    # topo extremo procura reversão para PUT. A zona não bloqueia entradas.
+    kdj_sell_exhaustion = bool(-40.0 <= j_now <= -23.56)
+    kdj_buy_exhaustion = bool(133.0 <= j_now <= 142.0)
+    kdj_sell_exhaustion_recent = bool(
+        kdj_sell_exhaustion or -40.0 <= j_previous <= -23.56
+    )
+    kdj_buy_exhaustion_recent = bool(
+        kdj_buy_exhaustion or 133.0 <= j_previous <= 142.0
+    )
     rsi_overbought_now = bool(rsi_value >= 90.0)
     rsi_oversold_now = bool(rsi_value <= 10.0)
 
@@ -837,12 +847,17 @@ def analyze_candles(candles: list[dict]) -> dict:
         and j_now > max(k_now, d_now)
     )
 
+    # Basta o J tocar a faixa extrema e começar a retornar; RSI precisa
+    # apontar na mesma direção. RSI também extremo reforça a reversão.
     put_reversal_trigger_now = bool(
-        rsi_overbought_now and rsi_falling and j_crosses_down_kd
+        kdj_buy_exhaustion_recent and j_falling and rsi_falling
     )
     call_reversal_trigger_now = bool(
-        rsi_oversold_now and rsi_rising and j_crosses_up_kd
+        kdj_sell_exhaustion_recent and j_rising and rsi_rising
     )
+    dual_exhaustion_call = bool(call_reversal_trigger_now and rsi_oversold_now)
+    dual_exhaustion_put = bool(put_reversal_trigger_now and rsi_overbought_now)
+    dual_exhaustion_reversal = bool(dual_exhaustion_call or dual_exhaustion_put)
     put_reversal_trigger_previous = False
     call_reversal_trigger_previous = False
 
@@ -856,7 +871,9 @@ def analyze_candles(candles: list[dict]) -> dict:
     reversal_alert_waiting_next_candle = False
     reversal_alert_confirmations = 2 if reversal_alert_active else 0
     reversal_alert_evidence = {
-        "rsi_extreme": bool(reversal_alert_active),
+        "rsi_extreme": bool(rsi_overbought_now or rsi_oversold_now),
+        "kdj_j_extreme": bool(kdj_buy_exhaustion_recent or kdj_sell_exhaustion_recent),
+        "dual_exhaustion": bool(dual_exhaustion_reversal),
         "rsi_direction": (
             "DOWN" if put_reversal_trigger_now
             else "UP" if call_reversal_trigger_now
@@ -874,8 +891,8 @@ def analyze_candles(candles: list[dict]) -> dict:
         direction = reversal_alert_direction
         signal_mode = "RSI_KDJ_J_REVERSAL"
         mean_reversion_direction = reversal_alert_direction
-        mean_reversion_confirmations = 2
-        confirm_count = 2
+        mean_reversion_confirmations = 3 if dual_exhaustion_reversal else 2
+        confirm_count = 4 if dual_exhaustion_reversal else 3
         entry_conflict = False
 
     last_candle_direction = (
@@ -1140,7 +1157,10 @@ def analyze_candles(candles: list[dict]) -> dict:
         "kdj_j": round(j_now, 2),
         "kdj_direction": kdj_direction,
         "kdj_j_direction": "UP" if j_rising else "DOWN" if j_falling else "FLAT",
-        "kdj_j_crossed_k_and_d": bool(reversal_priority_active),
+        "kdj_j_crossed_k_and_d": bool(j_crosses_up_kd or j_crosses_down_kd),
+        "kdj_j_extreme_buy": bool(kdj_buy_exhaustion),
+        "kdj_j_extreme_sell": bool(kdj_sell_exhaustion),
+        "kdj_rsi_dual_exhaustion": bool(dual_exhaustion_reversal),
         "rsi_direction": "UP" if rsi_rising else "DOWN" if rsi_falling else "FLAT",
         "kdj_cross_down": bool(j_crosses_down_kd),
         "kdj_cross_up": bool(j_crosses_up_kd),
@@ -1162,7 +1182,7 @@ def analyze_candles(candles: list[dict]) -> dict:
             "VENDA" if rsi_bear else
             "NEUTRO"
         ),
-        "rsi_period": 14,
+        "rsi_period": 9,
         "rsi_overbought": 90,
         "rsi_oversold": 10,
         "adx": round(adx_value, 2),
@@ -3373,8 +3393,11 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         ),
         "kdj_overbought": bool(kdj_overbought),
         "kdj_oversold": bool(kdj_oversold),
-        "kdj_overbought_range": [104, 134],
-        "kdj_oversold_level": 2,
+        "kdj_buy_exhaustion_range": [133, 142],
+        "kdj_sell_exhaustion_range": [-40, -23.56],
+        "kdj_buy_exhaustion": bool(kdj_buy_exhaustion),
+        "kdj_sell_exhaustion": bool(kdj_sell_exhaustion),
+        "dual_exhaustion_reversal": bool(dual_exhaustion_reversal),
         "rsi_overbought_range": [77, 100],
         "rsi_oversold_range": [0, 23],
         "exhaustion_zone": exhaustion_zone,
