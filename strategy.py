@@ -3342,8 +3342,8 @@ def _consolidated_kdj_rsi_ema_setup(candles: list[dict]) -> dict:
         (min(candle_open, candle_close) - candle_low) / candle_range
         if candle_range > 0 else 0.0
     )
-    buy_rejection_wick = upper_wick_ratio >= 0.25 and upper_wick_ratio > body_ratio
-    sell_rejection_wick = lower_wick_ratio >= 0.25 and lower_wick_ratio > body_ratio
+    buy_rejection_wick = upper_wick_ratio >= 0.25
+    sell_rejection_wick = lower_wick_ratio >= 0.25
     buy_rsi_exhausted = rsi_now > 75
     sell_rsi_exhausted = rsi_now < 25
 
