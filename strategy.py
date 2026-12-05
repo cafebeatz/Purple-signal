@@ -2999,22 +2999,54 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         # Modo do gatilho prioritário RSI + KDJ J existente nesta MAIN.
         "RSI_KDJ_J_CROSS",
     )
-    is_valid_put_reversal = (
-        signal_mode in valid_reversal_modes and direction == "PUT"
+    # Em zona de exaustão, o nome do modo não basta para liberar entrada:
+    # exige reversão confirmada por preço/candle e uma evidência adicional.
+    confirmed_put_reversal = bool(
+        reversal_put
+        or (
+            rsi_kdj_bearish_alignment
+            and bearish_price_evidence
+            and (bearish_structure_evidence or bearish_flow_evidence)
+        )
+        or (
+            reversal_alert_confirmed
+            and reversal_alert_direction == "PUT"
+        )
+        or bearish_reversal_confirmed_after_bull_ema
     )
-    is_valid_call_reversal = (
-        signal_mode in valid_reversal_modes and direction == "CALL"
+    confirmed_call_reversal = bool(
+        reversal_call
+        or (
+            rsi_kdj_bullish_alignment
+            and bullish_price_evidence
+            and (bullish_structure_evidence or bullish_flow_evidence)
+        )
+        or (
+            reversal_alert_confirmed
+            and reversal_alert_direction == "CALL"
+        )
+        or bullish_reversal_confirmed_after_bear_ema
+    )
+    is_valid_put_reversal = bool(
+        signal_mode in valid_reversal_modes
+        and direction == "PUT"
+        and (not sell_exhausted or confirmed_put_reversal)
+    )
+    is_valid_call_reversal = bool(
+        signal_mode in valid_reversal_modes
+        and direction == "CALL"
+        and (not buy_exhausted or confirmed_call_reversal)
     )
 
     if direction == "CALL" and buy_exhausted and not is_valid_call_reversal:
-        entry_context_warnings.append("EXAUSTAO_COMPRA_CALL_BLOQUEADA")
-        entry_filter_reasons.append("EXAUSTAO_COMPRA_CALL_BLOQUEADA")
+        entry_context_warnings.append("EXAUSTAO_COMPRA_CALL_SEM_REVERSAO_CONFIRMADA_BLOQUEADA")
+        entry_filter_reasons.append("EXAUSTAO_COMPRA_CALL_SEM_REVERSAO_CONFIRMADA_BLOQUEADA")
         direction = "NEUTRO"
         signal_mode = "NONE"
         confirm_count = 0
     elif direction == "PUT" and sell_exhausted and not is_valid_put_reversal:
-        entry_context_warnings.append("EXAUSTAO_VENDA_PUT_BLOQUEADA")
-        entry_filter_reasons.append("EXAUSTAO_VENDA_PUT_BLOQUEADA")
+        entry_context_warnings.append("EXAUSTAO_VENDA_PUT_SEM_REVERSAO_CONFIRMADA_BLOQUEADA")
+        entry_filter_reasons.append("EXAUSTAO_VENDA_PUT_SEM_REVERSAO_CONFIRMADA_BLOQUEADA")
         direction = "NEUTRO"
         signal_mode = "NONE"
         confirm_count = 0
