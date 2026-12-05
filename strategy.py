@@ -978,15 +978,15 @@ def analyze_candles(candles: list[dict]) -> dict:
             entry_context_warnings.append("ADX_EM_FAIXA_LATERAL_PONTUADO")
             brain_score -= 3
         brain_score = max(0, min(97, brain_score))
-    if dual_exhaustion_reversal and direction in ("CALL", "PUT"):
-        brain_score = min(97, brain_score + 8)
-        entry_context_warnings.append("EXAUSTAO_DUPLA_KDJ_RSI_REVERSAO_REFORCADA")
     else:
         entry_filter_reasons.append(
             "AGUARDANDO_CANDLE_SEGUINTE_PARA_REVERSAO"
             if reversal_alert_waiting_next_candle
             else "DIRECAO_NAO_CONFIRMADA"
         )
+    if dual_exhaustion_reversal and direction in ("CALL", "PUT"):
+        brain_score = min(97, brain_score + 8)
+        entry_context_warnings.append("EXAUSTAO_DUPLA_KDJ_RSI_REVERSAO_REFORCADA")
     if reversal_alert_active:
         entry_context_warnings.append(
             "REVERSAO_CONFIRMADA_NO_CANDLE_SEGUINTE"
