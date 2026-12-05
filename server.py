@@ -1286,47 +1286,73 @@ async def _process_delayed_entries(user_id: str, state: dict, session: BrokerSes
 
     for doc in waiting:
         asset = doc.get("asset")
-        # Quando a vela em formação fecha, o scanner remove live_candles.
-        # Usar somente esse cache fazia a reavaliação parar antes de alcançar
-        # candles fechados, deixando sinais automáticos pendentes para sempre.
-        candles = (
-            state.get("live_candles", {}).get(asset)
-            or state.get("candles", {}).get(asset)
-            or []
-        )
-        if len(candles) < 100:
-            continue
+        live_candles = state.get("live_candles", {}).get(asset) or []
+        closed_candles = state.get("candles", {}).get(asset) or []
+        candles = live_candles or closed_candles
 
         review = doc.get("entry_review") or {}
         signal_ts = int(review.get("signal_candle_ts") or doc.get("candle_ts") or 0)
-        latest_live = candles[-1]
-        latest_ts = int(latest_live.get("ts", 0))
-        if latest_ts < signal_ts:
-            continue
-
-        # Reavalia com o candle em formação e envia assim que a confirmação
-        # técnica estiver aprovada. Se a janela já fechou, exige que o candle
-        # correspondente esteja disponível entre os candles confirmados.
-        target_close_ts = 0
+        timeframe_seconds = TIMEFRAME_SECONDS.get(
+            doc.get("timeframe", "M1"), TIMEFRAME_SECONDS["M1"]
+        )
         try:
             target_close_ts = int(parse_iso(doc.get("candle_close_at")).timestamp())
         except (TypeError, ValueError):
-            target_close_ts = int(doc.get("candle_ts") or signal_ts) + TIMEFRAME_SECONDS.get(
-                doc.get("timeframe", "M1"), TIMEFRAME_SECONDS["M1"]
-            )
+            target_close_ts = int(doc.get("candle_ts") or signal_ts) + timeframe_seconds
+
         auto_close_reached = bool(
             state.get("auto_trade") and utc_now().timestamp() >= target_close_ts
         )
         if auto_close_reached:
-            closed_candles = state.get("candles", {}).get(asset) or []
-            target_candle_ts = target_close_ts - TIMEFRAME_SECONDS.get(
-                doc.get("timeframe", "M1"), TIMEFRAME_SECONDS["M1"]
-            )
-            if not closed_candles or int(closed_candles[-1].get("ts", 0)) < target_candle_ts:
+            # Preferência pelo candle fechado. Porém, o cache de candles fechados
+            # pode atualizar um ciclo depois do relógio da vela. Nesse intervalo,
+            # usa o cache intrabar se ele já contém o candle-alvo; não deixa a
+            # fila presa aguardando uma segunda atualização do scanner.
+            target_candle_ts = target_close_ts - timeframe_seconds
+            closed_latest_ts = int(closed_candles[-1].get("ts", 0)) if closed_candles else 0
+            live_latest_ts = int(live_candles[-1].get("ts", 0)) if live_candles else 0
+            if closed_latest_ts >= target_candle_ts:
+                candles = closed_candles
+            elif live_latest_ts >= target_candle_ts:
+                candles = live_candles
+                review["candle_source_at_close"] = "LIVE_CACHE_FALLBACK"
+                logger.info(
+                    "Fila de execução usando candle intrabar atualizado após fechamento asset=%s signal=%s "
+                    "target_ts=%s live_ts=%s closed_ts=%s",
+                    asset, doc.get("id"), target_candle_ts, live_latest_ts, closed_latest_ts,
+                )
+            else:
+                logger.info(
+                    "Fila aguardando candle-alvo asset=%s signal=%s target_ts=%s live_ts=%s closed_ts=%s",
+                    asset, doc.get("id"), target_candle_ts, live_latest_ts, closed_latest_ts,
+                )
                 continue
-            candles = closed_candles
-            latest_live = candles[-1]
-            latest_ts = int(latest_live.get("ts", 0))
+
+        if len(candles) < 100:
+            review.update({
+                "status": "AGUARDANDO_HISTORICO_PARA_REVALIDACAO",
+                "candles_received": len(candles),
+                "required_candles": 100,
+                "last_checked_at": iso_now(),
+            })
+            await db.signals.update_one(
+                {"id": doc["id"], "user_id": user_id, "approval_status": "AGUARDANDO_REAVALIACAO"},
+                {"$set": {"entry_review": review}},
+            )
+            logger.warning(
+                "Fila de execução sem histórico suficiente asset=%s signal=%s recebidos=%d exigidos=100",
+                asset, doc.get("id"), len(candles),
+            )
+            continue
+
+        latest_live = candles[-1]
+        latest_ts = int(latest_live.get("ts", 0))
+        if latest_ts < signal_ts:
+            logger.info(
+                "Fila de execução aguardando candle posterior asset=%s signal=%s signal_ts=%s latest_ts=%s",
+                asset, doc.get("id"), signal_ts, latest_ts,
+            )
+            continue
 
         # A preparação automática ocorre imediatamente após o sinal; prepare_at já é definido como agora.
         prepare_at = doc.get("prepare_at")
@@ -1440,9 +1466,15 @@ async def _process_delayed_entries(user_id: str, state: dict, session: BrokerSes
         doc["entry_review"] = review
 
         claimed = await db.signals.update_one(
-            {"id": doc["id"], "user_id": user_id, "approval_status": "AGUARDANDO_REAVALIACAO"},
+            {
+                "id": doc["id"], "user_id": user_id,
+                "result": "PENDENTE",
+                "approval_status": "AGUARDANDO_REAVALIACAO",
+                "trade.order_id": {"$in": [None, ""]},
+            },
             {"$set": {
                 "approval_status": "EXECUTANDO_REAVALIACAO",
+                "revaluation_started_at": iso_now(),
                 "direction": doc["direction"],
                 "price": doc["price"],
                 "expires_at": doc["expires_at"],
@@ -1450,8 +1482,17 @@ async def _process_delayed_entries(user_id: str, state: dict, session: BrokerSes
             }},
         )
         if claimed.modified_count != 1:
+            logger.info(
+                "Fila de execução perdeu disputa de claim signal=%s asset=%s",
+                doc.get("id"), asset,
+            )
             continue
 
+        logger.info(
+            "Candidato aprovado encaminhado para envio signal=%s asset=%s direction=%s mode=%s confidence=%.1f",
+            doc.get("id"), asset, doc.get("direction"), doc.get("option_type"),
+            float(analysis.get("confidence") or 0),
+        )
         await _execute_revaluation_order(user_id, state, session, doc, review)
 
 
