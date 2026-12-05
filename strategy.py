@@ -3260,33 +3260,141 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
 
 
 
-def analyze_candles(candles: list[dict]) -> dict:
-    """Estratégia principal: rompimento, pullback e retorno à EMA 21.
+def _consolidated_kdj_rsi_ema_setup(candles: list[dict]) -> dict:
+    """Gatilho consolidado: KDJ 9-3-3 + RSI 7 + EMA 20/50 + vela/volume."""
+    df = pd.DataFrame(candles).copy()
+    for col in ("open", "high", "low", "close"):
+        df[col] = pd.to_numeric(df[col], errors="coerce")
+    if "volume" not in df:
+        df["volume"] = 0.0
+    df["volume"] = pd.to_numeric(df["volume"], errors="coerce").fillna(0.0).clip(lower=0.0)
+    df = df.dropna(subset=["open", "high", "low", "close"]).reset_index(drop=True)
+    if len(df) < 51:
+        return {"direction": "NEUTRO", "reason": "HISTORICO_INSUFICIENTE_SETUP_20_50"}
 
-    As EMAs são confirmações, não filtros obrigatórios de tendência
-    para definir o lado. A análise legada consolidada identifica o contexto,
-    inclui fluxo/estrutura/rompimentos e os setups de pullback e reversão à
-    média; os filtros clássicos continuam validando a entrada.
-    """
+    ema20 = ema(df.close, 20)
+    ema50 = ema(df.close, 50)
+    rsi7 = rsi(df.close, 7)
+    k, d, j = kdj_custom(df.high, df.low, df.close, period=9)
+    i = len(df) - 1
+    p = i - 1
+
+    candle_range = float(df.high.iloc[i] - df.low.iloc[i])
+    body_ratio = (
+        abs(float(df.close.iloc[i] - df.open.iloc[i])) / candle_range
+        if candle_range > 0 else 0.0
+    )
+    bullish_candle = float(df.close.iloc[i]) > float(df.open.iloc[i])
+    bearish_candle = float(df.close.iloc[i]) < float(df.open.iloc[i])
+
+    # Compara o volume do candle atual com a média dos 20 candles anteriores.
+    prior_volumes = df.volume.iloc[max(0, i - 20):i]
+    volume_average = float(prior_volumes.mean()) if len(prior_volumes) == 20 else 0.0
+    current_volume = float(df.volume.iloc[i])
+    volume_confirmed = volume_average > 0 and current_volume > volume_average
+
+    price = float(df.close.iloc[i])
+    ema20_now, ema50_now = float(ema20.iloc[i]), float(ema50.iloc[i])
+    rsi_now, rsi_prev = float(rsi7.iloc[i]), float(rsi7.iloc[p])
+    k_now, d_now = float(k.iloc[i]), float(d.iloc[i])
+    k_prev, d_prev = float(k.iloc[p]), float(d.iloc[p])
+    kdj_cross_up = k_prev <= d_prev and k_now > d_now
+    kdj_cross_down = k_prev >= d_prev and k_now < d_now
+    rsi_up, rsi_down = rsi_now > rsi_prev, rsi_now < rsi_prev
+
+    buy = (
+        price > ema20_now and price > ema50_now and ema20_now > ema50_now
+        and kdj_cross_up and rsi_up and bullish_candle
+        and body_ratio >= 0.60 and volume_confirmed
+    )
+    sell = (
+        price < ema20_now and price < ema50_now and ema20_now < ema50_now
+        and kdj_cross_down and rsi_down and bearish_candle
+        and body_ratio >= 0.60 and volume_confirmed
+    )
+    direction = "CALL" if buy else "PUT" if sell else "NEUTRO"
+
+    reasons = []
+    if not (price > ema20_now and price > ema50_now and ema20_now > ema50_now):
+        reasons.append("FILTRO_EMA20_50_COMPRA_NAO_ALINHADO")
+    if not (price < ema20_now and price < ema50_now and ema20_now < ema50_now):
+        reasons.append("FILTRO_EMA20_50_VENDA_NAO_ALINHADO")
+    if direction == "NEUTRO":
+        if not (kdj_cross_up or kdj_cross_down):
+            reasons.append("KDJ_SEM_CRUZAMENTO_NA_VELA_ATUAL")
+        if not (rsi_up or rsi_down):
+            reasons.append("RSI7_SEM_DIRECAO")
+        if body_ratio < 0.60:
+            reasons.append("CORPO_DA_VELA_INFERIOR_A_60_PORCENTO")
+        if not volume_confirmed:
+            reasons.append("VOLUME_NAO_SUPERA_MEDIA_20")
+    return {
+        "direction": direction,
+        "price": price,
+        "ema20": ema20_now,
+        "ema50": ema50_now,
+        "rsi7": rsi_now,
+        "rsi7_previous": rsi_prev,
+        "kdj_k": k_now,
+        "kdj_d": d_now,
+        "kdj_j": float(j.iloc[i]),
+        "kdj_k_previous": k_prev,
+        "kdj_d_previous": d_prev,
+        "kdj_cross_up": bool(kdj_cross_up),
+        "kdj_cross_down": bool(kdj_cross_down),
+        "rsi_rising": bool(rsi_up),
+        "rsi_falling": bool(rsi_down),
+        "candle_body_ratio": round(body_ratio, 4),
+        "candle_direction": "CALL" if bullish_candle else "PUT" if bearish_candle else "NEUTRO",
+        "volume": current_volume,
+        "volume_average_20": volume_average,
+        "volume_confirmed": bool(volume_confirmed),
+        "buy_setup": bool(buy),
+        "sell_setup": bool(sell),
+        "reasons": reasons,
+    }
+
+
+def analyze_candles(candles: list[dict]) -> dict:
+    """Estratégia consolidada: KDJ 9-3-3, RSI 7, EMA 20/50 e força/volume."""
     result = _analyze_legacy_filters(candles)
     if not result.get("ready"):
         return result
 
+    setup = _consolidated_kdj_rsi_ema_setup(candles)
     indicators = dict(result.get("indicators") or {})
-    indicators["strategy_version"] = "V13_RSI_KDJ_EARLY_REVERSAL_EMA20_PULLBACK_RSI50_REJECTION"
-    indicators["candidate_discovery_active"] = True
-    indicators["entry_authorization_separate"] = True
-    indicators["primary_strategy"] = "FLOW_CONTEXT_WITH_EMA_SPREAD_AND_CANDLE_STRENGTH"
-    indicators["soft_strength_scoring_active"] = True
-    indicators["ema_is_confirmation_not_direction_gate"] = True
-    indicators["legacy_filters_active"] = True
-    indicators["rsi_kdj_next_candle_reversal"] = True
-    indicators["early_reversal_rsi_kdj_active"] = True
-    indicators["ema20_pullback_detection_active"] = True
-    indicators["rsi50_rejection_detection_active"] = True
-    indicators["other_indicators_are_confirmation_only"] = True
-    indicators["entry_filter_reasons"] = list(
-        indicators.get("entry_filter_reasons") or []
-    )
+    indicators.update({
+        "strategy_version": "V14_KDJ9_RSI7_EMA20_50_CANDLE_VOLUME",
+        "primary_strategy": "KDJ_CROSS_RSI_DIRECTION_EMA20_50_CANDLE_VOLUME",
+        "kdj_period": 9,
+        "kdj_smoothing_k": 3,
+        "kdj_smoothing_d": 3,
+        "rsi_period": 7,
+        "ema_fast_period": 20,
+        "ema_slow_period": 50,
+        "ema20": round(float(setup.get("ema20", 0.0)), 8),
+        "ema50": round(float(setup.get("ema50", 0.0)), 8),
+        "rsi": round(float(setup.get("rsi7", 50.0)), 2),
+        "kdj_k": round(float(setup.get("kdj_k", 50.0)), 2),
+        "kdj_d": round(float(setup.get("kdj_d", 50.0)), 2),
+        "kdj_j": round(float(setup.get("kdj_j", 50.0)), 2),
+        "kdj_cross_up": bool(setup.get("kdj_cross_up", False)),
+        "kdj_cross_down": bool(setup.get("kdj_cross_down", False)),
+        "rsi_direction": "UP" if setup.get("rsi_rising") else "DOWN" if setup.get("rsi_falling") else "FLAT",
+        "candle_body_ratio": setup.get("candle_body_ratio", 0.0),
+        "candle_direction": setup.get("candle_direction", "NEUTRO"),
+        "volume_current": setup.get("volume", 0.0),
+        "volume_average_20": setup.get("volume_average_20", 0.0),
+        "volume_above_average": bool(setup.get("volume_confirmed", False)),
+        "buy_setup": bool(setup.get("buy_setup", False)),
+        "sell_setup": bool(setup.get("sell_setup", False)),
+        "entry_filter_reasons": list(setup.get("reasons", [])),
+        "ema_is_primary_trend_filter": True,
+        "legacy_signal_rules_overridden": True,
+    })
+    direction = setup["direction"]
+    result["direction"] = direction
+    result["candidate_direction"] = direction
+    result["confidence"] = 85 if direction in ("CALL", "PUT") else 0
     result["indicators"] = indicators
     return result
