@@ -51,25 +51,53 @@ def _patch_hosts(broker: str) -> None:
 
 
 def _open_assets(client, broker: str = "iqoption") -> tuple[list[str], dict[str, list[str]]]:
-    """Descobre ativos confirmados somente em Binary e Turbo."""
-    modes: dict[str, set[str]] = {}
-    rejected = 0
-    # get_candles() da iqoptionapi não usa o nome diretamente no WebSocket:
-    # ele consulta iqoptionapi.constants.ACTIVES[nome]. Como o catálogo é
-    # carregado via get_all_init_v2(), precisamos preencher esse mapa aqui.
+    """Descobre ativos confirmados nos catálogos Binary e Turbo da IQ Option."""
     import iqoptionapi.constants as OP_code
 
-    data = client.get_all_init_v2() or {}
-    # A IQ Option separa os ativos por modalidade dentro do payload init_v2.
-    # Não inferimos Turbo a partir de Binary: lemos cada catálogo próprio.
-    def collect_catalog(mode_name: str) -> int:
+    def catalog_root(payload):
+        """Aceita os formatos v2 e legado, inclusive respostas envelopadas."""
+        if not isinstance(payload, dict):
+            return {}
+        queue = [(payload, 0)]
+        seen = set()
+        while queue:
+            current, depth = queue.pop(0)
+            if not isinstance(current, dict) or id(current) in seen:
+                continue
+            seen.add(id(current))
+            if any(key in current for key in ("binary", "turbo")):
+                return current
+            if depth < 4:
+                for key in ("result", "msg", "data", "body", "message"):
+                    child = current.get(key)
+                    if isinstance(child, dict):
+                        queue.append((child, depth + 1))
+        return {}
+
+    # A resposta v2 varia entre versões da biblioteca: algumas entregam
+    # binary/turbo na raiz e outras dentro de result (ou msg/result).
+    v2_payload = client.get_all_init_v2()
+    data = catalog_root(v2_payload)
+    logger.info(
+        "Resposta init_v2 recebida: tipo=%s chaves=%s catálogos=%s",
+        type(v2_payload).__name__,
+        list(v2_payload.keys())[:20] if isinstance(v2_payload, dict) else [],
+        [key for key in ("binary", "turbo") if key in data],
+    )
+
+    modes: dict[str, set[str]] = {}
+    rejected = 0
+
+    def collect_catalog(source, mode_name: str) -> int:
         nonlocal rejected
-        section = data.get(mode_name) or {}
+        section = source.get(mode_name) if isinstance(source, dict) else None
+        if not isinstance(section, dict):
+            return 0
         actives = section.get("actives") or {}
-        if isinstance(actives, list):
-            iterable = enumerate(actives)
-        elif isinstance(actives, dict):
+        if isinstance(actives, dict):
             iterable = actives.items()
+        elif isinstance(actives, list):
+            iterable = ((None, active) for active in actives)
         else:
             logger.warning("Catálogo %s em formato inesperado: %s", mode_name, type(actives).__name__)
             return 0
@@ -79,38 +107,53 @@ def _open_assets(client, broker: str = "iqoption") -> tuple[list[str], dict[str,
             if not isinstance(active, dict):
                 rejected += 1
                 continue
-            # Algumas versões omitem enabled; nesse caso, a presença no catálogo
-            # ativo é válida, mas suspended/disabled explícitos são respeitados.
             if active.get("enabled") is False or active.get("is_enabled") is False:
                 continue
             if active.get("is_suspended") is True or active.get("suspended") is True:
                 continue
+
             raw_name = str(active.get("name") or active.get("underlying") or "").strip()
             candidate = raw_name.split(".", 1)[-1].strip()
             if not candidate:
                 rejected += 1
                 continue
-            # A chave do catálogo é o active_id usado pelo endpoint de candles.
-            # O pacote espera esse ID em OP_code.ACTIVES[candidate].
+
+            # Em listas, enumerate() não representa o active_id. Prioriza o
+            # campo id do próprio ativo e usa a chave do catálogo como fallback.
+            raw_id = active.get("id")
+            if raw_id in (None, ""):
+                raw_id = active_key
             try:
-                active_id = int(active_key)
+                active_id = int(raw_id)
             except (TypeError, ValueError):
-                try:
-                    active_id = int(active.get("id"))
-                except (TypeError, ValueError):
-                    logger.warning(
-                        "Ativo ignorado: ID inválido no catálogo %s nome=%s chave=%r",
-                        mode_name, candidate, active_key,
-                    )
-                    rejected += 1
-                    continue
+                logger.warning(
+                    "Ativo ignorado: ID inválido no catálogo %s nome=%s id=%r",
+                    mode_name, candidate, raw_id,
+                )
+                rejected += 1
+                continue
+
             OP_code.ACTIVES[candidate] = active_id
             modes.setdefault(candidate, set()).add(mode_name)
             added += 1
         return added
 
-    binary_count = collect_catalog("binary")
-    turbo_count = collect_catalog("turbo")
+    binary_count = collect_catalog(data, "binary")
+    turbo_count = collect_catalog(data, "turbo")
+
+    # Compatibilidade: se o init_v2 vier sem um dos catálogos, consulta o
+    # init legado, cujo formato documentado é result[binary/turbo].
+    if not binary_count or not turbo_count:
+        try:
+            legacy_payload = client.get_all_init()
+            legacy_data = catalog_root(legacy_payload)
+            if legacy_data:
+                if not binary_count:
+                    binary_count = collect_catalog(legacy_data, "binary")
+                if not turbo_count:
+                    turbo_count = collect_catalog(legacy_data, "turbo")
+        except Exception:
+            logger.exception("Fallback get_all_init() também falhou ao carregar Binary/Turbo")
 
     asset_modes = {name: sorted(values) for name, values in sorted(modes.items())}
     result = sorted(asset_modes)
@@ -120,6 +163,13 @@ def _open_assets(client, broker: str = "iqoption") -> tuple[list[str], dict[str,
         "Ativos confirmados: total=%d, binary=%d, turbo=%d, mercado_aberto=%d, otc=%d, entradas_rejeitadas=%d",
         len(result), binary_count, turbo_count, open_count, otc_count, rejected,
     )
+    if not result:
+        logger.error(
+            "Nenhum ativo encontrado. init_v2_type=%s init_v2_keys=%s catalog_keys=%s",
+            type(v2_payload).__name__,
+            list(v2_payload.keys())[:30] if isinstance(v2_payload, dict) else [],
+            list(data.keys())[:30] if isinstance(data, dict) else [],
+        )
     return result, asset_modes
 
 def _asset_groups(assets: list[str]) -> dict[str, list[str]]:
