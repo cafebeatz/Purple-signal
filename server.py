@@ -522,7 +522,7 @@ def _entry_status_approved(status: str) -> bool:
     """Aceita estados legados e os estados dinâmicos do motor V16."""
     normalized = str(status or "").strip().upper()
     return normalized in {
-        "APPROVED", "CONFIRMED_AFTER_OPPOSING_FORCE",
+        "APPROVED", "CONFIRMED", "CONFIRMED_AFTER_OPPOSING_FORCE",
         "FUSION_APPROVED", "PRICE_ACTION_APPROVED",
     } or normalized.endswith("_CONFIRMED")
 
