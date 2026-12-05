@@ -698,21 +698,20 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         and candle_body_ratio >= 0.25
     )
     candle_confirmed = bullish_candle if direction == "CALL" else bearish_candle if direction == "PUT" else False
-    final_passed = bool(direction in ("CALL", "PUT") and candle_confirmed and not opposing_force)
-    if not final_passed:
-        direction = "NEUTRO"
+    candidate_direction = direction
+    final_passed = bool(candidate_direction in ("CALL", "PUT") and candle_confirmed and not opposing_force)
 
-    score = scores["CALL"] if direction == "CALL" else scores["PUT"] if direction == "PUT" else 0
-    confidence = min(97, 35 + score * 5 + (5 if adx_value >= 25 else 0)) if direction != "NEUTRO" else 0
+    score = scores["CALL"] if candidate_direction == "CALL" else scores["PUT"] if candidate_direction == "PUT" else 0
+    confidence = min(97, 35 + score * 5 + (5 if adx_value >= 25 else 0)) if candidate_direction != "NEUTRO" else 0
     indicators = {
         "strategy_version": "V6_FILTERS_PRIMARY_NO_RSI_KDJ",
         "signal_mode": "FILTERS_CONFLUENCE" if direction != "NEUTRO" else "NONE",
-        "candidate_direction": direction,
+        "candidate_direction": candidate_direction,
         "candidate_score_call": scores["CALL"],
         "candidate_score_put": scores["PUT"],
         "candidate_conditions_call": votes["CALL"],
         "candidate_conditions_put": votes["PUT"],
-        "entry_confirmations": sum(votes[direction].values()) if direction != "NEUTRO" else 0,
+        "entry_confirmations": sum(votes[candidate_direction].values()) if candidate_direction != "NEUTRO" else 0,
         "entry_filter_passed": final_passed,
         "final_entry_confirmation": "APPROVED" if final_passed else "WAIT",
         "final_entry_confirmation_passed": final_passed,
@@ -741,7 +740,7 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         "pullback_call": pullback_call, "pullback_put": pullback_put,
         "volatility_too_low": volatility_too_low, "volatility_spike": volatility_spike,
         "sideways_market": sideways, "atr_value": round(atr_value, 8),
-        "candidate_stage": "IDENTIFICADO" if final_passed else "EM_FORMACAO" if direction != "NEUTRO" else "SEM_CONFLUENCIA",
+        "candidate_stage": "IDENTIFICADO" if final_passed else "EM_FORMACAO" if candidate_direction != "NEUTRO" else "SEM_CONFLUENCIA",
         **diagnostics,
     }
     return {
