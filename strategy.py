@@ -1,6 +1,6 @@
 """Purple Signal — estratégia consolidada v5 (Modificada).
 
-Base: KDJ 21 com linha rápida direcional e extremos J 104-134/2; RSI 14 com extremos 77/23 e direção de momentum. Períodos e demais parâmetros preservados. """
+Base: KDJ(3,9,3) e RSI 9; exaustão exige saída confirmada da zona antes de operar na direção do movimento de saída. """
 from __future__ import annotations
 
 from typing import Literal
@@ -1242,8 +1242,9 @@ def rsi(series: pd.Series, period: int = 14) -> pd.Series:
 
 
 def kdj_custom(
-    high: pd.Series, low: pd.Series, close: pd.Series, period: int = 21
+    high: pd.Series, low: pd.Series, close: pd.Series, period: int = 9
 ):
+    """KDJ(3,9,3): RSV de 9 períodos, suavização K=3 e D=3."""
     lowest = low.rolling(period, min_periods=period).min()
     highest = high.rolling(period, min_periods=period).max()
     spread = (highest - lowest).replace(0, np.nan)
@@ -1252,7 +1253,6 @@ def kdj_custom(
     d = k.ewm(alpha=1 / 3, adjust=False).mean()
     j = 3 * k - 2 * d
     return k, d, j
-
 
 def dual_stochastic(df: pd.DataFrame, fast_p: int = 5, slow_p: int = 21):
     low_fast = df.low.rolling(fast_p, min_periods=fast_p).min()
@@ -2131,9 +2131,9 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         close, fast=12, slow=26, signal=9
     )
 
-    rsi14 = rsi(close, 14)
+    rsi14 = rsi(close, 9)
     cog_series = center_of_gravity(close, period=10)
-    k, d, j = kdj_custom(high, low, close, period=21)
+    k, d, j = kdj_custom(high, low, close, period=9)
     fast_stoch, slow_stoch = dual_stochastic(df, fast_p=5, slow_p=21)
 
     adx_series, atr_series = _adx(high, low, close, 14)
@@ -2989,69 +2989,83 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
                     min(88, 30 + candidate_scores[direction] * 4),
                 )
 
-    # --- Exaustão: bloquear continuação e exigir cruzamento TOTAL da linha J ---
-    entry_context_warnings = []
+    # --- Exaustão: aguardar SAÍDA da zona e operar no sentido da saída ---
+    # Usa os 3 candles anteriores para identificar a zona e não perder a transição.
+    distance_series = (close - ma20) / atr_series.replace(0, np.nan)
+    prior_start = max(0, i - 3)
+    prior_buy_exhaustion = bool(
+        (
+            (rsi14.iloc[prior_start:i] >= 77.0)
+            | (j.iloc[prior_start:i] >= 104.0)
+            | (distance_series.iloc[prior_start:i] >= 1.5)
+        ).any()
+    )
+    prior_sell_exhaustion = bool(
+        (
+            (rsi14.iloc[prior_start:i] <= 23.0)
+            | (j.iloc[prior_start:i] <= 2.0)
+            | (distance_series.iloc[prior_start:i] <= -1.5)
+        ).any()
+    )
+
     buy_exhaustion_active = bool(buy_exhausted or near_buy_exhaustion)
     sell_exhaustion_active = bool(sell_exhausted or near_sell_exhaustion)
 
-    # Cruzamento TOTAL: J precisa sair do lado oposto e fechar além de K e D.
-    # RSI deve confirmar a mesma direção. Inclinação sem cruzamento não libera.
-    confirmed_put_reversal = bool(
-        rsi_falling
-        and j_crosses_down_kd
+    # Saída do topo: RSI e J viram para baixo, com J abaixo de K e D -> PUT.
+    # Saída do fundo: RSI e J viram para cima, com J acima de K e D -> CALL.
+    buy_exhaustion_exit = bool(
+        prior_buy_exhaustion
+        and not buy_exhaustion_active
+        and rsi_falling
+        and j_falling
+        and j_now < min(k_now, d_now)
     )
-    confirmed_call_reversal = bool(
-        rsi_rising
-        and j_crosses_up_kd
+    sell_exhaustion_exit = bool(
+        prior_sell_exhaustion
+        and not sell_exhaustion_active
+        and rsi_rising
+        and j_rising
+        and j_now > max(k_now, d_now)
     )
 
-    # Topo / exaustão compradora: nunca comprar a favor da alta nesta zona.
-    # Só aceita venda após J cruzar completamente abaixo de K e D.
-    if buy_exhaustion_active:
-        if direction == "CALL":
-            entry_context_warnings.append(
-                "EXAUSTAO_TOPO_BLOQUEIA_CALL_A_FAVOR_DA_TENDENCIA"
-            )
-            entry_filter_reasons.append(
-                "EXAUSTAO_TOPO_BLOQUEIA_CALL_A_FAVOR_DA_TENDENCIA"
-            )
-            direction = "NEUTRO"
-            signal_mode = "NONE"
-            confirm_count = 0
-        elif direction == "PUT" and not confirmed_put_reversal:
-            entry_context_warnings.append(
-                "EXAUSTAO_TOPO_AGUARDANDO_CRUZAMENTO_TOTAL_J_ABAIXO_K_D"
-            )
-            entry_filter_reasons.append(
-                "EXAUSTAO_TOPO_AGUARDANDO_CRUZAMENTO_TOTAL_J_ABAIXO_K_D"
-            )
-            direction = "NEUTRO"
-            signal_mode = "NONE"
-            confirm_count = 0
+    exhaustion_exit_pending_top = bool(
+        prior_buy_exhaustion and not buy_exhaustion_exit
+    )
+    exhaustion_exit_pending_bottom = bool(
+        prior_sell_exhaustion and not sell_exhaustion_exit
+    )
 
-    # Fundo / exaustão vendedora: nunca vender a favor da queda nesta zona.
-    # Só aceita compra após J cruzar completamente acima de K e D.
-    if sell_exhaustion_active:
-        if direction == "PUT":
-            entry_context_warnings.append(
-                "EXAUSTAO_FUNDO_BLOQUEIA_PUT_A_FAVOR_DA_TENDENCIA"
-            )
-            entry_filter_reasons.append(
-                "EXAUSTAO_FUNDO_BLOQUEIA_PUT_A_FAVOR_DA_TENDENCIA"
-            )
+    # Na zona ou aguardando a confirmação da saída, não abre operação.
+    # Quando a saída confirma, força a entrada no sentido do movimento de saída.
+    if buy_exhaustion_active or exhaustion_exit_pending_top:
+        if buy_exhaustion_exit:
+            direction = "PUT"
+            signal_mode = "EXHAUSTION_EXIT"
+            mean_reversion_direction = "PUT"
+            confirm_count = 3
+            entry_context_warnings.append("SAIDA_DA_EXAUSTAO_DO_TOPO_PUT_CONFIRMADA")
+        else:
             direction = "NEUTRO"
             signal_mode = "NONE"
             confirm_count = 0
-        elif direction == "CALL" and not confirmed_call_reversal:
-            entry_context_warnings.append(
-                "EXAUSTAO_FUNDO_AGUARDANDO_CRUZAMENTO_TOTAL_J_ACIMA_K_D"
-            )
             entry_filter_reasons.append(
-                "EXAUSTAO_FUNDO_AGUARDANDO_CRUZAMENTO_TOTAL_J_ACIMA_K_D"
+                "EXAUSTAO_TOPO_AGUARDANDO_SAIDA_E_CONFIRMACAO_BAIXISTA"
             )
+
+    if sell_exhaustion_active or exhaustion_exit_pending_bottom:
+        if sell_exhaustion_exit:
+            direction = "CALL"
+            signal_mode = "EXHAUSTION_EXIT"
+            mean_reversion_direction = "CALL"
+            confirm_count = 3
+            entry_context_warnings.append("SAIDA_DA_EXAUSTAO_DO_FUNDO_CALL_CONFIRMADA")
+        else:
             direction = "NEUTRO"
             signal_mode = "NONE"
             confirm_count = 0
+            entry_filter_reasons.append(
+                "EXAUSTAO_FUNDO_AGUARDANDO_SAIDA_E_CONFIRMACAO_ALTISTA"
+            )
 
     # Alerta ainda não confirmado é informativo: não bloqueia o scanner nem
     # apaga o candidato principal. Quando a reversão confirma, ela prevalece.
@@ -3190,7 +3204,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
             brain_score = min(97, brain_score + 2)
     confidence = int(brain_score) if direction != "NEUTRO" else 0
     indicators = {
-        "strategy_version": "V5_KDJ21_RSI14_EMA_MACD_FLOW_SMC",
+        "strategy_version": "V6_KDJ_3_9_3_RSI9_EXHAUSTION_EXIT",
         "price_action_pattern": advanced_structure["price_action_pattern"],
         "price_action_direction": advanced_structure["price_action_direction"],
         "bos_choch": advanced_structure["bos_choch"],
@@ -3324,7 +3338,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
             "UP" if rsi_near_oversold_rising else
             "DOWN" if rsi_near_oversold_falling else "FLAT"
         ),
-        "rsi_period": 14,
+        "rsi_period": 9,
         "rsi_overbought": 77,
         "rsi_oversold": 23,
         "rsi_direction": "UP" if rsi_rising else "DOWN" if rsi_falling else "FLAT",
