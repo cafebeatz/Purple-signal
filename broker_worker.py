@@ -363,8 +363,8 @@ def worker_main(conn, broker: str, email: str, password: str, account_type: str)
                 if option_type == "turbo" and minutes != 1:
                     conn.send({"ok": False, "error": "Turbo exige expiração de 1 minuto nesta integração."})
                     continue
-                if option_type == "binary" and minutes == 1:
-                    conn.send({"ok": False, "error": "A API roteia expiração de 1 minuto como Turbo; Binary exige M5 ou M15."})
+                if option_type == "binary" and minutes == 1 and broker == "iqoption":
+                    conn.send({"ok": False, "error": "Na IQ Option, M1 deve ser enviado como Turbo; Binary exige M5 ou M15."})
                     continue
                 try:
                     ok, order_id = client.buy(amount, asset, action, minutes)
