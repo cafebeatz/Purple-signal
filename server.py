@@ -232,8 +232,11 @@ _DEVICE_LOCKS: dict[str, asyncio.Lock] = {}
 
 async def _register_account_device(user_id: str, request: Request) -> None:
     device_id = str(request.headers.get("X-Purple-Device-Id", "")).strip()
+    # Compatibilidade com painéis antigos/cacheados: ausência ou ID legado
+    # nunca deve impedir o login. O controle de limite aplica-se aos IDs válidos.
     if not re.fullmatch(r"[A-Za-z0-9._:-]{8,128}", device_id):
-        raise HTTPException(status_code=400, detail="Identificação do aparelho inválida. Atualize o Purple Signal.")
+        logger.warning("Aparelho sem identificador válido; acesso mantido em modo compatível user=%s", user_id)
+        return
 
     lock = _DEVICE_LOCKS.setdefault(user_id, asyncio.Lock())
     async with lock:
