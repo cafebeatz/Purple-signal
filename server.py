@@ -1981,7 +1981,9 @@ def _merge_candles(existing: list[dict], incoming: list[dict], limit: int = 120)
 def _incremental_candle_count(last_fetch_ts: float | None, timeframe_seconds: int) -> int:
     """5 candles mínimo; amplia o overlap conforme o tempo desde a última leitura."""
     if not last_fetch_ts:
-        return 50
+        # A corretora inclui a vela em formação no lote; pedimos margem para
+        # garantir pelo menos 55 candles FECHADOS após o filtro temporal.
+        return 65
     elapsed = max(0.0, utc_now().timestamp() - float(last_fetch_ts))
     return min(120, max(5, int(elapsed // timeframe_seconds) + 3))
 
