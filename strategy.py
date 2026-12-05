@@ -3943,8 +3943,8 @@ def analyze_candles(candles: list[dict]) -> dict:
     k_now, d_now, j_now = float(k_values.iloc[i]), float(d_values.iloc[i]), float(j_values.iloc[i])
     k_prev, d_prev, j_prev = float(k_values.iloc[p]), float(d_values.iloc[p]), float(j_values.iloc[p])
     lower_value, upper_value = float(lower.iloc[i]), float(upper.iloc[i])
-    lower_touch = bool(float(low.iloc[i]) <= lower_value or price <= lower_value)
-    upper_touch = bool(float(high.iloc[i]) >= upper_value or price >= upper_value)
+    lower_touch = bool((low.tail(3) <= lower.tail(3)).any())
+    upper_touch = bool((high.tail(3) >= upper.tail(3)).any())
     rsi_buy = 10.0 <= rsi_now <= 22.0
     rsi_sell = 73.0 <= rsi_now <= 90.0
     j_up = bool(j_prev <= k_prev and j_prev <= d_prev and j_now > k_now and j_now > d_now)
@@ -3975,7 +3975,7 @@ def analyze_candles(candles: list[dict]) -> dict:
         'signal_mode': 'BOLLINGER_EXTREME_REVERSAL' if direction in ('CALL','PUT') else 'NONE',
         'bollinger_period': 20, 'bollinger_deviation': 2.0, 'bollinger_middle': round(float(mid.iloc[i]),8),
         'bollinger_upper': round(upper_value,8), 'bollinger_lower': round(lower_value,8),
-        'bollinger_lower_touch': lower_touch, 'bollinger_upper_touch': upper_touch,
+        'bollinger_lower_touch': lower_touch, 'bollinger_upper_touch': upper_touch, 'bollinger_touch_lookback_candles': 3,
         'rsi_period': 14, 'rsi': round(rsi_now,2), 'rsi_buy_zone_min': 10, 'rsi_buy_zone_max': 22,
         'rsi_sell_zone_min': 73, 'rsi_sell_zone_max': 90, 'rsi_buy_zone_active': rsi_buy, 'rsi_sell_zone_active': rsi_sell,
         'kdj_period': 9, 'kdj_k_smoothing': 3, 'kdj_d_smoothing': 3,
