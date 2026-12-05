@@ -210,11 +210,19 @@ async def connect_broker(broker: str, email: str, password: str, account_type: s
             for asset, modes in supplied_modes.items()
             if isinstance(modes, (list, tuple))
         }
-        for asset in session.assets:
-            session.asset_modes.setdefault(asset, ["binary"])
+        # Não inventa modalidade quando o catálogo não a confirmou.
+        # Um ativo só entra no scanner se Binary e/ou Turbo vier explicitamente
+        # no retorno da IQ Option; isso evita classificar tudo como Binary.
+        session.assets = [
+            asset for asset in session.assets
+            if session.asset_modes.get(asset)
+        ]
+        session.market_assets = split_assets_by_market(session.assets)
+        binary_count = sum("binary" in modes for modes in session.asset_modes.values())
+        turbo_count = sum("turbo" in modes for modes in session.asset_modes.values())
         logger.info(
-            "Ativos confirmados de %s: total=%d, mercado_aberto=%d, otc=%d, cripto=%d",
-            _broker_name(broker), len(session.assets),
+            "Ativos confirmados de %s: total=%d, binary=%d, turbo=%d, mercado_aberto=%d, otc=%d, cripto=%d",
+            _broker_name(broker), len(session.assets), binary_count, turbo_count,
             len(session.market_assets["open"]), len(session.market_assets["otc"]),
             len(session.market_assets["crypto"])
         )
@@ -396,13 +404,28 @@ async def refresh_market_assets(session: BrokerSession) -> dict:
             for asset, modes in supplied_modes.items()
             if isinstance(modes, (list, tuple))
         }
-        for asset in response.get("assets") or []:
-            session.asset_modes.setdefault(str(asset), ["binary"])
-    session.market_assets = grouped
-    session.assets = list(dict.fromkeys(
-        session.market_assets["open"] + session.market_assets["otc"] +
-        session.market_assets["crypto"]
-    ))
+        # Atualização usa exatamente as modalidades devolvidas pela API.
+        # Não aplica fallback Binary em ativos sem confirmação do catálogo.
+        refreshed_assets = list(dict.fromkeys(
+            grouped["open"] + grouped["otc"] + grouped["crypto"]
+        ))
+        session.assets = [
+            asset for asset in refreshed_assets
+            if session.asset_modes.get(asset)
+        ]
+        session.market_assets = split_assets_by_market(session.assets)
+        binary_count = sum("binary" in modes for modes in session.asset_modes.values())
+        turbo_count = sum("turbo" in modes for modes in session.asset_modes.values())
+        logger.info(
+            "Mercado atualizado broker=%s total=%d binary=%d turbo=%d",
+            session.broker, len(session.assets), binary_count, turbo_count,
+        )
+        grouped = session.market_assets
+    if session.simulated:
+        session.assets = list(dict.fromkeys(
+            grouped["open"] + grouped["otc"] + grouped["crypto"]
+        ))
+        session.market_assets = grouped
     return {
         "total": len(session.assets),
         "open": len(session.market_assets["open"]),
