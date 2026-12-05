@@ -5,6 +5,9 @@ Modo simulado: mercado sintético persistente por ativo/timeframe.
 """
 from __future__ import annotations
 import asyncio
+import contextlib
+import heapq
+import itertools
 import logging
 import multiprocessing as mp
 import random
@@ -19,6 +22,52 @@ logger = logging.getLogger(__name__)
 
 class OrderSubmissionUnknown(TimeoutError):
     """Timeout após envio: a corretora pode ter aceitado a ordem sem resposta."""
+
+
+class PriorityLock:
+    """Exclusão mútua com prioridade: BUY > consultas auxiliares > candles.
+
+    Uma operação já enviada ao worker nunca é interrompida. A prioridade vale
+    para a próxima operação do Pipe, evitando corromper a sequência request/response.
+    """
+    def __init__(self) -> None:
+        self._condition = asyncio.Condition()
+        self._waiters: list[tuple[int, int, asyncio.Future]] = []
+        self._sequence = itertools.count()
+        self._locked = False
+
+    @contextlib.asynccontextmanager
+    async def hold(self, priority: int = 10):
+        loop = asyncio.get_running_loop()
+        waiter = loop.create_future()
+        ticket = (int(priority), next(self._sequence), waiter)
+        queued_at = time.monotonic()
+        async with self._condition:
+            heapq.heappush(self._waiters, ticket)
+            try:
+                while True:
+                    while self._waiters and self._waiters[0][2].done():
+                        heapq.heappop(self._waiters)
+                    if not self._locked and self._waiters and self._waiters[0][2] is waiter:
+                        heapq.heappop(self._waiters)
+                        self._locked = True
+                        break
+                    await self._condition.wait()
+            except BaseException:
+                waiter.cancel()
+                self._condition.notify_all()
+                raise
+        try:
+            waited = time.monotonic() - queued_at
+            if waited >= 0.10:
+                logger.warning("Fila prioritária da corretora: prioridade=%d espera=%.3fs", priority, waited)
+            yield
+        finally:
+            async with self._condition:
+                self._locked = False
+                self._condition.notify_all()
+
+
 
 
 _CTX = mp.get_context("spawn")
@@ -46,7 +95,7 @@ class BrokerSession:
     market_assets: dict[str, list[str]] = field(default_factory=lambda: {"open": [], "otc": []})
     proc: Optional[object] = field(default=None, repr=False)
     conn: Optional[object] = field(default=None, repr=False)
-    lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
+    lock: PriorityLock = field(default_factory=PriorityLock, repr=False)
     last_candle_diagnostics: dict = field(default_factory=dict, repr=False)
 async def _recv(conn, timeout: float):
     loop = asyncio.get_running_loop()
@@ -61,15 +110,11 @@ async def _call(
     on_partial: Optional[Callable[[dict], Awaitable[None]]] = None,
 ) -> dict:
     """Executa um comando; consome mensagens parciais até a resposta final."""
-    queued_at = time.monotonic()
-    async with session.lock:
-        lock_wait = time.monotonic() - queued_at
-        operation = str(cmd.get("op") or "desconhecida")
-        if lock_wait >= 0.10:
-            logger.warning(
-                "Fila da corretora: comando=%s broker=%s espera_lock=%.3fs",
-                operation, session.broker, lock_wait,
-            )
+    operation = str(cmd.get("op") or "desconhecida")
+    # BUY tem prioridade máxima; candles são trabalho de fundo; checagens e
+    # saldo ficam no meio para não impedir liquidação/monitoramento da sessão.
+    priority = 0 if operation == "buy" else 20 if operation == "candles_many" else 5
+    async with session.lock.hold(priority=priority):
         if session.conn is None or session.proc is None or not session.proc.is_alive():
             session.connected = False
             raise ConnectionError("Conexão com a corretora perdida; reconecte a sessão.")
