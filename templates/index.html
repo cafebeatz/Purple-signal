@@ -1286,7 +1286,7 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
       const scoreText=dir==='CALL'?('Condições CALL: '+callScore):dir==='PUT'?('Condições PUT: '+putScore):('CALL '+callScore+' · PUT '+putScore);
       // No Semiautomático, permitir selecionar diretamente um candidato direcional
       // do ranking. O servidor ainda prepara e valida o sinal antes de liberar o envio.
-      const canManualSelect=activeRobotMode==='semi'&&scanning&&(x.signal_ready===true||x.entry_confirmed===true)&&['CALL','PUT'].includes(normalizeDirection(dir));
+      const canManualSelect=activeRobotMode==='semi'&&scanning&&x.execution_available!==false&&(x.signal_ready===true||x.entry_confirmed===true)&&['CALL','PUT'].includes(normalizeDirection(dir));
       return `<div class="rounded-xl border border-slate-700/70 p-3">
         <button type="button" data-index="${i}" class="row-hover w-full text-left">
           <div class="flex justify-between gap-2"><strong class="text-sm">${escapeHtml(asset)}</strong><span class="text-xs ${directionClass(dir)}">${escapeHtml(directionLabel(dir))}</span></div>
@@ -1603,7 +1603,7 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
         ?'Ordem pré-validada. Confirme para enviar agora à corretora; a expiração M1 começa após o aceite.'
         :String(prep.status||'').toUpperCase()==='AGUARDANDO_CONFIRMACAO_TECNICA'
           ?'Sinal encontrado. O sistema está revalidando fluxo e direção; o envio será liberado quando a preparação estiver aprovada.'
-          :'Sinal encontrado. A ordem será preparada 20 segundos antes do fechamento da vela. Você já pode acompanhar esta janela.';
+          :String(prep.reason||'').trim()||'Sinal encontrado. Aguardando preparação técnica na janela de 20 segundos antes do fechamento da vela.';
     $('signal-approval-modal').classList.remove('hidden');
     if(window.lucide)lucide.createIcons();
   }
