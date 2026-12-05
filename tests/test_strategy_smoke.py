@@ -28,43 +28,36 @@ def test_strategy_smoke_with_valid_ohlcv():
     result = analyze_candles(sample_candles())
     assert result["ready"] is True
     assert result["direction"] in {"CALL", "PUT", "NEUTRO"}
+    assert result["candidate_direction"] in {"CALL", "PUT", "NEUTRO"}
     assert isinstance(result["confidence"], int)
     indicators = result["indicators"]
-    assert indicators["strategy_version"].endswith("ENTRY_FLOW_FIX")
+    assert indicators["strategy_version"] == "PURPLE_ANALYST_BOLLINGER_RSI_KDJ_M1_V1"
     assert indicators["bollinger_period"] == 20
     assert indicators["bollinger_deviation"] == 2.0
-    assert indicators["ema9"] is not None
-    assert indicators["ema20"] is not None
-    assert indicators["kdj_period"] == 9
     assert indicators["rsi_period"] == 14
-    assert indicators["ema_stretch_threshold_atr"] == 0.45
-    assert indicators["ema20_pullback_tolerance_atr"] == 0.30
-    assert indicators["ema20_pullback_max_penetration_atr"] == 0.60
-    assert indicators["volume_spike_threshold"] == 1.20
-    assert indicators["volume_mean_spike_threshold"] == 1.10
-    assert indicators["entry_requires_volume_confirmation"] is True
-    assert indicators["institutional_volume_claim_verified"] is False
+    assert indicators["confirmation_wait_candles"] == 1
+    assert "kdj_j_cross_up" in indicators
+    assert "kdj_j_cross_down" in indicators
+    assert "candle_force_direction" in indicators
+    assert "trend_qualified" in indicators
+    assert "volatility_qualified" in indicators
 
 
-def test_strategy_rejects_history_below_50_closed_candles():
-    result = analyze_candles(sample_candles(49))
+def test_strategy_rejects_history_below_55_closed_candles():
+    result = analyze_candles(sample_candles(54))
     assert result["ready"] is False
     assert result["direction"] == "NEUTRO"
-    assert result["reason"] == "HISTORICO_INSUFICIENTE_50_CANDLES"
+    assert result["reason"] == "HISTORICO_INSUFICIENTE_55_CANDLES"
 
 
-def test_missing_volume_never_authorizes_an_entry():
+def test_missing_volume_does_not_break_indicator_calculation():
     candles = sample_candles()
     for candle in candles:
-        candle["volume"] = 0
+        candle.pop("volume", None)
 
     result = analyze_candles(candles)
-    indicators = result["indicators"]
-    assert indicators["volume_available"] is False
-    assert indicators["volume_aligned"] is False
-    assert indicators["entry_requires_volume_confirmation"] is True
-    assert indicators["final_entry_confirmation_passed"] is False
-    assert indicators["institutional_volume_claim_verified"] is False
+    assert result["ready"] is True
+    assert result["indicators"]["strategy_version"] == "PURPLE_ANALYST_BOLLINGER_RSI_KDJ_M1_V1"
 
 
 def test_invalid_ohlc_rows_are_not_used_as_valid_history():
@@ -75,4 +68,4 @@ def test_invalid_ohlc_rows_are_not_used_as_valid_history():
     result = analyze_candles(candles)
     assert result["ready"] is False
     assert result["direction"] == "NEUTRO"
-    assert result["reason"] == "CANDLES_OHLC_VALIDOS_INSUFICIENTES"
+    assert result["reason"] == "HISTORICO_VALIDO_INSUFICIENTE_55_CANDLES"
