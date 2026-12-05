@@ -42,6 +42,7 @@ from fastapi.responses import FileResponse
 from motor.motor_asyncio import AsyncIOMotorClient
 from pydantic import BaseModel, EmailStr, Field
 from pymongo import ASCENDING, DESCENDING, IndexModel
+from pymongo.errors import DuplicateKeyError
 from starlette.middleware.cors import CORSMiddleware
 
 from broker import (
@@ -89,7 +90,7 @@ JWT_SECRET = os.environ["JWT_SECRET"]
 JWT_ALG = "HS256"
 ACCESS_MIN = 60 * 24
 
-app = FastAPI(title="Purple Signal Analyst")
+app = FastAPI(title="Purple Analyst")
 api = APIRouter(prefix="/api")
 
 
@@ -255,6 +256,72 @@ async def get_current_user(request: Request) -> dict:
         if not request.url.path.startswith(allowed_prefixes):
             raise HTTPException(status_code=403, detail="Acesso pendente: conclua o cadastro IQ Option pelo link da Área do Cliente e aguarde a confirmação da Affstore.")
     return user
+
+
+
+async def _claim_device_control(user_id: str, device_id: str, transfer: bool = False) -> tuple[dict, bool]:
+    """Registra atividade sem bloquear outros dispositivos do mesmo usuário."""
+    key = f"device-control:{user_id}"
+    now = iso_now()
+    await db.device_control.update_one(
+        {"_id": key},
+        {
+            "$set": {"last_seen_at": now},
+            "$setOnInsert": {
+                "user_id": user_id,
+                "device_id": device_id,
+                "generation": 1,
+                "created_at": now,
+                "updated_at": now,
+            },
+        },
+        upsert=True,
+    )
+    current = await db.device_control.find_one({"_id": key}) or {
+        "user_id": user_id, "device_id": device_id, "generation": 1
+    }
+    return current, True
+
+
+def _validated_device_id(request: Request) -> str:
+    # O cookie persistente permite compatibilidade com versões antigas do PWA
+    # que ainda não enviam X-Purple-Device-Id.
+    valid = lambda value: bool(re.fullmatch(r"[A-Za-z0-9._:-]{8,128}", str(value or "").strip()))
+    cookie_id = str(request.cookies.get("ps_device_id") or "").strip()
+    header_id = str(request.headers.get("x-purple-device-id") or "").strip()
+    if valid(cookie_id):
+        return cookie_id
+    if valid(header_id):
+        return header_id
+    raise HTTPException(status_code=428, detail="Identificação deste aparelho ausente. Entre novamente para atualizar a identificação do dispositivo.")
+
+
+def set_device_cookie(response: Response, request: Request) -> str:
+    existing = str(request.cookies.get("ps_device_id") or "").strip()
+    header_id = str(request.headers.get("x-purple-device-id") or "").strip()
+    device_id = existing if re.fullmatch(r"[A-Za-z0-9._:-]{8,128}", existing) else (
+        header_id if re.fullmatch(r"[A-Za-z0-9._:-]{8,128}", header_id) else uuid.uuid4().hex
+    )
+    response.set_cookie(
+        key="ps_device_id",
+        value=device_id,
+        httponly=True,
+        secure=True,
+        samesite="none",
+        max_age=60 * 60 * 24 * 365,
+        path="/",
+    )
+    return device_id
+
+
+async def require_device_controller(
+    request: Request,
+    user=Depends(get_current_user),
+):
+    # Qualquer aparelho autenticado do mesmo usuário pode operar a sessão compartilhada.
+    device_id = _validated_device_id(request)
+    await _claim_device_control(user["id"], device_id)
+    return True
 
 
 def set_auth_cookie(response: Response, token: str) -> None:
@@ -455,7 +522,7 @@ def _entry_status_approved(status: str) -> bool:
     """Aceita estados legados e os estados dinâmicos do motor V16."""
     normalized = str(status or "").strip().upper()
     return normalized in {
-        "APPROVED", "CONFIRMED_AFTER_OPPOSING_FORCE",
+        "APPROVED", "CONFIRMED", "CONFIRMED_AFTER_OPPOSING_FORCE",
         "FUSION_APPROVED", "PRICE_ACTION_APPROVED",
     } or normalized.endswith("_CONFIRMED")
 
@@ -578,14 +645,17 @@ def _analyze_last_three_closed(candles: list[dict]) -> dict:
     A confirmação vem da estratégia aplicada às velas OHLCV e da confirmação
     técnica final; não exige três análises recentes nem consenso 2-de-3.
     """
-    if len(candles) < 50:
+    if len(candles) < 55:
         return {
             "ready": False, "direction": "NEUTRO", "confidence": 0,
             "price": float(candles[-1].get("close", 0)) if candles else 0,
             "indicators": {},
+            "entry_confirmation_status": "NO_DIRECTION",
+            "neutral_reason": "HISTORICO_INSUFICIENTE_55_CANDLES",
+            "pending_reason": None,
             "candle_confirmation": {
                 "ready": False, "confirmation_passed": False,
-                "reason": "Aguardando mínimo de 50 candles fechados para calcular os indicadores."
+                "reason": "Aguardando mínimo de 55 candles fechados para calcular os indicadores."
             },
         }
 
@@ -626,8 +696,28 @@ def _analyze_last_three_closed(candles: list[dict]) -> dict:
         and final_passed
         and final_approved
     )
+    final_reason = str(
+        indicators.get("final_entry_confirmation_reason")
+        or latest.get("reason") or ""
+    )
+    if not is_ready:
+        entry_confirmation_status = "NO_DIRECTION"
+    elif entry_confirmed:
+        entry_confirmation_status = "CONFIRMED"
+    elif "VOLUME" in final_reason.upper():
+        entry_confirmation_status = "WAITING_VOLUME"
+    else:
+        entry_confirmation_status = "WAITING_TECHNICAL"
 
     indicators["candidate_direction"] = direction
+    indicators["entry_confirmation_status"] = entry_confirmation_status
+    indicators["neutral_reason"] = (
+        str(indicators.get("neutral_reason") or latest.get("reason") or "SEM_DIRECAO_TECNICA")
+        if direction == "NEUTRO" else None
+    )
+    indicators["pending_reason"] = (
+        final_reason if is_ready and not entry_confirmed else None
+    )
     indicators["candle_confirmation_passed"] = candle_confirmation_passed
     indicators["single_candle_analysis"] = True
     indicators["final_entry_confirmation_passed"] = entry_confirmed
@@ -674,15 +764,27 @@ def _evaluate_asset_once(candles: list[dict]) -> tuple[dict, dict]:
     scan_quality = score_asset(candles)
     analysis = _analyze_last_three_closed(candles)
     indicators = dict(analysis.get("indicators") or {})
+    liquid = bool(scan_quality.get("liquid", False))
     indicators["scanner_snapshot"] = {
         "qualified": bool(scan_quality.get("qualified")),
+        "liquid": liquid,
+        "liquidity_score": float(scan_quality.get("liquidity_score") or 0),
+        "liquidity_source": str(scan_quality.get("liquidity_source") or "UNAVAILABLE"),
         "score": float(scan_quality.get("score") or 0),
         "direction_bias": str(scan_quality.get("direction_bias") or "NEUTRO"),
         "criteria": scan_quality.get("criteria") or {},
         "reason": str(scan_quality.get("reason") or ""),
         "source": "OHLCV_ESTIMADO",
-        "role": "AVALIACAO_INTEGRADA_E_RANKING_SEM_PRE_FILTRO",
+        "role": "TRIAGEM_LIQUIDEZ_ANTES_DO_FLUXO_TENDENCIA_VOLUME_E_GATILHO_RSI_KDJ",
     }
+    # Liquidez/atividade serve para ordenar e contextualizar o ativo.
+    # Não apaga a direção técnica nem transforma candidato em NEUTRO.
+    indicators["liquidity_gate_passed"] = liquid
+    indicators["liquidity_gate_reason"] = (
+        "ATIVIDADE_DE_MERCADO_CONFIRMADA" if liquid
+        else "ATIVIDADE_BAIXA_OU_VOLUME_NAO_DISPONIVEL_SEM_BLOQUEAR_ANALISE"
+    )
+    indicators["liquidity_is_informational_only"] = True
     analysis["indicators"] = indicators
     return scan_quality, analysis
 
@@ -706,14 +808,17 @@ def _signal_doc(
     now = utc_now()
     tf_seconds = TIMEFRAME_SECONDS[tf]
     candle_close_ts = int(best.get("candle_close_at") or (now.timestamp() + tf_seconds))
-    # Semiautomático: libera a pré-validação nos 20 segundos finais da vela.
-    # Automático: reavalia durante a formação, mas só autoriza após o fechamento.
-    prepare_ts = (
-        max(now.timestamp(), candle_close_ts - 20)
-        if not state.get("auto_trade") else now.timestamp()
-    )
+    # O scanner só gera candidatos a partir de candles FECHADOS.
+    # Portanto, a confirmação já aconteceu: não se deve esperar o fechamento
+    # do candle seguinte, o que atrasava a compra em um minuto e gerava
+    # recusas "Time for purchasing options is over".
+    prepare_ts = now.timestamp()
     candle_close_iso = datetime.fromtimestamp(candle_close_ts, timezone.utc).isoformat()
-    expires_ts = candle_close_ts + tf_seconds if state.get("auto_trade") else candle_close_ts
+    # Automático mantém uma janela operacional M1; semiautomático dá 30s
+    # para o operador confirmar o sinal já preparado.
+    expires_ts = max(now.timestamp(), candle_close_ts) + (
+        tf_seconds if state.get("auto_trade") else 30
+    )
     expires_iso = datetime.fromtimestamp(expires_ts, timezone.utc).isoformat()
     prepare_iso = datetime.fromtimestamp(prepare_ts, timezone.utc).isoformat()
     return {
@@ -726,6 +831,11 @@ def _signal_doc(
         "market_type": best.get("market_type") or market_type_for_asset(best["asset"]),
         "direction": best["direction"],
         "confidence": best["confidence"],
+        # Persiste os estados de prontidão junto com o snapshot técnico.
+        # Sem estes campos, a fila semiautomática lia False por padrão e nunca
+        # marcava o sinal como PREPARADA, mesmo quando o scanner o confirmou.
+        "ready": bool(best.get("ready", best.get("signal_ready", False))),
+        "signal_ready": bool(best.get("signal_ready", best.get("ready", False))),
         "learning_score": best.get("learning_score", best["confidence"]),
         "learning_adjustment": best.get("learning_adjustment", 0.0),
         "learning_sample_size": best.get("learning_sample_size", 0),
@@ -745,7 +855,7 @@ def _signal_doc(
         "prepare_at": prepare_iso,
         "entry_preparation": {
             "status": "PRONTA_PARA_REVALIDACAO_IMEDIATA",
-            "seconds_before_close": 20 if not state.get("auto_trade") else 0,
+            "seconds_before_close": 0,
             "prepared_at": None,
         },
         "expires_at": expires_iso,
@@ -765,6 +875,8 @@ def _signal_doc(
             "last_checked_candle_ts": int(best.get("candle_ts") or 0),
             "strategy_wait_at_signal": bool(best.get("pending_final_confirmation")),
         },
+        "entry_confirmed": bool(best.get("entry_confirmed")),
+        "signal_ready": bool(best.get("signal_ready")),
         "auto_trade": bool(state.get("auto_trade")),
         "trade_amount": None,
         "trade": None,
@@ -994,12 +1106,9 @@ async def _execute_revaluation_order(
             "settled_at": None if sent or indeterminate else iso_now(),
         }},
     )
-    if not sent and not indeterminate and not trade.get("order_id"):
-        await db.signals.delete_one({
-            "id": signal_id, "user_id": user_id,
-            "approval_status": _order_approval_status(sent, trade),
-            "trade.order_id": {"$in": [None, ""]},
-        })
+    # Falhas de execução permanecem no histórico com status e erro explícitos.
+    # Sinais recusados/descartados pelo operador continuam sendo removidos
+    # pelos endpoints próprios de rejeição/expiração.
 
 
 def _mark_order_blocked(doc: dict, code: str, message: str, amount: float | None = None) -> None:
@@ -1243,7 +1352,7 @@ def _entry_confirmation_metrics(candles: list[dict], direction: str) -> dict:
 
 
 async def _process_delayed_entries(user_id: str, state: dict, session: BrokerSession) -> None:
-    """Reavalia entradas normais aguardando confirmação técnica."""
+    """Envia sinais automáticos já aprovados após o fechamento da vela, sem reavaliar estratégia."""
     waiting = await db.signals.find(
         {
             "user_id": user_id,
@@ -1255,192 +1364,128 @@ async def _process_delayed_entries(user_id: str, state: dict, session: BrokerSes
     ).to_list(100)
 
     for doc in waiting:
-        asset = doc.get("asset")
-        # Quando a vela em formação fecha, o scanner remove live_candles.
-        # Usar somente esse cache fazia a reavaliação parar antes de alcançar
-        # candles fechados, deixando sinais automáticos pendentes para sempre.
-        candles = (
-            state.get("live_candles", {}).get(asset)
-            or state.get("candles", {}).get(asset)
-            or []
-        )
-        if len(candles) < 50:
-            continue
-
         review = doc.get("entry_review") or {}
-        signal_ts = int(review.get("signal_candle_ts") or doc.get("candle_ts") or 0)
-        latest_live = candles[-1]
-        latest_ts = int(latest_live.get("ts", 0))
-        if latest_ts < signal_ts:
+
+        # Esta fila é exclusiva do automático. A aprovação técnica precisa
+        # existir antes de o sinal entrar nela; nunca recalcula a estratégia aqui.
+        if not state.get("auto_trade"):
             continue
-
-        # No automático, continua reavaliando a vela em formação, mas não envia
-        # a ordem antes do fechamento. Ao fechar, a decisão final usa somente
-        # candles confirmados, nunca o candle novo que acabou de começar.
-        target_close_ts = 0
-        try:
-            target_close_ts = int(parse_iso(doc.get("candle_close_at")).timestamp())
-        except (TypeError, ValueError):
-            target_close_ts = int(doc.get("candle_ts") or signal_ts) + TIMEFRAME_SECONDS.get(
-                doc.get("timeframe", "M1"), TIMEFRAME_SECONDS["M1"]
-            )
-        auto_close_reached = bool(
-            state.get("auto_trade") and utc_now().timestamp() >= target_close_ts
-        )
-        if auto_close_reached:
-            closed_candles = state.get("candles", {}).get(asset) or []
-            target_candle_ts = target_close_ts - TIMEFRAME_SECONDS.get(
-                doc.get("timeframe", "M1"), TIMEFRAME_SECONDS["M1"]
-            )
-            if not closed_candles or int(closed_candles[-1].get("ts", 0)) < target_candle_ts:
-                continue
-            candles = closed_candles
-            latest_live = candles[-1]
-            latest_ts = int(latest_live.get("ts", 0))
-
-        # A preparação automática ocorre imediatamente após o sinal; prepare_at já é definido como agora.
-        prepare_at = doc.get("prepare_at")
-        if prepare_at:
-            try:
-                if utc_now() < parse_iso(prepare_at):
-                    continue
-            except (TypeError, ValueError):
-                continue
-
-        # Reavalia a cada atualização do candle atual; não exige novo fechamento.
-        analysis = _analyze_with_confirmed_momentum_reversal(candles)
-        indicators = analysis.get("indicators") or {}
-        final_status = str(indicators.get("final_entry_confirmation", "NO_CANDIDATE")).upper()
-        final_passed = bool(indicators.get("final_entry_confirmation_passed"))
-        chosen_direction = str(analysis.get("direction", "NEUTRO")).upper()
-        candidate_direction = str(
-            analysis.get("candidate_direction")
-            or indicators.get("candidate_direction")
-            or "NEUTRO"
-        ).upper()
-
-        # Price action/fluxo definem a entrada. RSI e KDJ ficam como confirmação
-        # secundária e divergência é registrada, mas não veta o gatilho principal.
-        rsi_direction = str(indicators.get("rsi_direction", "FLAT")).upper()
-        kdj_direction = str(indicators.get("kdj_fast_direction", "FLAT")).upper()
-        rsi_kdj_j_priority = bool(indicators.get("rsi_kdj_j_cross_priority"))
-        opposing_momentum = bool(
-            (chosen_direction == "CALL" and rsi_direction == "DOWN" and kdj_direction == "DOWN")
-            or (chosen_direction == "PUT" and rsi_direction == "UP" and kdj_direction == "UP")
-        )
-        confirmed = (
-            bool(analysis.get("ready"))
-            and chosen_direction in {"CALL", "PUT"}
-            and final_passed
-            and _entry_status_approved(final_status)
-            and float(analysis.get("confidence") or 0) >= float(state.get("min_confidence") or 0)
-        )
-        if not confirmed:
+        if not bool(doc.get("entry_confirmed")):
             review.update({
-                "status": (
-                    "REPROVADO_APOS_FECHAMENTO"
-                    if auto_close_reached else "AGUARDANDO_CONFIRMACAO_FINAL"
-                ),
-                "last_checked_candle_ts": latest_ts,
-                "last_final_confirmation": final_status,
-                "last_final_confirmation_reason": indicators.get("final_entry_confirmation_reason"),
-                "revalidated_confidence": float(analysis.get("confidence") or 0),
-                "required_confidence": float(state.get("min_confidence") or 0),
-                "last_candidate_direction": candidate_direction,
-                "last_analysis_direction": chosen_direction,
-                "rsi_direction": rsi_direction,
-                "kdj_direction": kdj_direction,
-                "opposing_momentum": opposing_momentum,
-                "last_three_candle_check": analysis.get("three_candle_check"),
+                "status": "NAO_AUTORIZADO",
+                "reason": "ESTRATEGIA_NAO_CONFIRMADA_NO_RANKING",
+                "order_flow": "SEM_REAVALIACAO_TECNICA",
             })
-            update_fields = {"entry_review": review}
-            if auto_close_reached:
-                # A vela já está fechada: uma reprovação é definitiva. Encerra
-                # este candidato para que o scanner possa priorizar outro ativo.
-                update_fields.update({
+            await db.signals.update_one(
+                {"id": doc["id"], "user_id": user_id,
+                 "approval_status": "AGUARDANDO_REAVALIACAO"},
+                {"$set": {
                     "approval_status": "REAVALIACAO_REPROVADA",
                     "result": "FALHA",
+                    "failure_reason": "ESTRATEGIA_NAO_CONFIRMADA_NO_RANKING",
+                    "entry_review": review,
                     "settled_at": iso_now(),
-                    "failure_reason": "CONFIRMACAO_FINAL_NAO_APROVADA",
-                })
-            await db.signals.update_one(
-                {"id": doc["id"], "user_id": user_id, "approval_status": "AGUARDANDO_REAVALIACAO"},
-                {"$set": update_fields},
+                }},
             )
             continue
 
-        if state.get("auto_trade") and utc_now().timestamp() < target_close_ts:
+        tf_seconds = TIMEFRAME_SECONDS.get(
+            doc.get("timeframe", "M1"), TIMEFRAME_SECONDS["M1"]
+        )
+        try:
+            target_close_ts = int(
+                parse_iso(doc.get("candle_close_at")).timestamp()
+            )
+        except (TypeError, ValueError):
+            target_close_ts = int(doc.get("candle_ts") or 0) + tf_seconds
+
+        # Única espera técnica: o fechamento da vela que originou o sinal.
+        if not target_close_ts or utc_now().timestamp() < target_close_ts:
             review.update({
                 "status": "AGUARDANDO_FECHAMENTO_DA_VELA",
-                "last_checked_candle_ts": latest_ts,
-                "last_final_confirmation": final_status,
-                "last_final_confirmation_reason": indicators.get("final_entry_confirmation_reason"),
-                "last_candidate_direction": candidate_direction,
-                "last_analysis_direction": chosen_direction,
-                "rsi_direction": rsi_direction,
-                "kdj_direction": kdj_direction,
-                "opposing_momentum": opposing_momentum,
+                "required_wait": "SOMENTE_FECHAMENTO_DA_VELA_ATUAL",
+                "order_flow": "ENVIO_DIRETO_SEM_REAVALIACAO_TECNICA",
             })
             await db.signals.update_one(
-                {"id": doc["id"], "user_id": user_id, "approval_status": "AGUARDANDO_REAVALIACAO"},
+                {"id": doc["id"], "user_id": user_id,
+                 "approval_status": "AGUARDANDO_REAVALIACAO"},
                 {"$set": {"entry_review": review}},
             )
             continue
 
-        if not state.get("auto_trade") or state.get("paused") or not session.connected:
-            # Mantém pendente; quando o operador reativar, poderá ser reavaliado
-            # em um candle novo, sem enviar ordem enquanto estiver pausado.
-            review.update({"status": "CONFIRMADO_MAS_AUTOMATICO_INDISPONIVEL", "last_checked_candle_ts": latest_ts})
+        direction = str(doc.get("direction") or "").upper()
+        confidence = float(doc.get("confidence") or 0)
+        minimum = float(state.get("min_confidence") or 0)
+        if direction not in {"CALL", "PUT"} or confidence < minimum:
+            reason = (
+                "DIRECAO_INVALIDA" if direction not in {"CALL", "PUT"}
+                else "ABAIXO_DA_CONFIANCA_MINIMA"
+            )
+            review.update({"status": "NAO_AUTORIZADO", "reason": reason})
             await db.signals.update_one(
-                {"id": doc["id"], "user_id": user_id, "approval_status": "AGUARDANDO_REAVALIACAO"},
+                {"id": doc["id"], "user_id": user_id,
+                 "approval_status": "AGUARDANDO_REAVALIACAO"},
+                {"$set": {
+                    "approval_status": "REAVALIACAO_REPROVADA",
+                    "result": "FALHA",
+                    "failure_reason": reason,
+                    "entry_review": review,
+                    "settled_at": iso_now(),
+                }},
+            )
+            continue
+
+        # Pausa/conexão são condições operacionais, não filtros da estratégia.
+        # Se forem restabelecidas, o mesmo sinal aprovado pode seguir sem novo cálculo.
+        if state.get("paused") or not session.connected:
+            review.update({
+                "status": (
+                    "ROBO_PAUSADO" if state.get("paused")
+                    else "CORRETORA_DESCONECTADA"
+                ),
+                "required_wait": "LIBERACAO_OPERACIONAL",
+            })
+            await db.signals.update_one(
+                {"id": doc["id"], "user_id": user_id,
+                 "approval_status": "AGUARDANDO_REAVALIACAO"},
                 {"$set": {"entry_review": review}},
             )
             continue
 
         review.update({
-            "status": "CONFIRMADO_PARA_ENTRADA",
-            "final_direction": chosen_direction,
-            "decision": indicators.get("final_entry_confirmation_reason", "CONFIRMACAO_FINAL_APROVADA"),
-            "last_checked_candle_ts": latest_ts,
-            "checked_candles": [int(c.get("ts", 0)) for c in candles[-3:]],
-            "final_metrics": {
-                "final_entry_confirmation": final_status,
-                "final_entry_confirmation_passed": final_passed,
-                "opposing_force_detected": bool(indicators.get("opposing_force_detected")),
-                "opposing_momentum": opposing_momentum,
-                "rsi_direction": rsi_direction,
-                "kdj_direction": kdj_direction,
-                "flow_direction": indicators.get("flow_direction"),
-                "flow_strength": indicators.get("flow_strength"),
-            },
+            "status": "CONFIRMADO_PARA_ENVIO",
+            "final_direction": direction,
+            "confidence_at_ranking": confidence,
+            "minimum_confidence": minimum,
+            "required_wait": "SOMENTE_FECHAMENTO_DA_VELA_ATUAL",
+            "order_flow": "ENVIO_DIRETO_SEM_REAVALIACAO_TECNICA",
         })
-        doc["direction"] = chosen_direction
-        doc["price"] = float(latest_live.get("close", doc.get("price", 0)) or doc.get("price", 0))
-        doc["candle_ts"] = latest_ts
-        doc["indicators"] = indicators
-        doc["indicators"]["entry_mode"] = "INTRABAR"
-        tf_seconds = TIMEFRAME_SECONDS.get(doc.get("timeframe", "M1"), TIMEFRAME_SECONDS["M1"])
-        doc["expires_at"] = (utc_now() + timedelta(seconds=tf_seconds)).isoformat()
+        doc["direction"] = direction
+        doc["expires_at"] = (
+            utc_now() + timedelta(seconds=tf_seconds)
+        ).isoformat()
         doc["entry_review"] = review
 
         claimed = await db.signals.update_one(
-            {"id": doc["id"], "user_id": user_id, "approval_status": "AGUARDANDO_REAVALIACAO"},
+            {"id": doc["id"], "user_id": user_id,
+             "approval_status": "AGUARDANDO_REAVALIACAO"},
             {"$set": {
                 "approval_status": "EXECUTANDO_REAVALIACAO",
-                "direction": doc["direction"],
-                "price": doc["price"],
+                "direction": direction,
                 "expires_at": doc["expires_at"],
                 "entry_review": review,
             }},
         )
-        if claimed.modified_count != 1:
-            continue
-
-        await _execute_revaluation_order(user_id, state, session, doc, review)
+        if claimed.modified_count == 1:
+            await _execute_revaluation_order(
+                user_id, state, session, doc, review
+            )
+            # No máximo uma tentativa de envio por ciclo do scanner.
+            break
 
 
 async def _prepare_manual_entries(user_id: str, state: dict, session: BrokerSession) -> None:
-    """Pré-valida sinais semiautomáticos a partir de T-20s, sem enviar a ordem."""
+    """Prepara imediatamente sinais semiautomáticos já confirmados em candle fechado."""
     waiting = await db.signals.find(
         {
             "user_id": user_id,
@@ -1460,18 +1505,14 @@ async def _prepare_manual_entries(user_id: str, state: dict, session: BrokerSess
             continue
 
         asset = doc.get("asset")
-        candles = state.get("live_candles", {}).get(asset) or []
-        if len(candles) < 50:
-            continue
-
-        analysis = _analyze_with_confirmed_momentum_reversal(candles)
-        indicators = analysis.get("indicators") or {}
+        # Reaproveita a análise já aprovada no scanner; só verifica condições
+        # operacionais e a autorização técnica persistida, sem recalcular RSI/KDJ/EMAs.
+        indicators = doc.get("indicators") or {}
         final_status = str(indicators.get("final_entry_confirmation", "NO_CANDIDATE")).upper()
         final_passed = bool(indicators.get("final_entry_confirmation_passed"))
-        direction = str(analysis.get("direction") or "NEUTRO").upper()
-        if direction not in {"CALL", "PUT"}:
-            direction = str(analysis.get("candidate_direction") or indicators.get("candidate_direction") or "NEUTRO").upper()
-        expected_direction = str(doc.get("direction") or "NEUTRO").upper()
+        direction = str(doc.get("direction") or "NEUTRO").upper()
+        expected_direction = direction
+        confidence = float(doc.get("confidence") or 0)
 
         await _refresh_risk_state(user_id)
         ready = (
@@ -1479,12 +1520,13 @@ async def _prepare_manual_entries(user_id: str, state: dict, session: BrokerSess
             and not state.get("paused")
             and asset in session.assets
             and not state.get("risk_halted")
-            and bool(analysis.get("ready"))
+            and bool(doc.get("ready", doc.get("signal_ready", False)))
+            and bool(doc.get("entry_confirmed"))
             and direction == expected_direction
             and direction in {"CALL", "PUT"}
             and final_passed
             and _entry_status_approved(final_status)
-            and float(analysis.get("confidence") or 0) >= float(state.get("min_confidence") or 0)
+            and confidence >= float(state.get("min_confidence") or 0)
         )
 
         current = doc.get("entry_preparation") or {}
@@ -1498,9 +1540,9 @@ async def _prepare_manual_entries(user_id: str, state: dict, session: BrokerSess
             "prepared_at": iso_now() if ready else None,
             "last_checked_at": iso_now(),
             "reason": (
-                "Pré-validação concluída; aguardando autorização do operador."
+                "Candle fechado já confirmado; análise reaproveitada e entrada pronta para autorização do operador."
                 if ready else
-                "Aguardando confirmação técnica, conexão, ativo ou liberação de risco."
+                "Aguardando confirmação técnica já registrada ou liberação operacional."
             ),
         }
         await db.signals.update_one(
@@ -1512,7 +1554,6 @@ async def _prepare_manual_entries(user_id: str, state: dict, session: BrokerSess
             },
             {"$set": {
                 "entry_preparation": preparation,
-                "indicators": indicators,
             }},
         )
 
@@ -1752,7 +1793,7 @@ async def _settle_pending(user_id: str, session: BrokerSession) -> None:
         **account_scope,
         "$or": [
             {"result": {"$in": ["REJEITADO", "EXPIRADO"]}},
-            {"approval_status": {"$in": ["REJEITADO", "EXPIRADO", "FALHA"]},
+            {"approval_status": {"$in": ["REJEITADO", "EXPIRADO"]},
              "trade.order_id": {"$in": [None, ""]}},
         ],
     })
@@ -1940,7 +1981,9 @@ def _merge_candles(existing: list[dict], incoming: list[dict], limit: int = 120)
 def _incremental_candle_count(last_fetch_ts: float | None, timeframe_seconds: int) -> int:
     """5 candles mínimo; amplia o overlap conforme o tempo desde a última leitura."""
     if not last_fetch_ts:
-        return 120
+        # A corretora inclui a vela em formação no lote; pedimos margem para
+        # garantir pelo menos 55 candles FECHADOS após o filtro temporal.
+        return 65
     elapsed = max(0.0, utc_now().timestamp() - float(last_fetch_ts))
     return min(120, max(5, int(elapsed // timeframe_seconds) + 3))
 
@@ -1986,12 +2029,48 @@ async def _scan_loop(user_id: str) -> None:
             progress = {
                 "total": len(assets), "fetched": 0, "analyzed": 0,
                 "remaining": len(assets), "errors": 0, "empty": 0,
-                "broker_errors": 0, "not_active": 0, "analysis_errors": 0,
+                "missing": 0, "broker_errors": 0, "not_active": 0,
+                "analysis_errors": 0,
             }
             state["scan_progress"] = dict(progress)
 
             ranking_results = []
             signal_results = []
+            # Publica todos os ativos confirmados desde o início da rodada.
+            # Cada placeholder é substituído pelo resultado real quando seu lote termina;
+            # assim a interface nunca parece limitada ao primeiro lote de dez.
+            for queued_asset in assets:
+                confirmed_modes = _m1_confirmed_modes(session, queued_asset)
+                executable_modes = set(_m1_operable_modes(session, queued_asset))
+                for queued_mode in confirmed_modes:
+                    ranking_results.append({
+                        "asset": queued_asset,
+                        "timeframe": tf,
+                        "market_type": market_type_for_asset(queued_asset),
+                        "market_label": (
+                            "Criptomoeda" if is_crypto_asset(queued_asset)
+                            else ("OTC" if market_type_for_asset(queued_asset) == "otc" else "Mercado Aberto")
+                        ),
+                        "candle_ts": 0,
+                        "candle_close_at": 0,
+                        "signal_ready": False,
+                        "entry_confirmed": False,
+                        "execution_available": queued_mode in executable_modes,
+                        "candidate_stage": "AGUARDANDO_LEITURA",
+                        "status": "NA_FILA",
+                        "direction": "NEUTRO",
+                        "candidate_direction": "NEUTRO",
+                        "confidence": 0,
+                        "ready": False,
+                        "reason": "Ativo confirmado pela corretora; aguardando leitura do lote.",
+                        "option_type": queued_mode,
+                        "execution_block_reason": "" if queued_mode in executable_modes else
+                            "Ativo confirmado, mas sem modalidade compatível para execução M1.",
+                        "scanner_score": 0,
+                        "indicators": {},
+                    })
+            state["ranking"] = list(ranking_results)
+            state["scan_progress"] = dict(progress)
             candle_cache = state.setdefault("candles", {})
             fetch_times = state.setdefault("candle_fetch_ts", {})
             brain_profile = await _load_quantum_brain_profile(user_id)
@@ -2033,6 +2112,17 @@ async def _scan_loop(user_id: str) -> None:
                 )
                 fetched_at = utc_now().timestamp()
                 progress["fetched"] += len(batch)
+                batch_signal_results = []
+                # Remove somente os placeholders do lote atual; os demais ativos
+                # continuam visíveis enquanto aguardam sua vez.
+                batch_assets = set(batch)
+                ranking_results = [
+                    item for item in ranking_results
+                    if not (
+                        item.get("asset") in batch_assets
+                        and item.get("candidate_stage") == "AGUARDANDO_LEITURA"
+                    )
+                ]
 
                 for asset in batch:
                     incoming = batch_data.get(asset) or []
@@ -2137,6 +2227,9 @@ async def _scan_loop(user_id: str) -> None:
                                     "execution_available": executable,
                                     "execution_block_reason": "" if executable else "Ativo analisado, mas sem modalidade compatível para execução M1.",
                                 })
+                            progress["analyzed"] += 1
+                            progress["remaining"] = max(0, progress["total"] - progress["analyzed"])
+                            state["scan_progress"] = dict(progress)
                             continue
                         scan_quality, analysis = evaluations[asset]
                         # Uma única avaliação integrada aplica os critérios do scanner
@@ -2199,10 +2292,13 @@ async def _scan_loop(user_id: str) -> None:
                             signal_candle_ts = int(closed[-1].get("ts", 0))
                             live_for_asset = state.get("live_candles", {}).get(asset) or []
                             active_candle_ts = int((live_for_asset[-1] if live_for_asset else {}).get("ts", 0) or 0)
+                            # O candle analisado é o último FECHADO.
+                            # Seu fechamento coincide com a abertura do candle ativo;
+                            # usar active_candle_ts + 60 aguardava uma vela extra.
                             candle_close_ts = (
-                                active_candle_ts + tf_seconds
-                                if active_candle_ts > 0
-                                else (int(utc_now().timestamp() // tf_seconds) + 1) * tf_seconds
+                                signal_candle_ts + tf_seconds
+                                if signal_candle_ts > 0
+                                else int(utc_now().timestamp())
                             )
                             direction = str(analysis.get("direction", "NEUTRO")).upper()
                             is_ready = bool(analysis.get("ready"))
@@ -2273,6 +2369,19 @@ async def _scan_loop(user_id: str) -> None:
                                 ],
                                 "signal_ready": is_candidate,
                                 "entry_confirmed": is_confirmed,
+                                "entry_confirmation_status": (
+                                    "CONFIRMED" if is_confirmed else
+                                    str(indicators.get("entry_confirmation_status") or "WAITING_TECHNICAL")
+                                    if is_candidate else "NO_DIRECTION"
+                                ),
+                                "pending_reason": (
+                                    indicators.get("pending_reason") or indicators.get("final_entry_confirmation_reason")
+                                    if is_candidate and not is_confirmed else None
+                                ),
+                                "neutral_reason": (
+                                    indicators.get("neutral_reason") or analysis.get("reason")
+                                    if not is_candidate else None
+                                ),
                                 "candidate_stage": "IDENTIFICADO" if is_confirmed else "EM_FORMACAO" if is_candidate else "SEM_CONFLUENCIA",
                                 "candidate_score_call": int(indicators.get("candidate_score_call") or 0),
                                 "candidate_score_put": int(indicators.get("candidate_score_put") or 0),
@@ -2319,6 +2428,7 @@ async def _scan_loop(user_id: str) -> None:
                                 ranking_results.append(mode_item)
                                 if is_candidate and can_execute_m1:
                                     signal_results.append(mode_item)
+                                    batch_signal_results.append(mode_item)
                     else:
                         batch_diagnostics["candles_missing"] += 1
                         # Ativo confirmado sem retorno de candles também permanece
@@ -2361,6 +2471,59 @@ async def _scan_loop(user_id: str) -> None:
                     progress["analyzed"] += 1
                     progress["remaining"] = max(0, progress["total"] - progress["analyzed"])
                     state["scan_progress"] = dict(progress)
+
+                # Persiste o melhor candidato confirmado deste lote imediatamente.
+                # Assim o automático/semiautomático não depende do fim da varredura total.
+                eligible_batch = [
+                    item for item in batch_signal_results
+                    if bool(item.get("entry_confirmed"))
+                    and float(item.get("confidence") or 0) >= float(state.get("min_confidence") or 0)
+                ]
+                if eligible_batch:
+                    eligible_batch.sort(
+                        key=lambda item: (
+                            float(item.get("confidence") or 0),
+                            float(item.get("scanner_score") or 0),
+                            int(item.get("candle_ts") or 0),
+                        ),
+                        reverse=True,
+                    )
+                    candidate = eligible_batch[0]
+                    signal_key = f"{candidate['asset']}:{candidate.get('option_type') or 'binary'}"
+                    last_candle = state["last_signal_candle"].get(signal_key)
+                    queued_or_open = await db.signals.find_one(
+                        {
+                            "user_id": user_id,
+                            "session_id": state["session_id"],
+                            "result": "PENDENTE",
+                            "approval_status": {"$in": [
+                                "AGUARDANDO_REAVALIACAO", "EXECUTANDO_REAVALIACAO",
+                                "EXECUTANDO", "AUTOMATICO_ENVIADO", "CONFIRMADO",
+                                "ENVIO_INDETERMINADO", "AGUARDANDO_CONFIRMACAO",
+                            ]},
+                        },
+                        {"_id": 1},
+                    )
+                    if last_candle != candidate.get("candle_ts") and not queued_or_open:
+                        same = await db.signals.find_one(
+                            {
+                                "user_id": user_id,
+                                "session_id": state["session_id"],
+                                "asset": candidate["asset"],
+                                "option_type": candidate.get("option_type") or "binary",
+                                "candle_ts": candidate["candle_ts"],
+                            },
+                            {"_id": 1},
+                        )
+                        if not same:
+                            doc = _signal_doc(user_id, candidate, tf, session, state)
+                            await db.signals.insert_one(doc)
+                            state["last_signal_candle"][signal_key] = candidate["candle_ts"]
+                            state["message"] = (
+                                f"Candidato confirmado no lote: {candidate['asset']} "
+                                f"{candidate['direction']} ({candidate['confidence']}%). "
+                                "Preparando entrada sem aguardar os demais ativos."
+                            )
 
                 logger.info(
                     "Scanner lote broker=%s tf=%s total=%d com_candles=%d sem_candles=%d "
@@ -2405,6 +2568,13 @@ async def _scan_loop(user_id: str) -> None:
                 )
                 state["best"] = partial_signals[0] if partial_signals else None
                 state["candles"] = candle_cache
+
+                # Processa ordens e confirmações a cada lote, sem aguardar a varredura
+                # completa de todos os ativos. As rotinas são idempotentes por sinal/ordem.
+                await _settle_pending(user_id, session)
+                await _process_semiauto_gale(user_id, state, session)
+                await _process_delayed_entries(user_id, state, session)
+                await _prepare_manual_entries(user_id, state, session)
 
             state["candles"] = candle_cache
             # A memória é única para DEMO e REAL. A origem é anotada, mas
@@ -2481,19 +2651,12 @@ async def _scan_loop(user_id: str) -> None:
             state["best"] = signal_results[0] if signal_results else None
 
             best = state["best"]
-            auto_candidate_ready = bool(
-                state.get("auto_trade")
-                and best
-                and best.get("signal_ready")
-                and str(best.get("direction") or "").upper() in {"CALL", "PUT"}
-                and best.get("execution_available")
-            )
             confirmed_candidate_ready = bool(
                 best
                 and best.get("entry_confirmed")
                 and float(best.get("confidence") or 0) >= float(state.get("min_confidence") or 0)
             )
-            if best and (confirmed_candidate_ready or auto_candidate_ready):
+            if best and confirmed_candidate_ready:
                 signal_key = f"{best['asset']}:{best.get('option_type') or 'binary'}"
                 last_candle = state["last_signal_candle"].get(signal_key)
                 same = await db.signals.find_one(
@@ -2507,20 +2670,30 @@ async def _scan_loop(user_id: str) -> None:
                     {"_id": 1},
                 )
 
-                if last_candle != best["candle_ts"] and not same:
+                queued_or_open = await db.signals.find_one(
+                    {
+                        "user_id": user_id,
+                        "session_id": state["session_id"],
+                        "result": "PENDENTE",
+                        "approval_status": {"$in": [
+                            "AGUARDANDO_REAVALIACAO", "EXECUTANDO_REAVALIACAO",
+                            "EXECUTANDO", "AUTOMATICO_ENVIADO", "CONFIRMADO",
+                            "ENVIO_INDETERMINADO", "AGUARDANDO_CONFIRMACAO",
+                        ]},
+                    },
+                    {"_id": 1},
+                )
+                if last_candle != best["candle_ts"] and not same and not queued_or_open:
                     doc = _signal_doc(user_id, best, tf, session, state)
                     state["last_signal_candle"][signal_key] = best["candle_ts"]
 
                     await db.signals.insert_one(doc)
 
-                    # O sinal é enfileirado para revalidação: automático somente após o
-                    # fechamento da vela; semiautomático prepara em T-20s.
+                    # Só enfileira sinais aprovados pela estratégia completa e pela
+                    # confiança mínima; no automático, aguarda somente o fechamento da vela.
                     state["message"] = (
-                        f"Candidato automático {tf} {str(best.get('option_type') or 'binary').upper()}: "
-                        f"{best['asset']} {best['direction']} ({best['confidence']}%) — aguardando revalidação final e confiança mínima."
-                        if auto_candidate_ready and not confirmed_candidate_ready else
-                        f"Sinal identificado {tf} {str(best.get('option_type') or 'binary').upper()}: "
-                        f"{best['asset']} {best['direction']} ({best['confidence']}%) — preparando entrada."
+                        f"Sinal aprovado {tf} {str(best.get('option_type') or 'binary').upper()}: "
+                        f"{best['asset']} {best['direction']} ({best['confidence']}%) — aguardando somente o fechamento da vela."
                     )
 
             elif best and bool(best.get("entry_confirmed")):
@@ -2541,11 +2714,6 @@ async def _scan_loop(user_id: str) -> None:
                     if ranking_results else "Aguardando candles confirmados da corretora..."
                 )
 
-            # Liquida resultados e processa entradas normais aguardando confirmação.
-            await _settle_pending(user_id, session)
-            await _process_semiauto_gale(user_id, state, session)
-            await _process_delayed_entries(user_id, state, session)
-            await _prepare_manual_entries(user_id, state, session)
             await asyncio.sleep(1.0)
 
         except asyncio.CancelledError:
@@ -2700,7 +2868,7 @@ async def market_news(pair: str = Query(default="ALL", max_length=24), user=Depe
 
 @api.get("/")
 async def api_root():
-    return {"service": "Purple Signal Analyst", "status": "ok"}
+    return {"service": "Purple Analyst", "status": "ok"}
 
 
 
@@ -3055,6 +3223,132 @@ async def admin_set_robot_control(request: Request, user=Depends(get_current_use
     }
 
 
+@api.get("/competition/status")
+async def competition_status(user=Depends(get_current_user)):
+    participant = await db.competition_participants.find_one(
+        {"user_id": user["id"]}, {"_id": 0, "user_id": 1, "joined_at": 1}
+    )
+    return {"participating": bool(participant), "participant": participant}
+
+
+@api.post("/competition/join")
+async def competition_join(user=Depends(get_current_user)):
+    now = iso_now()
+    await db.competition_participants.update_one(
+        {"user_id": user["id"]},
+        {"$setOnInsert": {
+            "user_id": user["id"],
+            "user_name": user.get("name", ""),
+            "email": user.get("email", ""),
+            "joined_at": now,
+        }},
+        upsert=True,
+    )
+    participant = await db.competition_participants.find_one(
+        {"user_id": user["id"]}, {"_id": 0, "user_id": 1, "joined_at": 1}
+    )
+    return {"ok": True, "participating": True, "participant": participant}
+
+
+@api.get("/admin/competition/participants")
+async def admin_competition_participants(user=Depends(get_current_user)):
+    if not _member_admin(user):
+        raise HTTPException(status_code=403, detail="Acesso exclusivo do administrador.")
+
+    participants = await db.competition_participants.find(
+        {}, {"_id": 0}
+    ).sort("joined_at", DESCENDING).to_list(5000)
+    user_ids = [p.get("user_id") for p in participants if p.get("user_id")]
+    stats_by_user = {}
+
+    if user_ids:
+        # A semana da competição segue o calendário local de São Paulo.
+        local_tz = timezone(timedelta(hours=-3))
+        local_now = datetime.now(local_tz)
+        week_start_local = datetime.combine(
+            local_now.date() - timedelta(days=local_now.weekday()),
+            time.min,
+            tzinfo=local_tz,
+        )
+        week_start_utc = week_start_local.astimezone(timezone.utc).isoformat()
+
+        # Somente operações REAL, não simuladas, fechadas e com resultado
+        # financeiro confirmado pela corretora entram no placar.
+        settled = await db.signals.find(
+            {
+                "user_id": {"$in": user_ids},
+                "account_type": {"$regex": "^real$", "$options": "i"},
+                "simulated": {"$ne": True},
+                "trade.order_id": {"$nin": [None, ""]},
+                "trade.status": "FECHADA",
+                "trade.profit": {"$ne": None},
+                "result": {"$in": ["WIN", "LOSS", "EMPATE"]},
+                "settled_at": {"$ne": None},
+            },
+            {
+                "_id": 0, "user_id": 1, "result": 1,
+                "trade.profit": 1, "settled_at": 1,
+            },
+        ).to_list(20000)
+
+        for participant in participants:
+            uid = participant.get("user_id")
+            stats_by_user[uid] = {
+                "trades": 0, "wins": 0, "losses": 0, "ties": 0,
+                "profit": 0.0, "week_trades": 0,
+                "week_wins": 0, "week_losses": 0, "week_ties": 0,
+                "week_profit": 0.0,
+            }
+
+        for signal in settled:
+            uid = signal.get("user_id")
+            stats = stats_by_user.get(uid)
+            if stats is None:
+                continue
+            try:
+                profit = float((signal.get("trade") or {}).get("profit"))
+            except (TypeError, ValueError):
+                continue
+            result = str(signal.get("result") or "").upper()
+            stats["trades"] += 1
+            stats["profit"] += profit
+            if result == "WIN":
+                stats["wins"] += 1
+            elif result == "LOSS":
+                stats["losses"] += 1
+            else:
+                stats["ties"] += 1
+
+            settled_at = str(signal.get("settled_at") or "")
+            if settled_at >= week_start_utc:
+                stats["week_trades"] += 1
+                stats["week_profit"] += profit
+                if result == "WIN":
+                    stats["week_wins"] += 1
+                elif result == "LOSS":
+                    stats["week_losses"] += 1
+                else:
+                    stats["week_ties"] += 1
+
+    items = []
+    for participant in participants:
+        uid = participant.get("user_id")
+        stats = stats_by_user.get(uid, {})
+        items.append({
+            **participant,
+            **{key: round(value, 2) if key in {"profit", "week_profit"} else value
+               for key, value in stats.items()},
+        })
+    items.sort(key=lambda item: (item.get("profit", 0), item.get("week_profit", 0)), reverse=True)
+    return {
+        "items": items,
+        "total": len(items),
+        "account_scope": "REAL",
+        "week_start": week_start_utc if user_ids else None,
+        "counting_rule": "Somente ordens reais fechadas, não simuladas e confirmadas pela corretora.",
+    }
+
+
 @api.get("/admin/members")
 async def admin_members(user=Depends(get_current_user)):
     if not _member_admin(user):
@@ -3180,7 +3474,7 @@ async def admin_grant_member_auto(user_id: str, payload: MemberAutoGrantIn, user
 
 
 @api.post("/auth/register")
-async def register(payload: RegisterIn, response: Response):
+async def register(payload: RegisterIn, request: Request, response: Response):
     email = payload.email.lower()
     if await db.users.find_one({"email": email}):
         raise HTTPException(status_code=400, detail="E-mail já cadastrado")
@@ -3201,6 +3495,7 @@ async def register(payload: RegisterIn, response: Response):
 
     token = make_token(user["id"], user["email"])
     set_auth_cookie(response, token)
+    set_device_cookie(response, request)
     return {
         "token": token,
         "user": {
@@ -3213,7 +3508,7 @@ async def register(payload: RegisterIn, response: Response):
 
 
 @api.post("/auth/login")
-async def login(payload: LoginIn, response: Response):
+async def login(payload: LoginIn, request: Request, response: Response):
     email = payload.email.lower()
     user = await db.users.find_one({"email": email})
 
@@ -3223,6 +3518,7 @@ async def login(payload: LoginIn, response: Response):
     await _member_record_today(user["id"])
     token = make_token(user["id"], user["email"])
     set_auth_cookie(response, token)
+    set_device_cookie(response, request)
 
     return {
         "token": token,
@@ -3242,16 +3538,62 @@ async def logout(response: Response):
 
 
 @api.get("/auth/me")
-async def me(user=Depends(get_current_user)):
+async def me(request: Request, response: Response, user=Depends(get_current_user)):
     await _member_record_today(user["id"])
+    set_device_cookie(response, request)
     return {"user": user}
+
+
+
+@api.get("/device-control/status")
+async def device_control_status(request: Request, user=Depends(get_current_user)):
+    device_id = _validated_device_id(request)
+    current = await db.device_control.find_one({"_id": f"device-control:{user['id']}"}) or {}
+    await _claim_device_control(user["id"], device_id)
+    return {
+        "ok": True,
+        "owner_device_id": current.get("device_id"),
+        "is_controller": True,
+        "shared": True,
+        "generation": int(current.get("generation") or 0),
+        "updated_at": current.get("updated_at"),
+        "message": "Sessão compartilhada ativa para os dispositivos desta conta.",
+    }
+
+
+@api.post("/device-control/claim")
+async def device_control_claim(request: Request, user=Depends(get_current_user)):
+    device_id = _validated_device_id(request)
+    current, _ = await _claim_device_control(user["id"], device_id)
+    return {
+        "ok": True,
+        "is_controller": True,
+        "shared": True,
+        "owner_device_id": current.get("device_id"),
+        "generation": int(current.get("generation") or 0),
+        "message": "Aparelho integrado à sessão compartilhada desta conta.",
+    }
+
+
+@api.post("/device-control/transfer")
+async def device_control_transfer(request: Request, user=Depends(get_current_user)):
+    device_id = _validated_device_id(request)
+    current, _ = await _claim_device_control(user["id"], device_id)
+    return {
+        "ok": True,
+        "is_controller": True,
+        "shared": True,
+        "owner_device_id": current.get("device_id"),
+        "generation": int(current.get("generation") or 0),
+        "message": "Sessão compartilhada ativa nos dispositivos desta conta.",
+    }
 
 
 # ---------------------------------------------------------------------------
 # Rotas da corretora
 # ---------------------------------------------------------------------------
 
-@api.post("/broker/connect")
+@api.post("/broker/connect", dependencies=[Depends(require_device_controller)])
 async def broker_connect(
     payload: BrokerConnectIn,
     user=Depends(get_current_user),
@@ -3280,7 +3622,7 @@ async def broker_connect(
     return _session_out(session)
 
 
-@api.post("/broker/disconnect")
+@api.post("/broker/disconnect", dependencies=[Depends(require_device_controller)])
 async def broker_disconnect(user=Depends(get_current_user)):
     user_id = user["id"]
     await _stop_scan(user_id)
@@ -3331,7 +3673,7 @@ async def broker_status(
     }
 
 
-@api.post("/broker/refresh-assets")
+@api.post("/broker/refresh-assets", dependencies=[Depends(require_device_controller)])
 async def broker_refresh_assets(user=Depends(get_current_user)):
     session = _BROKER_SESSIONS.get(user["id"])
     if not session or not session.connected:
@@ -3348,7 +3690,7 @@ async def broker_refresh_assets(user=Depends(get_current_user)):
     return {"ok": True, "message": "Dados de mercado atualizados diretamente da corretora.", **counts}
 
 
-@api.post("/broker/refresh-balance")
+@api.post("/broker/refresh-balance", dependencies=[Depends(require_device_controller)])
 async def broker_refresh_balance(user=Depends(get_current_user)):
     session = _BROKER_SESSIONS.get(user["id"])
     if not session or not session.connected:
@@ -3377,7 +3719,7 @@ async def broker_refresh_balance(user=Depends(get_current_user)):
 # Rotas do scanner
 # ---------------------------------------------------------------------------
 
-@api.put("/scan/config")
+@api.put("/scan/config", dependencies=[Depends(require_device_controller)])
 async def scan_config(payload: ScanConfigIn, user=Depends(get_current_user)):
     state = _state(user["id"])
     state.update({
@@ -3396,7 +3738,7 @@ async def scan_config(payload: ScanConfigIn, user=Depends(get_current_user)):
     return {"ok": True, "message": "Configurações salvas no servidor."}
 
 
-@api.post("/scan/start")
+@api.post("/scan/start", dependencies=[Depends(require_device_controller)])
 async def scan_start(
     payload: ScanStartIn,
     user=Depends(get_current_user),
@@ -3423,7 +3765,7 @@ class ScanRankSelectionIn(BaseModel):
     candle_ts: int
 
 
-@api.post("/scan/select")
+@api.post("/scan/select", dependencies=[Depends(require_device_controller)])
 async def scan_select_ranked_signal(payload: ScanRankSelectionIn, user=Depends(get_current_user)):
     """Cria uma aprovação manual a partir de um candidato atual do ranking."""
     user_id = user["id"]
@@ -3486,7 +3828,7 @@ async def scan_select_ranked_signal(payload: ScanRankSelectionIn, user=Depends(g
     }
 
 
-@api.post("/scan/rescan")
+@api.post("/scan/rescan", dependencies=[Depends(require_device_controller)])
 async def scan_rescan(user=Depends(get_current_user)):
     """Executa uma nova varredura completa sem apagar sessão nem histórico."""
     user_id = user["id"]
@@ -3532,7 +3874,7 @@ async def scan_rescan(user=Depends(get_current_user)):
     )
 
 
-@api.post("/scan/stop")
+@api.post("/scan/stop", dependencies=[Depends(require_device_controller)])
 async def scan_stop(user=Depends(get_current_user)):
     user_id = user["id"]
     await _stop_scan(user_id)
@@ -3620,7 +3962,7 @@ async def scan_state(user=Depends(get_current_user)):
 # Rotas de controle do robô
 # ---------------------------------------------------------------------------
 
-@api.post("/robot/start")
+@api.post("/robot/start", dependencies=[Depends(require_device_controller)])
 async def robot_start(
     payload: RobotConfigIn,
     user=Depends(get_current_user),
@@ -3629,15 +3971,23 @@ async def robot_start(
     if await _robot_maintenance_enabled():
         raise HTTPException(status_code=503, detail="Robô em manutenção. Novas ativações estão temporariamente bloqueadas.")
     configured_password = os.environ.get("AUTO_TRADE_PASSWORD", "")
-    if _member_admin(user):
-        if not configured_password:
-            raise HTTPException(status_code=503, detail="Senha geral do modo automático não foi configurada no servidor.")
-        if not hmac.compare_digest(payload.password, configured_password):
+    # A senha geral configurada no servidor é independente da liberação temporária
+    # de 30 dias e pode autorizar o Auto-trade em qualquer conta autenticada.
+    general_password_ok = bool(configured_password) and hmac.compare_digest(
+        payload.password, configured_password
+    )
+    if not general_password_ok:
+        if _member_admin(user):
+            if not configured_password:
+                raise HTTPException(status_code=503, detail="Senha geral do modo automático não foi configurada no servidor.")
             raise HTTPException(status_code=401, detail="Senha geral do modo automático inválida.")
-    else:
+
         access = user.get("member_auto_access") or {}
         if not _member_auto_active(user):
-            raise HTTPException(status_code=403, detail="Modo automático bloqueado. É necessária uma liberação paga válida por até 30 dias.")
+            raise HTTPException(
+                status_code=403,
+                detail="Senha geral do Auto Trade inválida ou ausente. A senha temporária de 30 dias é uma autorização separada.",
+            )
         if not verify_password(payload.password, str(access.get("password_hash") or "")):
             raise HTTPException(status_code=401, detail="Senha temporária do modo automático inválida.")
 
@@ -3698,7 +4048,7 @@ async def robot_start(
     )
 
 
-@api.post("/robot/stop")
+@api.post("/robot/stop", dependencies=[Depends(require_device_controller)])
 async def robot_stop(user=Depends(get_current_user)):
     state = _state(user["id"])
     state["auto_trade"] = False
@@ -3712,7 +4062,7 @@ async def robot_stop(user=Depends(get_current_user)):
     }
 
 
-@api.post("/robot/pause")
+@api.post("/robot/pause", dependencies=[Depends(require_device_controller)])
 async def robot_pause(user=Depends(get_current_user)):
     state = _state(user["id"])
     if not state["running"]:
@@ -3731,7 +4081,7 @@ async def robot_pause(user=Depends(get_current_user)):
     }
 
 
-@api.post("/robot/reset")
+@api.post("/robot/reset", dependencies=[Depends(require_device_controller)])
 async def robot_reset(user=Depends(get_current_user)):
     user_id = user["id"]
     state = _state(user_id)
@@ -3752,7 +4102,7 @@ async def robot_reset(user=Depends(get_current_user)):
     }
 
 
-@api.post("/sessions/start")
+@api.post("/sessions/start", dependencies=[Depends(require_device_controller)])
 async def session_start(
     payload: SessionStartIn,
     user=Depends(get_current_user),
@@ -3798,7 +4148,7 @@ def _history_stats(items: list[dict]) -> dict:
     }
 
 
-@api.post("/signals/{signal_id}/confirm")
+@api.post("/signals/{signal_id}/confirm", dependencies=[Depends(require_device_controller)])
 async def confirm_signal(signal_id: str, user=Depends(get_current_user)):
     user_id = user["id"]
     state = _state(user_id)
@@ -3817,33 +4167,35 @@ async def confirm_signal(signal_id: str, user=Depends(get_current_user)):
     preparation = pending_doc.get("entry_preparation") or {}
     if preparation.get("status") != "PREPARADA":
         raise HTTPException(status_code=409, detail="Sinal identificado. A ordem ainda está sendo preparada na janela de 20 segundos antes do fechamento da vela.")
-    # A pré-validação ocorre em T-20s; antes do envio, confirma novamente o
-    # candle mais recente para não encaminhar uma direção que já perdeu força.
-    live_candles = state.get("live_candles", {}).get(pending_doc.get("asset")) or []
-    if len(live_candles) < 50:
-        raise HTTPException(status_code=409, detail="Aguardando atualização dos candles para validar a entrada.")
-    fresh_analysis = _analyze_with_confirmed_momentum_reversal(live_candles)
-    manual_indicators = fresh_analysis.get("indicators") or {}
-    manual_status = str(manual_indicators.get("final_entry_confirmation", "NO_CANDIDATE")).upper()
-    manual_direction = str(fresh_analysis.get("direction") or "NEUTRO").upper()
-    if manual_direction not in {"CALL", "PUT"}:
-        manual_direction = str(fresh_analysis.get("candidate_direction") or manual_indicators.get("candidate_direction") or "NEUTRO").upper()
+    # A estratégia já foi calculada e preparada antecipadamente pelo scanner.
+    # No clique de confirmação, reaproveita o snapshot aprovado e valida apenas
+    # validade/estado operacional; não recalcula RSI, KDJ ou médias novamente.
+    manual_indicators = pending_doc.get("indicators") or {}
+    manual_status = str(
+        manual_indicators.get("final_entry_confirmation", "NO_CANDIDATE")
+    ).upper()
+    manual_direction = str(pending_doc.get("direction") or "NEUTRO").upper()
+    try:
+        prepared_expiry_ts = parse_iso(pending_doc.get("expires_at")).timestamp()
+    except (TypeError, ValueError, AttributeError):
+        prepared_expiry_ts = 0.0
     if not (
-        bool(fresh_analysis.get("ready"))
-        and manual_direction == str(pending_doc.get("direction") or "NEUTRO").upper()
+        bool(pending_doc.get("entry_confirmed"))
         and manual_direction in {"CALL", "PUT"}
         and bool(manual_indicators.get("final_entry_confirmation_passed"))
         and _entry_status_approved(manual_status)
-        and float(fresh_analysis.get("confidence") or 0) >= float(state.get("min_confidence") or 0)
+        and float(pending_doc.get("confidence") or 0) >= float(state.get("min_confidence") or 0)
+        and prepared_expiry_ts > utc_now().timestamp()
     ):
-        # A validação manual declarou explicitamente este sinal perdido:
-        # descarta o registro, sem deixar resíduos no histórico ou no recente.
         await db.signals.delete_one({
             "id": signal_id, "user_id": user_id,
             "result": "PENDENTE", "approval_status": "AGUARDANDO_CONFIRMACAO",
             "trade.order_id": {"$in": [None, ""]},
         })
-        raise HTTPException(status_code=409, detail="O sinal perdeu a confirmação técnica e foi descartado. Nenhuma ordem foi enviada; aguarde um novo sinal.");
+        raise HTTPException(
+            status_code=409,
+            detail="A preparação não está mais válida. Nenhuma ordem foi enviada; aguarde um novo sinal.",
+        )
 
     claimed = await db.signals.update_one(
         {"id": signal_id, "user_id": user_id, "result": "PENDENTE", "approval_status": "AGUARDANDO_CONFIRMACAO", "expires_at": {"$gt": iso_now()}},
@@ -3875,17 +4227,13 @@ async def confirm_signal(signal_id: str, user=Depends(get_current_user)):
                   "expires_at": doc.get("expires_at"), "approved_at": iso_now()}},
     )
     if not executed:
-        if not trade.get("order_id") and str(trade.get("status") or "").upper() != "ENVIO_INDETERMINADO":
-            await db.signals.delete_one({
-                "id": signal_id, "user_id": user_id,
-                "trade.order_id": {"$in": [None, ""]},
-                "approval_status": {"$ne": "ENVIO_INDETERMINADO"},
-            })
+        # Mantém a tentativa com o erro retornado pela corretora/validações.
+        # Apagá-la ocultava a causa e fazia parecer que o sinal sumiu sem envio.
         raise HTTPException(status_code=409, detail=state.get("message", "A ordem não foi enviada."))
     return {"ok": True, "approval_status": approval_status, "trade": trade, "message": "Confirmação registrada e ordem enviada."}
 
 
-@api.post("/signals/{signal_id}/reject")
+@api.post("/signals/{signal_id}/reject", dependencies=[Depends(require_device_controller)])
 async def reject_signal(signal_id: str, payload: Optional[SignalDecisionIn] = None, user=Depends(get_current_user)):
     removed = await db.signals.delete_one({
         "id": signal_id, "user_id": user["id"], "result": "PENDENTE",
@@ -3896,7 +4244,7 @@ async def reject_signal(signal_id: str, payload: Optional[SignalDecisionIn] = No
     return {"ok": True, "discarded": True, "message": "Sinal descartado e removido das listas recentes e dos históricos; nenhuma ordem foi enviada."}
 
 
-@api.post("/signals/reset-study")
+@api.post("/signals/reset-study", dependencies=[Depends(require_device_controller)])
 async def reset_signal_study(payload: SignalHistoryResetIn, user=Depends(get_current_user)):
     """Apaga somente sinais e operações; preserva integralmente a aprendizagem."""
     if payload.confirmation != "APAGAR HISTORICO DE OPERACOES":
@@ -3929,7 +4277,7 @@ async def reset_signal_study(payload: SignalHistoryResetIn, user=Depends(get_cur
     }
 
 
-@api.post("/brain/reset")
+@api.post("/brain/reset", dependencies=[Depends(require_device_controller)])
 async def reset_learning_brain(payload: SignalHistoryResetIn, user=Depends(get_current_user)):
     """Zera somente a memória estatística; preserva sinais e operações."""
     if payload.confirmation != "ZERAR APRENDIZAGEM":
@@ -4085,7 +4433,7 @@ async def signals_archive(
     }}
 
 
-@api.post("/signals/clear-current-session")
+@api.post("/signals/clear-current-session", dependencies=[Depends(require_device_controller)])
 async def clear_current_session_history(user=Depends(get_current_user)):
     """Zera somente o placar corrente, preservando sessões arquivadas."""
     state = _state(user["id"])
@@ -4391,6 +4739,107 @@ async def purple_bank_candles(
 # Servir o HTML
 # ---------------------------------------------------------------------------
 
+@api.get("/admin/evolution")
+async def admin_evolution(user=Depends(get_current_user)):
+    if not _member_admin(user):
+        raise HTTPException(status_code=403, detail="Admin only.")
+
+    # Visão coletiva: somente operações efetivamente liquidadas, com ordem
+    # identificável. O par corretora + order_id evita duplicar registros.
+    query = {
+        "trade.order_id": {"$nin": [None, ""]},
+        "trade.status": "FECHADA",
+        "trade.profit": {"$ne": None},
+        "settled_at": {"$ne": None},
+        "result": {"$in": ["WIN", "LOSS", "EMPATE"]},
+    }
+    projection = {
+        "_id": 0, "id": 1, "user_id": 1, "result": 1, "asset": 1,
+        "broker": 1, "account_type": 1, "simulated": 1,
+        "trade.order_id": 1, "settled_at": 1,
+    }
+    cursor = db.signals.find(query, projection).sort("settled_at", ASCENDING)
+    docs = await cursor.to_list(50000)
+
+    unique = {}
+    for doc in docs:
+        trade = doc.get("trade") or {}
+        order_id = str(trade.get("order_id") or "").strip()
+        broker = str(doc.get("broker") or "unknown").lower()
+        if not order_id:
+            continue
+        unique.setdefault((broker, str(doc.get("account_type") or "unknown").lower(), order_id), doc)
+
+    def blank():
+        return {"signals": 0, "wins": 0, "losses": 0, "ties": 0}
+
+    def add(bucket, result):
+        bucket["signals"] += 1
+        if result == "WIN":
+            bucket["wins"] += 1
+        elif result == "LOSS":
+            bucket["losses"] += 1
+        else:
+            bucket["ties"] += 1
+
+    totals = blank()
+    by_account, by_broker, days, assets = {}, {}, {}, {}
+    user_ids = set()
+    for doc in unique.values():
+        result = str(doc.get("result") or "").upper()
+        account = str(doc.get("account_type") or "unknown").lower()
+        broker = str(doc.get("broker") or "unknown").lower()
+        asset = str(doc.get("asset") or "Unknown")
+        user_id = str(doc.get("user_id") or "")
+        if user_id:
+            user_ids.add(user_id)
+
+        add(totals, result)
+        add(by_account.setdefault(account, blank()), result)
+        add(by_broker.setdefault(broker, blank()), result)
+        add(assets.setdefault(asset, {"asset": asset, **blank()}), result)
+
+        settled = doc.get("settled_at")
+        day = str(settled.isoformat() if hasattr(settled, "isoformat") else settled or "")[:10] or "Unknown"
+        add(days.setdefault(day, {"date": day, **blank()}), result)
+
+    def with_rate(bucket):
+        decided = bucket["wins"] + bucket["losses"]
+        return {**bucket, "winrate": round(bucket["wins"] * 100 / decided, 1) if decided else None}
+
+    totals = with_rate(totals)
+    return {
+        "totals": totals,
+        "unique_accounts": len(user_ids),
+        "by_account_type": {key: with_rate(value) for key, value in sorted(by_account.items())},
+        "by_broker": [{"broker": key, **with_rate(value)} for key, value in sorted(by_broker.items())],
+        "timeline": [with_rate(days[key]) for key in sorted(days)],
+        "assets": sorted(
+            [with_rate(item) for item in assets.values()],
+            key=lambda x: (x["winrate"] is None, -(x["winrate"] or 0)),
+        ),
+        "notes": await db.strategy_evolution_notes.find(
+            {}, {"_id": 0}
+        ).sort("created_at", DESCENDING).to_list(100),
+        "scope": "all_users",
+        "deduplication": "broker+order_id",
+        "excludes": ["unsettled", "simulated_without_closed_order", "manual_or_unidentified_orders"],
+    }
+
+@api.post("/admin/evolution/notes")
+async def admin_evolution_note(payload: dict, user=Depends(get_current_user)):
+    if not _member_admin(user):
+        raise HTTPException(status_code=403, detail="Admin only.")
+    title = str(payload.get("title") or "").strip()[:120]
+    description = str(payload.get("description") or "").strip()[:2000]
+    version = str(payload.get("version") or "").strip()[:80] or "Unspecified"
+    if len(title) < 3 or len(description) < 5:
+        raise HTTPException(status_code=422, detail="Title and note are required.")
+    note = {"id": str(uuid.uuid4()), "title": title, "description": description, "version": version, "created_at": iso_now(), "created_by": str(user.get("email") or user.get("id") or "admin")}
+    await db.strategy_evolution_notes.insert_one(note)
+    note.pop("_id", None)
+    return {"ok": True, "note": note}
+
 app.include_router(api)
 
 
@@ -4409,6 +4858,14 @@ async def serve_purple_bank():
     if not html_file.is_file():
         raise HTTPException(status_code=404, detail="Interface Purple Bank não encontrada.")
     return FileResponse(html_file, media_type="text/html")
+
+
+@app.get("/admin-manifest.json", include_in_schema=False)
+async def serve_admin_pwa_manifest():
+    file_path = ROOT_DIR / "admin-manifest.json"
+    if not file_path.is_file():
+        raise HTTPException(status_code=404, detail="Manifest do aplicativo administrativo não encontrado.")
+    return FileResponse(file_path, media_type="application/manifest+json", headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/manifest.json", include_in_schema=False)
@@ -4432,6 +4889,14 @@ async def serve_pwa_icon():
     file_path = ROOT_DIR / "purple-signal-icon.svg"
     if not file_path.is_file():
         raise HTTPException(status_code=404, detail="Ícone do aplicativo não encontrado.")
+    return FileResponse(file_path, media_type="image/svg+xml", headers={"Cache-Control": "public, max-age=86400"})
+
+
+@app.get("/purple-admin-icon.svg", include_in_schema=False)
+async def serve_admin_pwa_icon():
+    file_path = ROOT_DIR / "purple-admin-icon.svg"
+    if not file_path.is_file():
+        raise HTTPException(status_code=404, detail="Ícone do aplicativo administrativo não encontrado.")
     return FileResponse(file_path, media_type="image/svg+xml", headers={"Cache-Control": "public, max-age=86400"})
 
 
