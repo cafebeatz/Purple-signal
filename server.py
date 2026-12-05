@@ -1304,9 +1304,9 @@ async def _process_delayed_entries(user_id: str, state: dict, session: BrokerSes
         if latest_ts < signal_ts:
             continue
 
-        # No automático, continua reavaliando a vela em formação, mas não envia
-        # a ordem antes do fechamento. Ao fechar, a decisão final usa somente
-        # candles confirmados, nunca o candle novo que acabou de começar.
+        # Reavalia com o candle em formação e envia assim que a confirmação
+        # técnica estiver aprovada. Se a janela já fechou, exige que o candle
+        # correspondente esteja disponível entre os candles confirmados.
         target_close_ts = 0
         try:
             target_close_ts = int(parse_iso(doc.get("candle_close_at")).timestamp())
@@ -1337,7 +1337,8 @@ async def _process_delayed_entries(user_id: str, state: dict, session: BrokerSes
             except (TypeError, ValueError):
                 continue
 
-        # Reavalia a cada atualização do candle atual; não exige novo fechamento.
+        # Reavalia a cada atualização do candle atual; a confirmação aprovada
+        # libera o envio imediato, sem aguardar o fechamento da vela.
         analysis = _analyze_with_confirmed_momentum_reversal(candles)
         indicators = analysis.get("indicators") or {}
         final_status = str(indicators.get("final_entry_confirmation", "NO_CANDIDATE")).upper()
@@ -1399,24 +1400,9 @@ async def _process_delayed_entries(user_id: str, state: dict, session: BrokerSes
             )
             continue
 
-        if state.get("auto_trade") and utc_now().timestamp() < target_close_ts:
-            review.update({
-                "status": "AGUARDANDO_FECHAMENTO_DA_VELA",
-                "last_checked_candle_ts": latest_ts,
-                "last_final_confirmation": final_status,
-                "last_final_confirmation_reason": indicators.get("final_entry_confirmation_reason"),
-                "last_candidate_direction": candidate_direction,
-                "last_analysis_direction": chosen_direction,
-                "rsi_direction": rsi_direction,
-                "kdj_direction": kdj_direction,
-                "opposing_momentum": opposing_momentum,
-            })
-            await db.signals.update_one(
-                {"id": doc["id"], "user_id": user_id, "approval_status": "AGUARDANDO_REAVALIACAO"},
-                {"$set": {"entry_review": review}},
-            )
-            continue
-
+        # Gatilho confirmado: não aguarda o fechamento da vela.
+        # A análise usa o candle em formação; a expiração da ordem continua
+        # sendo controlada pelo timeframe e pela corretora.
         if not state.get("auto_trade") or state.get("paused") or not session.connected:
             # Mantém pendente; quando o operador reativar, poderá ser reavaliado
             # em um candle novo, sem enviar ordem enquanto estiver pausado.
