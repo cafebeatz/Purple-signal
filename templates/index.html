@@ -1003,7 +1003,14 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
   async function api(path, options={}){
     const headers={...(options.headers||{})};
     if(options.body!==undefined)headers['Content-Type']='application/json';
-    const res=await fetch(API+path,{...options,headers,credentials:'same-origin'});
+    let res;
+    try{
+      res=await fetch(API+path,{...options,headers,credentials:'same-origin'});
+    }catch(err){
+      if(err&&err.name==='AbortError')throw new Error('A solicitação ao servidor expirou. Verifique a conexão e tente novamente.');
+      if(err instanceof TypeError)throw new Error('Falha de comunicação com o servidor (Failed to fetch). A API não respondeu; confira a conexão e o status do serviço.');
+      throw err;
+    }
     let data={};try{data=await res.json()}catch(_){}
     if(!res.ok)throw new Error(data.detail||data.message||data.error||`Erro HTTP ${res.status}`);
     return data;
@@ -1253,7 +1260,8 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
     return dir==='CALL'?'signal-call':dir==='PUT'?'signal-put':'signal-neutral';
   }
   function renderRanking(items){
-    $('rank-count').textContent=items.length;$('scanner-count').textContent=items.length+' ativos';
+    const uniqueAssetCount=new Set(items.map(getAsset).filter(asset=>asset&&asset!=='—')).size;
+    $('rank-count').textContent=uniqueAssetCount;$('scanner-count').textContent=uniqueAssetCount+' ativos'+(items.length>uniqueAssetCount?' · '+items.length+' modalidades':'');
     const warning=$('market-warning');if(warning){warning.classList.toggle('is-no-signal',!items.length);warning.innerHTML=items.length?'<span class="warning-icon" aria-hidden="true">⚠</span><span><strong>ATENÇÃO:</strong> Mercado muito volátil. Opere com cuidado e aguarde condições mais claras antes de entrar.</span>':'<span class="warning-icon" aria-hidden="true">⚠</span><span><strong>MERCADO SEM SINAL:</strong> Nenhuma oportunidade válida foi identificada pela estratégia. Aguarde uma nova leitura; não force entradas.</span>'}
     if(!items.length){$('scanner-list').innerHTML='<div class="skeleton text-sm">Sem oportunidades retornadas. O painel não cria ativos ou sinais artificiais.</div>';return}
     $('scanner-list').innerHTML=items.map((x,i)=>{
