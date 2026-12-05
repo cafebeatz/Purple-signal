@@ -92,15 +92,36 @@ def _open_assets(client, broker: str = "iqoption") -> tuple[list[str], dict[str,
         nonlocal rejected
         section = source.get(mode_name) if isinstance(source, dict) else None
         if not isinstance(section, dict):
+            logger.warning("Catálogo %s ausente ou inválido; tipo=%s", mode_name, type(section).__name__)
             return 0
-        actives = section.get("actives") or {}
+
+        # A API normalmente usa {binary: {actives: {id: {...}}}}, mas
+        # algumas respostas/versões entregam os registros diretamente no
+        # objeto binary/turbo. Não tratar esse segundo formato como vazio.
+        actives = section.get("actives")
         if isinstance(actives, dict):
-            iterable = actives.items()
+            iterable = list(actives.items())
+            source_shape = "actives-dict"
         elif isinstance(actives, list):
-            iterable = ((None, active) for active in actives)
+            iterable = list(enumerate(actives))
+            source_shape = "actives-list"
         else:
-            logger.warning("Catálogo %s em formato inesperado: %s", mode_name, type(actives).__name__)
-            return 0
+            metadata_keys = {
+                "actives", "name", "enabled", "is_suspended", "suspended",
+                "title", "description", "id", "type", "name_locale",
+            }
+            direct_records = [
+                (key, value) for key, value in section.items()
+                if key not in metadata_keys and isinstance(value, dict)
+                and ("name" in value or "id" in value)
+            ]
+            iterable = direct_records
+            source_shape = "direct-records"
+        logger.info(
+            "Estrutura catálogo %s: chaves=%s actives_tipo=%s registros=%d formato=%s",
+            mode_name, list(section.keys())[:25],
+            type(actives).__name__, len(iterable), source_shape,
+        )
 
         added = 0
         for active_key, active in iterable:
@@ -118,8 +139,6 @@ def _open_assets(client, broker: str = "iqoption") -> tuple[list[str], dict[str,
                 rejected += 1
                 continue
 
-            # Em listas, enumerate() não representa o active_id. Prioriza o
-            # campo id do próprio ativo e usa a chave do catálogo como fallback.
             raw_id = active.get("id")
             if raw_id in (None, ""):
                 raw_id = active_key
@@ -136,6 +155,7 @@ def _open_assets(client, broker: str = "iqoption") -> tuple[list[str], dict[str,
             OP_code.ACTIVES[candidate] = active_id
             modes.setdefault(candidate, set()).add(mode_name)
             added += 1
+        logger.info("Catálogo %s processado: %d ativos válidos", mode_name, added)
         return added
 
     binary_count = collect_catalog(data, "binary")
