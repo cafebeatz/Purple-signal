@@ -1030,7 +1030,7 @@ async def _auto_trade(
     *,
     manual_confirmation: bool = False,
 ) -> bool:
-    """Serializa envios por usuário para garantir uma única ordem simultânea."""
+    """Serializa envios por usuário: uma ordem por vez até a liquidação confirmada."""
     lock_key = (user_id, session.broker, session.account_type, bool(session.simulated))
     lock = _ORDER_LOCKS.setdefault(lock_key, asyncio.Lock())
     async with lock:
@@ -1066,8 +1066,8 @@ async def _auto_trade_locked(
         return False
 
     # Uma única ordem automática/manual pode permanecer aberta por usuário.
-    # Sinais apenas aguardando confirmação não bloqueiam; ordem em execução ou
-    # enviada só libera a próxima entrada depois da liquidação confirmada.
+    # A próxima entrada só é liberada após a liquidação confirmada da anterior;
+    # o lock também serializa tentativas simultâneas deste mesmo ciclo.
     active_order = await db.signals.find_one(
         {
             "user_id": user_id,
@@ -1295,6 +1295,19 @@ async def _process_delayed_entries(user_id: str, state: dict, session: BrokerSes
 
     for doc in waiting:
         if not state.get("auto_trade") or state.get("paused") or not session.connected:
+            continue
+
+        # Aguarda o encerramento da vela que originou o sinal. Isso é apenas
+        # uma espera temporal: não refaz a análise nem pede uma segunda confirmação.
+        try:
+            candle_close_at = parse_iso(doc.get("candle_close_at"))
+        except (TypeError, ValueError):
+            logger.warning(
+                "Envio cancelado: horário de fechamento da vela inválido signal=%s asset=%s",
+                doc.get("id"), doc.get("asset"),
+            )
+            continue
+        if utc_now() < candle_close_at:
             continue
 
         indicators = doc.get("indicators") or {}
