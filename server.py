@@ -1294,7 +1294,7 @@ async def _process_delayed_entries(user_id: str, state: dict, session: BrokerSes
             or state.get("candles", {}).get(asset)
             or []
         )
-        if len(candles) < 50:
+        if len(candles) < 100:
             continue
 
         review = doc.get("entry_review") or {}
@@ -1483,7 +1483,12 @@ async def _prepare_manual_entries(user_id: str, state: dict, session: BrokerSess
             or state.get("candles", {}).get(asset)
             or []
         )
-        if len(candles) < 50:
+        if len(candles) < 100:
+            current = doc.get("entry_preparation") or {}
+            await db.signals.update_one(
+                {"id": doc["id"], "user_id": user_id, "result": "PENDENTE", "approval_status": "AGUARDANDO_CONFIRMACAO"},
+                {"$set": {"entry_preparation": {**current, "status": "AGUARDANDO_DADOS", "prepared_at": None, "last_checked_at": iso_now(), "reason": f"Aguardando 100 candles válidos para KDJ 21, RSI 14 e EMA 100 (recebidos: {len(candles)})."}}},
+            )
             continue
 
         analysis = _analyze_with_confirmed_momentum_reversal(candles)
@@ -1496,34 +1501,45 @@ async def _prepare_manual_entries(user_id: str, state: dict, session: BrokerSess
         expected_direction = str(doc.get("direction") or "NEUTRO").upper()
 
         await _refresh_risk_state(user_id)
-        ready = (
-            session.connected
-            and not state.get("paused")
-            and asset in session.assets
-            and not state.get("risk_halted")
-            and bool(analysis.get("ready"))
-            and direction == expected_direction
-            and direction in {"CALL", "PUT"}
-            and final_passed
-            and _entry_status_approved(final_status)
-            and float(analysis.get("confidence") or 0) >= float(state.get("min_confidence") or 0)
+        option_type = str(doc.get("option_type") or "binary").lower()
+        mode_ready = option_type in _m1_operable_modes(session, asset)
+        confidence_value = float(analysis.get("confidence") or 0)
+        confidence_ready = confidence_value >= float(state.get("min_confidence") or 0)
+        direction_ready = direction == expected_direction and direction in {"CALL", "PUT"}
+        technical_ready = (
+            bool(analysis.get("ready")) and direction_ready and final_passed
+            and _entry_status_approved(final_status) and confidence_ready
         )
-
+        ready = (
+            session.connected and not state.get("paused") and asset in session.assets
+            and mode_ready and not state.get("risk_halted") and technical_ready
+        )
         current = doc.get("entry_preparation") or {}
-        status = "PREPARADA" if ready else "AGUARDANDO_CONFIRMACAO_TECNICA"
-        if current.get("status") == "PREPARADA":
-            continue
-
+        status = (
+            "PREPARADA" if ready else
+            "BLOQUEADA_MODALIDADE_M1" if not mode_ready else
+            "AGUARDANDO_CONFIRMACAO_TECNICA"
+        )
+        reason = (
+            "Pré-validação concluída; aguardando autorização do operador."
+            if ready else
+            f"Modalidade {option_type.upper()} não está habilitada para execução M1 neste ativo/corretora."
+            if not mode_ready else
+            "Corretora desconectada." if not session.connected else
+            "Scanner pausado." if state.get("paused") else
+            "Proteção diária ativada: " + str(state.get("risk_reason") or "limite atingido")
+            if state.get("risk_halted") else
+            f"Confiança {confidence_value:.0f}% abaixo do mínimo configurado ({state.get('min_confidence')}%)."
+            if not confidence_ready else
+            "A direção ou a confirmação técnica mudou; aguardando nova leitura."
+        )
         preparation = {
-            "status": status,
-            "seconds_before_close": 0,
+            "status": status, "seconds_before_close": 0,
             "prepared_at": iso_now() if ready else None,
-            "last_checked_at": iso_now(),
-            "reason": (
-                "Pré-validação concluída; aguardando autorização do operador."
-                if ready else
-                "Aguardando confirmação técnica, conexão, ativo ou liberação de risco."
-            ),
+            "last_checked_at": iso_now(), "reason": reason,
+            "confidence": confidence_value,
+            "required_confidence": float(state.get("min_confidence") or 0),
+            "final_confirmation": final_status, "direction": direction,
         }
         await db.signals.update_one(
             {
@@ -3491,6 +3507,9 @@ async def scan_select_ranked_signal(payload: ScanRankSelectionIn, user=Depends(g
     confidence = float(candidate.get("confidence") or 0)
     if not bool(candidate.get("signal_ready")) or direction not in {"CALL", "PUT"}:
         raise HTTPException(status_code=409, detail="Este ativo ainda não possui um candidato direcional. Aguarde uma leitura CALL/PUT no ranking.")
+    if not bool(candidate.get("execution_available")) or option_type not in _m1_operable_modes(session, asset):
+        reason = str(candidate.get("execution_block_reason") or "Modalidade não confirmada para execução M1.")
+        raise HTTPException(status_code=409, detail=f"{asset}: {reason}")
     # A seleção semiautomática pode abrir a janela com um candidato em formação.
     # A ordem continua bloqueada até a pré-validação e a confirmação final com confiança mínima.
     if asset not in session.assets or option_type not in session.asset_modes.get(asset, ["binary"]):
@@ -3854,17 +3873,20 @@ async def confirm_signal(signal_id: str, user=Depends(get_current_user)):
         raise HTTPException(status_code=409, detail="Sinal não está mais aguardando confirmação ou já foi processado.")
     preparation = pending_doc.get("entry_preparation") or {}
     if preparation.get("status") != "PREPARADA":
-        raise HTTPException(status_code=409, detail="Sinal identificado. A ordem ainda está sendo preparada na janela de 20 segundos antes do fechamento da vela.")
+        raise HTTPException(status_code=409, detail=str(preparation.get("reason") or "A preparação técnica ainda não foi concluída."))
+    asset = pending_doc.get("asset")
+    option_type = str(pending_doc.get("option_type") or "binary").lower()
+    if option_type not in _m1_operable_modes(session, asset):
+        raise HTTPException(status_code=409, detail=f"{asset}: modalidade {option_type.upper()} não está liberada para execução M1 pela corretora.")
     # A pré-validação ocorre em T-20s; antes do envio, confirma novamente o
     # candle mais recente para não encaminhar uma direção que já perdeu força.
-    asset = pending_doc.get("asset")
     live_candles = (
         state.get("live_candles", {}).get(asset)
         or state.get("candles", {}).get(asset)
         or []
     )
-    if len(live_candles) < 50:
-        raise HTTPException(status_code=409, detail="Aguardando atualização dos candles para validar a entrada.")
+    if len(live_candles) < 100:
+        raise HTTPException(status_code=409, detail=f"Aguardando 100 candles válidos para revalidar a entrada (recebidos: {len(live_candles)}).")
     fresh_analysis = _analyze_with_confirmed_momentum_reversal(live_candles)
     manual_indicators = fresh_analysis.get("indicators") or {}
     manual_status = str(manual_indicators.get("final_entry_confirmation", "NO_CANDIDATE")).upper()
