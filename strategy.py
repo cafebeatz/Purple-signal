@@ -3693,3 +3693,221 @@ def analyze_candles(candles: list[dict]) -> dict:
         "confidence": confidence, "price": price, "reason": reason,
         "indicators": indicators,
     }
+
+
+# ---------------------------------------------------------------------------
+# Estratégia ativa PURPLE ANALYST: tendência/volatilidade + Bollinger/RSI/KDJ
+# Este bloco sobrescreve a implementação legada acima para manter um único
+# gatilho efetivo usado pelo scanner, automático e semiautomático.
+# ---------------------------------------------------------------------------
+def analyze_candles(candles: list[dict]) -> dict:
+    """Detecta exaustão na Bollinger, cruzamento do J e confirma na vela M1 seguinte."""
+    neutral = {
+        "ready": False, "direction": "NEUTRO", "candidate_direction": "NEUTRO",
+        "confidence": 0, "price": 0.0, "reason": "HISTORICO_INSUFICIENTE",
+        "indicators": {},
+    }
+    if not isinstance(candles, (list, tuple)) or len(candles) < 55:
+        neutral["reason"] = "HISTORICO_INSUFICIENTE_55_CANDLES"
+        return neutral
+
+    df = pd.DataFrame(candles).copy()
+    for col in ("open", "high", "low", "close"):
+        if col not in df:
+            neutral["reason"] = f"CAMPO_AUSENTE_{col.upper()}"
+            return neutral
+        df[col] = pd.to_numeric(df[col], errors="coerce")
+    if "volume" not in df:
+        df["volume"] = 0.0
+    df["volume"] = pd.to_numeric(df["volume"], errors="coerce").fillna(0.0).clip(lower=0.0)
+    df = df.dropna(subset=["open", "high", "low", "close"]).reset_index(drop=True)
+    valid = (
+        (df.high >= df[["open", "close", "low"]].max(axis=1))
+        & (df.low <= df[["open", "close", "high"]].min(axis=1))
+        & (df.high > df.low)
+    )
+    df = df.loc[valid].reset_index(drop=True)
+    if len(df) < 55:
+        neutral["reason"] = "HISTORICO_VALIDO_INSUFICIENTE_55_CANDLES"
+        return neutral
+
+    close, high, low = df.close, df.high, df.low
+    i, setup_i, prior_i = len(df) - 1, len(df) - 2, len(df) - 3
+    mid = close.rolling(20, min_periods=20).mean()
+    deviation = close.rolling(20, min_periods=20).std(ddof=0)
+    upper, lower = mid + 2.0 * deviation, mid - 2.0 * deviation
+    rsi_series = rsi(close, 14)
+    k, d, j = kdj_custom(high, low, close, period=9, d_period=3)
+    atr_series = wilder_atr(high, low, close, 14)
+    adx_series, _, _, _ = _adx(high, low, close, 14)
+    ema20 = close.ewm(span=20, adjust=False, min_periods=20).mean()
+
+    price = float(close.iloc[i])
+    atr_value = float(atr_series.iloc[i]) if pd.notna(atr_series.iloc[i]) else 0.0
+    atr_reference = atr_series.tail(50).dropna()
+    atr_median = float(atr_reference.median()) if len(atr_reference) else 0.0
+    atr_ratio = atr_value / atr_median if atr_median > 0 else 0.0
+    adx_value = float(adx_series.iloc[i]) if pd.notna(adx_series.iloc[i]) else 0.0
+
+    ema20_now = float(ema20.iloc[i])
+    ema20_back = float(ema20.iloc[max(0, i - 4)])
+    slope = (ema20_now - ema20_back) / max(atr_value, 1e-12)
+    trend_direction = (
+        "CALL" if price > ema20_now and slope > 0.015 else
+        "PUT" if price < ema20_now and slope < -0.015 else
+        "NEUTRO"
+    )
+    trend_qualified = trend_direction in {"CALL", "PUT"} and adx_value >= 12
+    volatility_qualified = atr_ratio >= 0.35 and atr_ratio <= 3.0
+    market_qualified = trend_qualified and volatility_qualified
+
+    rsi_setup = float(rsi_series.iloc[setup_i])
+    rsi_now = float(rsi_series.iloc[i])
+    j_before, k_before = float(j.iloc[prior_i]), float(k.iloc[prior_i])
+    j_setup, k_setup, d_setup = (
+        float(j.iloc[setup_i]), float(k.iloc[setup_i]), float(d.iloc[setup_i])
+    )
+    j_cross_up = j_before <= k_before and j_setup > k_setup and j_setup > j_before
+    j_cross_down = j_before >= k_before and j_setup < k_setup and j_setup < j_before
+
+    lower_touch = (
+        float(low.iloc[setup_i]) <= float(lower.iloc[setup_i])
+        or float(close.iloc[setup_i]) <= float(lower.iloc[setup_i])
+    )
+    upper_touch = (
+        float(high.iloc[setup_i]) >= float(upper.iloc[setup_i])
+        or float(close.iloc[setup_i]) >= float(upper.iloc[setup_i])
+    )
+    call_setup = lower_touch and rsi_setup <= 40 and j_cross_up and j_setup <= 45
+    put_setup = upper_touch and rsi_setup >= 60 and j_cross_down and j_setup >= 55
+
+    setup_direction = (
+        "CALL" if call_setup and not put_setup else
+        "PUT" if put_setup and not call_setup else
+        "NEUTRO"
+    )
+    candle_open = float(df.open.iloc[i])
+    candle_close = float(df.close.iloc[i])
+    candle_high = float(df.high.iloc[i])
+    candle_low = float(df.low.iloc[i])
+    candle_range = max(candle_high - candle_low, 1e-12)
+    candle_body_ratio = abs(candle_close - candle_open) / candle_range
+    candle_range_atr = candle_range / atr_value if atr_value > 0 else 0.0
+    previous_close = float(close.iloc[setup_i])
+
+    bullish_candle = (
+        candle_close > candle_open
+        and candle_close > previous_close
+        and candle_body_ratio >= 0.20
+        and candle_range_atr >= 0.25
+    )
+    bearish_candle = (
+        candle_close < candle_open
+        and candle_close < previous_close
+        and candle_body_ratio >= 0.20
+        and candle_range_atr >= 0.25
+    )
+    candle_force_direction = (
+        "CALL" if bullish_candle else "PUT" if bearish_candle else "NEUTRO"
+    )
+
+    confirmed = bool(
+        market_qualified
+        and setup_direction in {"CALL", "PUT"}
+        and candle_force_direction == setup_direction
+    )
+    direction = setup_direction if confirmed else "NEUTRO"
+    candidate_direction = setup_direction if market_qualified else "NEUTRO"
+
+    reasons = []
+    if not trend_qualified:
+        reasons.append("TENDENCIA_INDEFINIDA_O_ADX_ABAIXO_DE_12")
+    if not volatility_qualified:
+        reasons.append("VOLATILIDADE_FORA_DA_FAIXA")
+    if setup_direction == "NEUTRO":
+        if not (lower_touch or upper_touch):
+            reasons.append("BOLLINGER_SEM_TOQUE_DE_EXAUSTAO")
+        elif not (rsi_setup <= 40 or rsi_setup >= 60):
+            reasons.append("RSI_FORA_DA_ZONA_DE_EXAUSTAO")
+        elif not (j_cross_up or j_cross_down):
+            reasons.append("KDJ_J_SEM_CRUZAMENTO")
+        else:
+            reasons.append("CONFLUENCIA_DIRECIONAL_AMBIGUA")
+    elif not confirmed:
+        reasons.append("AGUARDANDO_CONFIRMACAO_DA_VELA_M1_SEGUINTE")
+    if confirmed:
+        reasons = []
+
+    confidence = 0
+    if candidate_direction in {"CALL", "PUT"}:
+        confidence = 62
+        confidence += min(12, max(0, int((adx_value - 12) * 0.8)))
+        confidence += min(10, int(candle_body_ratio * 10))
+        confidence += 6 if confirmed else 0
+        confidence = min(94, confidence)
+
+    indicators = {
+        "strategy_version": "PURPLE_ANALYST_BOLLINGER_RSI_KDJ_M1_V1",
+        "bollinger_period": 20, "bollinger_deviation": 2.0,
+        "bollinger_middle": round(float(mid.iloc[setup_i]), 8),
+        "bollinger_upper": round(float(upper.iloc[setup_i]), 8),
+        "bollinger_lower": round(float(lower.iloc[setup_i]), 8),
+        "bollinger_lower_touch": bool(lower_touch),
+        "bollinger_upper_touch": bool(upper_touch),
+        "rsi": round(rsi_now, 2), "rsi_setup": round(rsi_setup, 2),
+        "rsi_period": 14, "rsi_oversold_zone": 40, "rsi_overbought_zone": 60,
+        "rsi_oversold_active": bool(rsi_setup <= 40),
+        "rsi_overbought_active": bool(rsi_setup >= 60),
+        "kdj_k": round(float(k.iloc[i]), 2),
+        "kdj_d": round(float(d.iloc[i]), 2),
+        "kdj_j": round(float(j.iloc[i]), 2),
+        "kdj_j_setup": round(j_setup, 2),
+        "kdj_j_cross_up": bool(j_cross_up),
+        "kdj_j_cross_down": bool(j_cross_down),
+        "kdj_j_direction": "UP" if j_setup > j_before else "DOWN" if j_setup < j_before else "FLAT",
+        "trend_direction": trend_direction,
+        "trend_strength": "FORTE" if adx_value >= 25 else "MODERADA" if adx_value >= 18 else "FRACA",
+        "trend_qualified": bool(trend_qualified),
+        "adx": round(adx_value, 2),
+        "atr_value": round(atr_value, 8),
+        "atr_median_50": round(atr_median, 8),
+        "atr_relative_ratio": round(atr_ratio, 3),
+        "volatility_qualified": bool(volatility_qualified),
+        "market_qualified": bool(market_qualified),
+        "candle_force_direction": candle_force_direction,
+        "candle_body_ratio": round(candle_body_ratio, 3),
+        "candle_range_atr": round(candle_range_atr, 3),
+        "setup_candle_ts": int(df.iloc[setup_i].get("ts", 0) or 0),
+        "confirmation_candle_ts": int(df.iloc[i].get("ts", 0) or 0),
+        "confirmation_wait_candles": 1,
+        "entry_filter_passed": bool(confirmed),
+        "final_entry_confirmation": "APPROVED" if confirmed else "WAIT",
+        "final_entry_confirmation_passed": bool(confirmed),
+        "final_entry_confirmation_reason": (
+            "CRUZAMENTO_KDJ_E_VELA_M1_SEGUINTE_CONFIRMARAM"
+            if confirmed else ";".join(reasons) or "AGUARDANDO_CONDICOES"
+        ),
+        "entry_filter_reasons": reasons,
+        "entry_confirmation_status": "CONFIRMED" if confirmed else "WAITING_TECHNICAL",
+        "candidate_direction": candidate_direction,
+        "candidate_stage": (
+            "ENTRADA_CONFIRMADA" if confirmed else
+            "AGUARDANDO_VELA_M1" if candidate_direction in {"CALL", "PUT"} else
+            "SEM_GATILHO"
+        ),
+        "signal_mode": "BOLLINGER_MEAN_REVERSION" if candidate_direction in {"CALL", "PUT"} else "NONE",
+        "rsi_kdj_j_cross_priority": bool(j_cross_up or j_cross_down),
+        "rsi_kdj_trigger_authorized": bool(call_setup or put_setup),
+        "rsi_kdj_call_trigger": bool(call_setup),
+        "rsi_kdj_put_trigger": bool(put_setup),
+    }
+    return {
+        "ready": True,
+        "direction": direction,
+        "candidate_direction": candidate_direction,
+        "confidence": confidence if confirmed else max(0, confidence - 8),
+        "price": price,
+        "reason": ";".join(reasons) if reasons else "ENTRADA_CONFIRMADA",
+        "entry_confirmed": bool(confirmed),
+        "indicators": indicators,
+    }
