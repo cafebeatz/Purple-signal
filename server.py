@@ -1693,6 +1693,7 @@ async def _process_semiauto_gale(user_id: str, state: dict, session: BrokerSessi
         "gale_level": 1,
         "trade_amount": _next_progression_amount(state),
         "approval_status": "EXECUTANDO",
+        "execution_started_at": iso_now(),
         "entry_review": {
             "status": "GALE_REVALIDADO_AUTOMATICAMENTE",
             "final_direction": direction,
@@ -1774,7 +1775,6 @@ async def _settle_pending(user_id: str, session: BrokerSession) -> None:
                     "$or": [
                         {"execution_started_at": {"$lte": stale_execution_cutoff}},
                         {"approved_at": {"$lte": stale_execution_cutoff}},
-                        {"ts": {"$lte": stale_execution_cutoff}},
                     ],
                 },
             ],
