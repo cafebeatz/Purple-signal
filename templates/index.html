@@ -1621,9 +1621,23 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
       }
       await Promise.all([refreshHistory(),refreshScan()]);
     }catch(err){
-      $('signal-approval-message').textContent=err.message;
-      toast(err.message);
-      await refreshHistory();
+      // A conexão do navegador pode cair depois que o servidor/corretora aceitou
+      // a ordem. Reconcilia o histórico antes de permitir qualquer novo clique.
+      const message=String(err?.message||err);
+      await Promise.allSettled([refreshHistory(),refreshScan()]);
+      const current=historyItems.find(item=>String(item.id||'')===String(id));
+      const trade=current?.trade||{};
+      const approval=String(current?.approval_status||'').toUpperCase();
+      if(trade.order_id||['CONFIRMADO','AUTOMATICO_ENVIADO'].includes(approval)){
+        closeApprovalModal();
+        toast('A corretora confirmou a ordem. O painel foi atualizado.');
+      }else if(approval==='ENVIO_INDETERMINADO'||String(trade.status||'').toUpperCase()==='ENVIO_INDETERMINADO'){
+        closeApprovalModal();
+        toast('Envio sem confirmação. Confira o histórico da corretora antes de tentar novamente.');
+      }else{
+        $('signal-approval-message').textContent=message;
+        toast(message);
+      }
     }finally{
       approvalActionBusy=false;
       buttons.forEach(key=>$(key).disabled=key==='signal-approval-confirm'&&!approvalPrepared);
