@@ -148,8 +148,23 @@ def _asset_match_key(asset: object) -> str:
 
 
 def _candles(client, asset: str, tf: int, count: int):
-    raw = client.get_candles(asset, tf, count, time.time())
+    """Consulta candles com uma repetição curta para resposta vazia transitória."""
+    raw = None
+    for attempt in range(2):
+        raw = client.get_candles(asset, tf, count, time.time())
+        if raw:
+            break
+        if attempt == 0:
+            logger.warning(
+                "Candles vazios na primeira consulta; repetindo uma vez ativo=%s tf=%ss",
+                asset, tf,
+            )
+            time.sleep(0.35)
     if not raw:
+        logger.warning(
+            "Candles continuam vazios após repetição ativo=%s tf=%ss solicitado=%d",
+            asset, tf, count,
+        )
         return None
     candles = [{"ts": int(c["from"]), "open": float(c["open"]), "high": float(c["max"]),
                 "low": float(c["min"]), "close": float(c["close"]), "volume": float(c.get("volume") or 0)}
