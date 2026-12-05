@@ -2209,6 +2209,15 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         j_previous >= max(k_previous, d_previous)
         and j_now < min(k_now, d_now)
     )
+    # Setup de compra de sobrevenda: K cruza D para cima com ambas abaixo de 20,
+    # RSI cruza 30 para cima e o candle precisa demonstrar força compradora.
+    kdj_kd_cross_up_oversold = bool(
+        k_previous <= d_previous and k_now > d_now
+        and k_now < 20.0 and d_now < 20.0
+    )
+    rsi_cross_up_30 = bool(
+        rsi_previous <= 30.0 and rsi_value > 30.0 and rsi_rising
+    )
     fast_stoch_val, slow_stoch_val = float(fast_stoch.iloc[i]), float(
         slow_stoch.iloc[i]
     )
@@ -2460,6 +2469,18 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     )
     bearish_reversal_candle = last_close < last_open and (
         upper_wick / candle_range >= 0.25 or last_close < previous_price
+    )
+    buy_price_strength_confirmed = bool(
+        last_close > last_open
+        and (
+            (last_close - last_open) / candle_range >= 0.45
+            or (last_close > previous_price and lower_wick / candle_range >= 0.25)
+        )
+    )
+    oversold_buy_setup = bool(
+        kdj_kd_cross_up_oversold
+        and rsi_cross_up_30
+        and buy_price_strength_confirmed
     )
 
     # Três leituras complementares: reversão antecipada RSI/KDJ, pullback
@@ -2793,7 +2814,13 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         bearish_reversal_confirmed_after_bull_ema
         or bullish_reversal_confirmed_after_bear_ema
     )
-    if rsi_kdj_bullish_alignment:
+    if oversold_buy_setup:
+        direction = "CALL"
+        signal_mode = "OVERSOLD_KDJ_RSI30_PRICE_STRENGTH"
+        mean_reversion_direction = "CALL"
+        mean_reversion_confirmations = 3
+        confirm_count = 4
+    elif rsi_kdj_bullish_alignment:
         direction = "CALL"
         signal_mode = "RSI_KDJ_J_CROSS"
         confirm_count = 2
@@ -3097,7 +3124,16 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
             )
 
     if sell_exhaustion_active or prior_sell_exhaustion:
-        if sell_exhaustion_exit:
+        if oversold_buy_setup:
+            # O setup completo de sobrevenda substitui o bloqueio genérico
+            # de exaustão: cruzamento K/D + RSI acima de 30 + força do preço.
+            direction = "CALL"
+            signal_mode = "OVERSOLD_KDJ_RSI30_PRICE_STRENGTH"
+            mean_reversion_direction = "CALL"
+            mean_reversion_confirmations = 3
+            confirm_count = 4
+            entry_context_warnings.append("COMPRA_SOBREVENDA_CONFIRMADA_KDJ_RSI30_PRECO")
+        elif sell_exhaustion_exit:
             direction = "CALL"
             signal_mode = "EXHAUSTION_EXIT"
             mean_reversion_direction = "CALL"
@@ -3356,6 +3392,10 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         "kdj_j_cross_up_k_and_d": bool(j_crosses_up_kd),
         "kdj_j_cross_down_k_and_d": bool(j_crosses_down_kd),
         "kdj_j_cross_entry_call": bool(normal_kdj_call),
+        "kdj_kd_cross_up_oversold": bool(kdj_kd_cross_up_oversold),
+        "rsi_cross_up_30": bool(rsi_cross_up_30),
+        "buy_price_strength_confirmed": bool(buy_price_strength_confirmed),
+        "oversold_buy_setup": bool(oversold_buy_setup),
         "kdj_j_cross_entry_put": bool(normal_kdj_put),
         "rsi_extreme_call_trigger": bool(rsi_extreme_call_trigger),
         "rsi_extreme_put_trigger": bool(rsi_extreme_put_trigger),
@@ -3652,7 +3692,7 @@ def _consolidated_kdj_rsi_ema_setup(candles: list[dict]) -> dict:
 def analyze_candles(candles: list[dict]) -> dict:
     """
     Estratégia ativa conforme cabeçalho:
-    KDJ 21 (J rápido e extremos 104-134/2) + RSI 14 (77/23),
+    KDJ 9-3-3 + RSI ativo e filtros integrados de fluxo/estrutura,
     com médias, fluxo, estrutura e brain_score como confirmações.
     """
     # A implementação completa e consolidada já calcula direção, filtros,
