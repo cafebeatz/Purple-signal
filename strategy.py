@@ -1,6 +1,6 @@
 """Purple Signal — estratégia consolidada v5 (Modificada).
 
-Base: KDJ(3,9,3) e RSI 9; zonas extremas do J acionam busca de reversão sem bloqueio por exaustão. """
+Base: KDJ 9-3-3 e RSI 14; zonas extremas do J acionam busca de reversão sem bloqueio por exaustão. """
 from __future__ import annotations
 
 from typing import Literal
@@ -2155,7 +2155,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         close, fast=12, slow=26, signal=9
     )
 
-    rsi14 = rsi(close, 9)
+    rsi14 = rsi(close, 14)
     cog_series = center_of_gravity(close, period=10)
     k, d, j = kdj_custom(high, low, close, period=9)
     fast_stoch, slow_stoch = dual_stochastic(df, fast_p=5, slow_p=21)
@@ -2821,14 +2821,6 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         mean_reversion_direction = "CALL"
         mean_reversion_confirmations = 3
         confirm_count = 4
-    elif rsi_kdj_bullish_alignment:
-        direction = "CALL"
-        signal_mode = "RSI_KDJ_J_CROSS"
-        confirm_count = 2
-    elif rsi_kdj_bearish_alignment:
-        direction = "PUT"
-        signal_mode = "RSI_KDJ_J_CROSS"
-        confirm_count = 2
     elif rsi_extreme_call_trigger or rsi_extreme_put_trigger:
         direction = "CALL" if rsi_extreme_call_trigger else "PUT"
         signal_mode = "RSI_EXTREME_KDJ_FAST_MA_REVERSAL"
@@ -3428,7 +3420,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
             "UP" if rsi_near_oversold_rising else
             "DOWN" if rsi_near_oversold_falling else "FLAT"
         ),
-        "rsi_period": 9,
+        "rsi_period": 14,
         "rsi_overbought": 77,
         "rsi_oversold": 23,
         "rsi_direction": "UP" if rsi_rising else "DOWN" if rsi_falling else "FLAT",
