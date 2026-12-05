@@ -2034,6 +2034,41 @@ async def _scan_loop(user_id: str) -> None:
 
             ranking_results = []
             signal_results = []
+            # Publica todos os ativos confirmados desde o início da rodada.
+            # Cada placeholder é substituído pelo resultado real quando seu lote termina;
+            # assim a interface nunca parece limitada ao primeiro lote de dez.
+            for queued_asset in assets:
+                confirmed_modes = _m1_confirmed_modes(session, queued_asset)
+                executable_modes = set(_m1_operable_modes(session, queued_asset))
+                for queued_mode in confirmed_modes:
+                    ranking_results.append({
+                        "asset": queued_asset,
+                        "timeframe": tf,
+                        "market_type": market_type_for_asset(queued_asset),
+                        "market_label": (
+                            "Criptomoeda" if is_crypto_asset(queued_asset)
+                            else ("OTC" if market_type_for_asset(queued_asset) == "otc" else "Mercado Aberto")
+                        ),
+                        "candle_ts": 0,
+                        "candle_close_at": 0,
+                        "signal_ready": False,
+                        "entry_confirmed": False,
+                        "execution_available": queued_mode in executable_modes,
+                        "candidate_stage": "AGUARDANDO_LEITURA",
+                        "status": "NA_FILA",
+                        "direction": "NEUTRO",
+                        "candidate_direction": "NEUTRO",
+                        "confidence": 0,
+                        "ready": False,
+                        "reason": "Ativo confirmado pela corretora; aguardando leitura do lote.",
+                        "option_type": queued_mode,
+                        "execution_block_reason": "" if queued_mode in executable_modes else
+                            "Ativo confirmado, mas sem modalidade compatível para execução M1.",
+                        "scanner_score": 0,
+                        "indicators": {},
+                    })
+            state["ranking"] = list(ranking_results)
+            state["scan_progress"] = dict(progress)
             candle_cache = state.setdefault("candles", {})
             fetch_times = state.setdefault("candle_fetch_ts", {})
             brain_profile = await _load_quantum_brain_profile(user_id)
@@ -2076,6 +2111,16 @@ async def _scan_loop(user_id: str) -> None:
                 fetched_at = utc_now().timestamp()
                 progress["fetched"] += len(batch)
                 batch_signal_results = []
+                # Remove somente os placeholders do lote atual; os demais ativos
+                # continuam visíveis enquanto aguardam sua vez.
+                batch_assets = set(batch)
+                ranking_results = [
+                    item for item in ranking_results
+                    if not (
+                        item.get("asset") in batch_assets
+                        and item.get("candidate_stage") == "AGUARDANDO_LEITURA"
+                    )
+                ]
 
                 for asset in batch:
                     incoming = batch_data.get(asset) or []
@@ -2180,6 +2225,9 @@ async def _scan_loop(user_id: str) -> None:
                                     "execution_available": executable,
                                     "execution_block_reason": "" if executable else "Ativo analisado, mas sem modalidade compatível para execução M1.",
                                 })
+                            progress["analyzed"] += 1
+                            progress["remaining"] = max(0, progress["total"] - progress["analyzed"])
+                            state["scan_progress"] = dict(progress)
                             continue
                         scan_quality, analysis = evaluations[asset]
                         # Uma única avaliação integrada aplica os critérios do scanner
