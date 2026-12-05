@@ -30,13 +30,15 @@ def test_strategy_smoke_with_valid_ohlcv():
     assert result["direction"] in {"CALL", "PUT", "NEUTRO"}
     assert isinstance(result["confidence"], int)
     indicators = result["indicators"]
-    assert indicators["ema_confirmation_role"] == "TREND_CONFIRMATION_ONLY_NOT_TRIGGER"
+    assert indicators["strategy_version"].endswith("ENTRY_FLOW_FIX")
+    assert indicators["bollinger_period"] == 20
+    assert indicators["bollinger_deviation"] == 2.0
+    assert indicators["ema9"] is not None
     assert indicators["ema20"] is not None
-    assert indicators["ema50"] is not None
-    assert indicators["ema_trend_periods"] == [9, 20, 50]
-    assert indicators["ema100"] is not None  # compatibilidade legada
-    assert indicators["strategy_modules_mode"] == "ADVISORY_DIAGNOSTICS_ONLY"
-    assert "price_action_primary_gate" in indicators
+    assert indicators["kdj_period"] == 9
+    assert indicators["rsi_period"] == 14
+    assert indicators["entry_requires_volume_confirmation"] is True
+    assert indicators["institutional_volume_claim_verified"] is False
 
 
 def test_strategy_rejects_history_below_50_closed_candles():
