@@ -1,6 +1,8 @@
 import math
 
-from strategy import analyze_candles
+import pandas as pd
+
+from strategy import analyze_candles, rsi
 
 
 def sample_candles(count: int = 120) -> list[dict]:
@@ -76,3 +78,11 @@ def test_invalid_ohlc_rows_are_not_used_as_valid_history():
     assert result["ready"] is False
     assert result["direction"] == "NEUTRO"
     assert result["reason"] == "HISTORICO_VALIDO_INSUFICIENTE_55_CANDLES"
+
+
+
+def test_rsi_handles_one_directional_series_extremes():
+    rising = pd.Series([float(value) for value in range(1, 40)])
+    falling = pd.Series([float(value) for value in range(40, 1, -1)])
+    assert float(rsi(rising, 14).iloc[-1]) == 100.0
+    assert float(rsi(falling, 14).iloc[-1]) == 0.0
