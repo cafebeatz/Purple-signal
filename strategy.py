@@ -3302,19 +3302,78 @@ def _consolidated_kdj_rsi_ema_setup(candles: list[dict]) -> dict:
     kdj_cross_down = k_prev >= d_prev and k_now < d_now
     rsi_up, rsi_down = rsi_now > rsi_prev, rsi_now < rsi_prev
 
+    # Evita consolidação: EMAs quase sem inclinação, muito próximas ou
+    # cruzando repetidamente. A inclinação é normalizada pelo ATR.
+    atr_series = (df.high - df.low).rolling(14, min_periods=14).mean()
+    atr_now = float(atr_series.iloc[i]) if pd.notna(atr_series.iloc[i]) else 0.0
+    slope_lookback = 5
+    ema20_slope = (
+        (float(ema20.iloc[i]) - float(ema20.iloc[i - slope_lookback])) / slope_lookback
+        if i >= slope_lookback else 0.0
+    )
+    ema50_slope = (
+        (float(ema50.iloc[i]) - float(ema50.iloc[i - slope_lookback])) / slope_lookback
+        if i >= slope_lookback else 0.0
+    )
+    ema20_slope_atr = abs(ema20_slope) / atr_now if atr_now > 0 else 0.0
+    ema50_slope_atr = abs(ema50_slope) / atr_now if atr_now > 0 else 0.0
+    emas_horizontal = (
+        atr_now > 0 and ema20_slope_atr < 0.02 and ema50_slope_atr < 0.02
+    )
+    ema_gap_atr = abs(ema20_now - ema50_now) / atr_now if atr_now > 0 else float("inf")
+    recent_spread = (ema20.iloc[max(1, i - 5):i + 1] - ema50.iloc[max(1, i - 5):i + 1])
+    recent_crosses = int((recent_spread.shift(1) * recent_spread < 0).sum())
+    emas_intertwined = (
+        atr_now > 0 and ema_gap_atr <= 0.10
+    ) or recent_crosses >= 2
+    consolidation = bool(emas_horizontal or emas_intertwined)
+
+    # Pavio superior longo rejeita continuação compradora; pavio inferior
+    # longo rejeita continuação vendedora.
+    candle_open = float(df.open.iloc[i])
+    candle_high = float(df.high.iloc[i])
+    candle_low = float(df.low.iloc[i])
+    candle_close = float(df.close.iloc[i])
+    upper_wick_ratio = (
+        (candle_high - max(candle_open, candle_close)) / candle_range
+        if candle_range > 0 else 0.0
+    )
+    lower_wick_ratio = (
+        (min(candle_open, candle_close) - candle_low) / candle_range
+        if candle_range > 0 else 0.0
+    )
+    buy_rejection_wick = upper_wick_ratio >= 0.25 and upper_wick_ratio > body_ratio
+    sell_rejection_wick = lower_wick_ratio >= 0.25 and lower_wick_ratio > body_ratio
+    buy_rsi_exhausted = rsi_now > 75
+    sell_rsi_exhausted = rsi_now < 25
+
     buy = (
-        price > ema20_now and price > ema50_now and ema20_now > ema50_now
+        not consolidation
+        and not buy_rsi_exhausted and not buy_rejection_wick
+        and price > ema20_now and price > ema50_now and ema20_now > ema50_now
         and kdj_cross_up and rsi_up and bullish_candle
         and body_ratio >= 0.60 and volume_confirmed
     )
     sell = (
-        price < ema20_now and price < ema50_now and ema20_now < ema50_now
+        not consolidation
+        and not sell_rsi_exhausted and not sell_rejection_wick
+        and price < ema20_now and price < ema50_now and ema20_now < ema50_now
         and kdj_cross_down and rsi_down and bearish_candle
         and body_ratio >= 0.60 and volume_confirmed
     )
     direction = "CALL" if buy else "PUT" if sell else "NEUTRO"
 
     reasons = []
+    if consolidation:
+        reasons.append("CONSOLIDACAO_EMAS_HORIZONTAIS_OU_ENTRELaCADAS")
+    if buy_rsi_exhausted:
+        reasons.append("RSI7_ACIMA_75_EXAUSTAO_COMPRA")
+    if sell_rsi_exhausted:
+        reasons.append("RSI7_ABAIXO_25_EXAUSTAO_VENDA")
+    if buy_rejection_wick:
+        reasons.append("PAVIO_SUPERIOR_LONGO_REJEICAO_COMPRA")
+    if sell_rejection_wick:
+        reasons.append("PAVIO_INFERIOR_LONGO_REJEICAO_VENDA")
     if not (price > ema20_now and price > ema50_now and ema20_now > ema50_now):
         reasons.append("FILTRO_EMA20_50_COMPRA_NAO_ALINHADO")
     if not (price < ema20_now and price < ema50_now and ema20_now < ema50_now):
@@ -3349,6 +3408,18 @@ def _consolidated_kdj_rsi_ema_setup(candles: list[dict]) -> dict:
         "volume": current_volume,
         "volume_average_20": volume_average,
         "volume_confirmed": bool(volume_confirmed),
+        "ema20_slope_atr": round(ema20_slope_atr, 5),
+        "ema50_slope_atr": round(ema50_slope_atr, 5),
+        "ema_gap_atr": round(ema_gap_atr, 5) if np.isfinite(ema_gap_atr) else None,
+        "emas_horizontal": bool(emas_horizontal),
+        "emas_intertwined": bool(emas_intertwined),
+        "consolidation_detected": bool(consolidation),
+        "upper_wick_ratio": round(upper_wick_ratio, 4),
+        "lower_wick_ratio": round(lower_wick_ratio, 4),
+        "buy_rejection_wick": bool(buy_rejection_wick),
+        "sell_rejection_wick": bool(sell_rejection_wick),
+        "buy_rsi_exhausted": bool(buy_rsi_exhausted),
+        "sell_rsi_exhausted": bool(sell_rsi_exhausted),
         "buy_setup": bool(buy),
         "sell_setup": bool(sell),
         "reasons": reasons,
@@ -3386,6 +3457,20 @@ def analyze_candles(candles: list[dict]) -> dict:
         "volume_current": setup.get("volume", 0.0),
         "volume_average_20": setup.get("volume_average_20", 0.0),
         "volume_above_average": bool(setup.get("volume_confirmed", False)),
+        "ema20_slope_atr": setup.get("ema20_slope_atr", 0.0),
+        "ema50_slope_atr": setup.get("ema50_slope_atr", 0.0),
+        "ema_gap_atr": setup.get("ema_gap_atr"),
+        "emas_horizontal": bool(setup.get("emas_horizontal", False)),
+        "emas_intertwined": bool(setup.get("emas_intertwined", False)),
+        "consolidation_detected": bool(setup.get("consolidation_detected", False)),
+        "upper_wick_ratio": setup.get("upper_wick_ratio", 0.0),
+        "lower_wick_ratio": setup.get("lower_wick_ratio", 0.0),
+        "buy_rejection_wick": bool(setup.get("buy_rejection_wick", False)),
+        "sell_rejection_wick": bool(setup.get("sell_rejection_wick", False)),
+        "buy_rsi_exhausted": bool(setup.get("buy_rsi_exhausted", False)),
+        "sell_rsi_exhausted": bool(setup.get("sell_rsi_exhausted", False)),
+        "rsi_buy_max": 75,
+        "rsi_sell_min": 25,
         "buy_setup": bool(setup.get("buy_setup", False)),
         "sell_setup": bool(setup.get("sell_setup", False)),
         "entry_filter_reasons": list(setup.get("reasons", [])),
