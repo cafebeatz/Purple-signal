@@ -3911,3 +3911,94 @@ def analyze_candles(candles: list[dict]) -> dict:
         "entry_confirmed": bool(confirmed),
         "indicators": indicators,
     }
+
+# ---------------------------------------------------------------------------
+# Gatilho ativo: reversao extrema Bollinger + RSI + KDJ.
+# Medias, tendencia, ADX, volume e forca da vela sao apenas contexto, nunca bloqueios.
+# ---------------------------------------------------------------------------
+def analyze_candles(candles: list[dict]) -> dict:
+    version = 'PURPLE_ANALYST_BOLLINGER_RSI_KDJ_EXTREME_REVERSAL_V2'
+    neutral = {'ready': False, 'direction': 'NEUTRO', 'candidate_direction': 'NEUTRO', 'confidence': 0, 'price': 0.0, 'reason': 'HISTORICO_INSUFICIENTE_55_CANDLES', 'entry_confirmed': False, 'indicators': {}}
+    if not isinstance(candles, (list, tuple)) or len(candles) < 55:
+        return neutral
+    df = pd.DataFrame(candles).copy()
+    for col in ('open', 'high', 'low', 'close'):
+        if col not in df.columns:
+            return {**neutral, 'reason': f'CAMPO_AUSENTE_{col.upper()}'}
+        df[col] = pd.to_numeric(df[col], errors='coerce')
+    df = df.replace([np.inf, -np.inf], np.nan).dropna(subset=['open', 'high', 'low', 'close']).reset_index(drop=True)
+    valid = ((df.high >= df[['open', 'close', 'low']].max(axis=1)) & (df.low <= df[['open', 'close', 'high']].min(axis=1)) & (df.high > df.low))
+    df = df.loc[valid].reset_index(drop=True)
+    if len(df) < 55:
+        return {**neutral, 'reason': 'HISTORICO_VALIDO_INSUFICIENTE_55_CANDLES'}
+    close, high, low = df.close, df.high, df.low
+    mid = close.rolling(20, min_periods=20).mean()
+    dev = close.rolling(20, min_periods=20).std(ddof=0)
+    upper, lower = mid + 2.0 * dev, mid - 2.0 * dev
+    rsi_values = rsi(close, 14)
+    k_values, d_values, j_values = kdj_custom(high, low, close, 9, d_period=3)
+    i, p = len(df) - 1, len(df) - 2
+    price = float(close.iloc[i])
+    rsi_now = float(rsi_values.iloc[i])
+    k_now, d_now, j_now = float(k_values.iloc[i]), float(d_values.iloc[i]), float(j_values.iloc[i])
+    k_prev, d_prev, j_prev = float(k_values.iloc[p]), float(d_values.iloc[p]), float(j_values.iloc[p])
+    lower_value, upper_value = float(lower.iloc[i]), float(upper.iloc[i])
+    lower_touch = bool(float(low.iloc[i]) <= lower_value or price <= lower_value)
+    upper_touch = bool(float(high.iloc[i]) >= upper_value or price >= upper_value)
+    rsi_buy = 10.0 <= rsi_now <= 22.0
+    rsi_sell = 73.0 <= rsi_now <= 90.0
+    j_up = bool(j_prev <= k_prev and j_prev <= d_prev and j_now > k_now and j_now > d_now)
+    j_down = bool(j_prev >= k_prev and j_prev >= d_prev and j_now < k_now and j_now < d_now)
+    call_conditions = {'bollinger_lower_touch': lower_touch, 'rsi_10_22': rsi_buy, 'j_cross_above_k_d': j_up}
+    put_conditions = {'bollinger_upper_touch': upper_touch, 'rsi_73_90': rsi_sell, 'j_cross_below_k_d': j_down}
+    call_setup, put_setup = all(call_conditions.values()), all(put_conditions.values())
+    direction = 'CALL' if call_setup and not put_setup else 'PUT' if put_setup and not call_setup else 'NEUTRO'
+    candle_open, candle_high, candle_low = float(df.open.iloc[i]), float(df.high.iloc[i]), float(df.low.iloc[i])
+    candle_range = max(candle_high - candle_low, 1e-12)
+    body_ratio = abs(price - candle_open) / candle_range
+    candle_force = 'CALL' if price > candle_open else 'PUT' if price < candle_open else 'NEUTRO'
+    reasons = []
+    if direction == 'NEUTRO':
+        if not lower_touch and not upper_touch: reasons.append('BOLLINGER_SEM_TOQUE_NA_BANDA_EXTREMA')
+        if not rsi_buy and not rsi_sell: reasons.append('RSI_FORA_DAS_ZONAS_10_22_E_73_90')
+        if not j_up and not j_down: reasons.append('KDJ_J_NAO_CRUZOU_K_E_D_NA_MESMA_VELA')
+        if lower_touch and rsi_buy and not j_up: reasons.append('COMPRA_AGUARDANDO_CRUZAMENTO_J_ACIMA_K_D')
+        if upper_touch and rsi_sell and not j_down: reasons.append('VENDA_AGUARDANDO_CRUZAMENTO_J_ABAIXO_K_D')
+        if call_setup and put_setup: reasons.append('CONFLUENCIA_CALL_PUT_AMBIGUA')
+        if not reasons: reasons.append('CONDICOES_DE_REVERSAO_NAO_COINCIDIRAM')
+        reason, status, confidence = ';'.join(dict.fromkeys(reasons)), 'NO_DIRECTION', 0
+    else:
+        reason, status = 'REVERSAO_EXTREMA_BOLLINGER_RSI_KDJ_CONFIRMADA', 'CONFIRMED'
+        confidence = int(np.clip(78 + min(8, (abs(j_now-k_now)+abs(j_now-d_now))/8) + min(6, body_ratio*6), 78, 92))
+    indicators = {
+        'strategy_version': version, 'primary_strategy': 'BOLLINGER_RSI_KDJ_EXTREME_REVERSAL',
+        'signal_mode': 'BOLLINGER_EXTREME_REVERSAL' if direction in ('CALL','PUT') else 'NONE',
+        'bollinger_period': 20, 'bollinger_deviation': 2.0, 'bollinger_middle': round(float(mid.iloc[i]),8),
+        'bollinger_upper': round(upper_value,8), 'bollinger_lower': round(lower_value,8),
+        'bollinger_lower_touch': lower_touch, 'bollinger_upper_touch': upper_touch,
+        'rsi_period': 14, 'rsi': round(rsi_now,2), 'rsi_buy_zone_min': 10, 'rsi_buy_zone_max': 22,
+        'rsi_sell_zone_min': 73, 'rsi_sell_zone_max': 90, 'rsi_buy_zone_active': rsi_buy, 'rsi_sell_zone_active': rsi_sell,
+        'kdj_period': 9, 'kdj_k_smoothing': 3, 'kdj_d_smoothing': 3,
+        'kdj_k': round(k_now,2), 'kdj_d': round(d_now,2), 'kdj_j': round(j_now,2),
+        'kdj_k_previous': round(k_prev,2), 'kdj_d_previous': round(d_prev,2), 'kdj_j_previous': round(j_prev,2),
+        'kdj_j_cross_up': j_up, 'kdj_j_cross_down': j_down,
+        'kdj_j_above_k_and_d': bool(j_now > k_now and j_now > d_now),
+        'kdj_j_below_k_and_d': bool(j_now < k_now and j_now < d_now),
+        'call_conditions': call_conditions, 'put_conditions': put_conditions,
+        'bollinger_call_setup': call_setup, 'bollinger_put_setup': put_setup,
+        'rsi_kdj_call_trigger': call_setup, 'rsi_kdj_put_trigger': put_setup,
+        'candidate_direction': direction, 'entry_confirmation_status': status,
+        'entry_filter_passed': direction in ('CALL','PUT'),
+        'final_entry_confirmation': 'APPROVED' if direction in ('CALL','PUT') else 'NO_CANDIDATE',
+        'final_entry_confirmation_passed': direction in ('CALL','PUT'),
+        'final_entry_confirmation_reason': reason, 'entry_filter_reasons': [] if direction in ('CALL','PUT') else reasons,
+        'neutral_reason': reason if direction == 'NEUTRO' else None, 'pending_reason': None,
+        'entry_requires_volume_confirmation': False, 'volume_is_informational_only': True,
+        'moving_average_filter_applied': False, 'trend_filter_applied': False,
+        'adx_filter_applied': False, 'volatility_filter_applied': False,
+        'candle_force_direction': candle_force, 'candle_body_ratio': round(body_ratio,3), 'candle_force_is_blocking': False,
+        'setup_candle_ts': int(df.iloc[i].get('ts',0) or 0), 'confirmation_candle_ts': int(df.iloc[i].get('ts',0) or 0),
+        'confirmation_wait_candles': 0, 'entry_confirmations': 3 if direction in ('CALL','PUT') else 0,
+        'confidence_is_probability': False,
+    }
+    return {'ready': True, 'direction': direction, 'candidate_direction': direction, 'entry_confirmed': direction in ('CALL','PUT'), 'confidence': confidence, 'price': price, 'reason': reason, 'indicators': indicators}
