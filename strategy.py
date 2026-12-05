@@ -2989,6 +2989,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
                     min(88, 30 + candidate_scores[direction] * 4),
                 )
 
+    entry_context_warnings = []
     # --- Exaustão: aguardar SAÍDA da zona e operar no sentido da saída ---
     # Usa os 3 candles anteriores para identificar a zona e não perder a transição.
     distance_series = (close - ma20) / atr_series.replace(0, np.nan)
