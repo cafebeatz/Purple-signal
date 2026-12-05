@@ -14,6 +14,10 @@ logging.basicConfig(
 )
 logger = logging.getLogger("broker_worker")
 
+# O catálogo Binary e o Turbo podem expor IDs diferentes para o mesmo símbolo.
+# Guardamos o ID por modalidade para que client.buy use o contrato correto.
+_ACTIVE_IDS_BY_MODE: dict[str, dict[str, int]] = {}
+
 
 def _log_stage(message: str, started: float | None = None) -> None:
     if started is None:
@@ -87,6 +91,7 @@ def _open_assets(client, broker: str = "iqoption") -> tuple[list[str], dict[str,
     )
 
     modes: dict[str, set[str]] = {}
+    active_ids_by_mode: dict[str, dict[str, int]] = {}
     rejected = 0
 
     def collect_catalog(source, mode_name: str) -> int:
@@ -153,6 +158,10 @@ def _open_assets(client, broker: str = "iqoption") -> tuple[list[str], dict[str,
                 rejected += 1
                 continue
 
+            # Mantém o ID específico do catálogo (Binary ou Turbo).
+            # O ID global da biblioteca é atualizado por último e não distingue
+            # modalidades quando o mesmo ativo aparece nos dois catálogos.
+            active_ids_by_mode.setdefault(candidate, {})[mode_name] = active_id
             OP_code.ACTIVES[candidate] = active_id
             modes.setdefault(candidate, set()).add(mode_name)
             added += 1
@@ -177,6 +186,10 @@ def _open_assets(client, broker: str = "iqoption") -> tuple[list[str], dict[str,
             logger.exception("Fallback get_all_init() também falhou ao carregar Binary/Turbo")
 
     asset_modes = {name: sorted(values) for name, values in sorted(modes.items())}
+    global _ACTIVE_IDS_BY_MODE
+    _ACTIVE_IDS_BY_MODE = {
+        name: dict(mode_ids) for name, mode_ids in active_ids_by_mode.items()
+    }
     result = sorted(asset_modes)
     open_count = sum("OTC" not in name.upper() for name in result)
     otc_count = len(result) - open_count
@@ -453,6 +466,24 @@ def worker_main(conn, broker: str, email: str, password: str, account_type: str)
                     conn.send({"ok": False, "error": "Na IQ Option, M1 deve ser enviado como Turbo; Binary exige M5 ou M15."})
                     continue
                 try:
+                    # IQOptionAPI mantém ACTIVES como mapa global sem modalidade.
+                    # Restaura o ID do catálogo correspondente imediatamente
+                    # antes do buy para não enviar Binary usando o ID Turbo (ou vice-versa).
+                    if broker == "iqoption":
+                        import iqoptionapi.constants as OP_code
+                        mode_active_id = (_ACTIVE_IDS_BY_MODE.get(asset) or {}).get(option_type)
+                        if mode_active_id is None:
+                            conn.send({
+                                "ok": False,
+                                "error": f"ID do ativo {asset} não confirmado no catálogo {option_type.upper()}.",
+                            })
+                            continue
+                        OP_code.ACTIVES[asset] = int(mode_active_id)
+                    logger.info(
+                        "BUY encaminhando para client.buy broker=%s modalidade=%s ativo=%s active_id=%s",
+                        broker, option_type, asset,
+                        (_ACTIVE_IDS_BY_MODE.get(asset) or {}).get(option_type, "n/a"),
+                    )
                     ok, order_id = client.buy(amount, asset, action, minutes)
                     elapsed = time.monotonic() - started
                     if ok and order_id not in (None, "", False):
