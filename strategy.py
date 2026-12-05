@@ -3505,16 +3505,21 @@ def analyze_candles(candles: list[dict]) -> dict:
     last_low = float(low.iloc[i])
     last_high = float(high.iloc[i])
     previous_j = float(j_series.iloc[prev])
+    # Aceita pavio que atravesse a faixa da EMA20, sem exigir que o extremo
+    # fique inteiramente dentro de uma banda estreita. Penetração máxima: 0.45 ATR.
+    pullback_max_penetration = atr_value * 0.45 if atr_value > 0 else 0.0
     ema20_support_retest = bool(
         macro == "ALTA" and atr_value > 0
         and last_low <= e20 + pullback_tolerance
-        and last_low >= e20 - pullback_tolerance
+        and last_low >= e20 - pullback_max_penetration
+        and float(high.iloc[i]) >= e20 - pullback_tolerance
         and price > e9 and price > float(close.iloc[prev])
     )
     ema20_resistance_retest = bool(
         macro == "BAIXA" and atr_value > 0
         and last_high >= e20 - pullback_tolerance
-        and last_high <= e20 + pullback_tolerance
+        and last_high <= e20 + pullback_max_penetration
+        and float(low.iloc[i]) <= e20 + pullback_tolerance
         and price < e9 and price < float(close.iloc[prev])
     )
     pullback_call = bool(ema20_support_retest and j_up and j_now > k_now)
@@ -3546,8 +3551,14 @@ def analyze_candles(candles: list[dict]) -> dict:
     prior_volume = volumes.iloc[max(0, i - 20):i]
     baseline = float(prior_volume.median()) if len(prior_volume) else 0.0
     current_volume = float(volumes.iloc[i])
-    volume_available = bool(
-        volume_numeric.notna().any() and float(volumes.sum()) > 0 and baseline > 0
+    reported_volume_count = int(volume_numeric.notna().sum())
+    positive_volume_count = int((volumes > 0).sum())
+    volume_available = bool(positive_volume_count > 0 and baseline > 0)
+    volume_data_status = (
+        "UNAVAILABLE" if reported_volume_count == 0 else
+        "NO_POSITIVE_BASELINE" if not volume_available else
+        "CURRENT_CANDLE_ZERO" if current_volume <= 0 else
+        "AVAILABLE"
     )
     volume_ratio = current_volume / baseline if baseline > 0 else 0.0
     volume_spike = bool(
@@ -3561,16 +3572,35 @@ def analyze_candles(candles: list[dict]) -> dict:
     # A direção técnica permanece visível enquanto aguarda volume; execução fica bloqueada.
     direction = candidate
     entry_passed = bool(candidate in ("CALL", "PUT") and volume_aligned)
+    neutral_reasons = []
+    if not bollinger_call and not bollinger_put:
+        neutral_reasons.append("BOLLINGER_SEM_TOQUE_E_RECUPERACAO_VALIDOS")
+    if not kdj_oversold and not kdj_overbought:
+        neutral_reasons.append("KDJ_SEM_EXAUSTAO_E_RETORNO")
+    if not rsi_oversold and not rsi_overbought:
+        neutral_reasons.append("RSI_SEM_EXAUSTAO_E_DIRECAO_COMPATIVEL")
+    if not stretched_below and not stretched_above:
+        neutral_reasons.append("PRECO_SEM_ESTIRAMENTO_SUFICIENTE_DAS_EMAS")
+    if not ema20_support_retest and not ema20_resistance_retest:
+        neutral_reasons.append("SEM_RETESTE_VALIDO_DA_EMA20")
     if candidate == "NEUTRO":
-        reason = "SEM_CONFLUENCIA_BOLLINGER_KDJ_RSI"
+        reason = "SEM_GATILHO_TECNICO: " + "; ".join(neutral_reasons or ["SEM_CONFLUENCIA_DIRECIONAL"])
+        entry_confirmation_status = "NO_DIRECTION"
     elif not volume_available:
         reason = "CANDIDATO_AGUARDANDO_VOLUME_DO_FEED"
+        entry_confirmation_status = "WAITING_VOLUME"
+    elif current_volume <= 0:
+        reason = "CANDIDATO_AGUARDANDO_VOLUME_DA_VELA_ATUAL"
+        entry_confirmation_status = "WAITING_VOLUME"
     elif not volume_spike:
         reason = "CANDIDATO_AGUARDANDO_PICO_DE_VOLUME"
+        entry_confirmation_status = "WAITING_VOLUME"
     elif not volume_aligned:
         reason = "VOLUME_SEM_DIRECAO_COMPATIVEL"
+        entry_confirmation_status = "WAITING_VOLUME"
     else:
         reason = "SETUP_E_VOLUME_CONFIRMADOS"
+        entry_confirmation_status = "CONFIRMED"
 
     confidence = 0
     if candidate != "NEUTRO":
@@ -3603,6 +3633,7 @@ def analyze_candles(candles: list[dict]) -> dict:
         "ema20_pullback_call_setup": pullback_call,
         "ema20_pullback_put_setup": pullback_put,
         "ema20_pullback_tolerance_atr": 0.20,
+        "ema20_pullback_max_penetration_atr": 0.45,
         "mean_reversion_target_primary": "EMA9",
         "mean_reversion_target_primary_price": round(e9, 8),
         "mean_reversion_target_secondary": "EMA20",
@@ -3625,10 +3656,17 @@ def analyze_candles(candles: list[dict]) -> dict:
         "bollinger_call_setup": bollinger_call, "bollinger_put_setup": bollinger_put,
         "candidate_direction": candidate, "entry_filter_passed": entry_passed,
         "final_entry_confirmation": "APPROVED" if entry_passed else "WAIT_VOLUME_OR_SETUP",
+        "entry_confirmation_status": entry_confirmation_status,
+        "neutral_reason": reason if candidate == "NEUTRO" else None,
+        "pending_reason": reason if candidate in ("CALL", "PUT") and not entry_passed else None,
+        "neutral_reason_codes": neutral_reasons if candidate == "NEUTRO" else [],
         "final_entry_confirmation_passed": entry_passed,
         "final_entry_confirmation_reason": reason,
         "entry_filter_reasons": [] if entry_passed else [reason],
         "volume_source": "FEED_REPORTED_VOLUME" if volume_available else "UNAVAILABLE",
+        "volume_data_status": volume_data_status,
+        "volume_reported_candle_count": reported_volume_count,
+        "volume_positive_candle_count": positive_volume_count,
         "volume_available": volume_available, "volume_current": round(current_volume, 4),
         "volume_baseline_median_20": round(baseline, 4),
         "volume_ratio": round(volume_ratio, 3), "volume_spike_threshold": 1.35,
