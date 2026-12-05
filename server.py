@@ -754,29 +754,14 @@ def _evaluate_asset_once(candles: list[dict]) -> tuple[dict, dict]:
         "source": "OHLCV_ESTIMADO",
         "role": "TRIAGEM_LIQUIDEZ_ANTES_DO_FLUXO_TENDENCIA_VOLUME_E_GATILHO_RSI_KDJ",
     }
-    if analysis.get("ready") and not liquid:
-        analysis["direction"] = "NEUTRO"
-        analysis["candidate_direction"] = "NEUTRO"
-        analysis["confidence"] = 0
-        indicators["entry_filter_passed"] = False
-        indicators["rsi_kdj_primary_trigger_passed"] = False
-        indicators["rsi_kdj_primary_trigger_reason"] = "LIQUIDEZ_INSUFICIENTE"
-        indicators["rsi_kdj_flow_gate_passed"] = False
-        indicators["rsi_kdj_flow_gate_reason"] = "LIQUIDEZ_INSUFICIENTE"
-        indicators["rsi_kdj_flow_gate"] = {
-            **dict(indicators.get("rsi_kdj_flow_gate") or {}),
-            "passed": False, "direction": "NEUTRO",
-            "reason": "LIQUIDEZ_INSUFICIENTE",
-        }
-        indicators["final_entry_confirmation_passed"] = False
-        indicators["final_entry_confirmation"] = "WAIT_LIQUIDITY_SELECTION"
-        indicators["final_entry_confirmation_reason"] = "LIQUIDEZ_INSUFICIENTE"
-        indicators["entry_filter_reasons"] = ["LIQUIDEZ_INSUFICIENTE"]
-        indicators["liquidity_gate_passed"] = False
-        indicators["liquidity_gate_reason"] = "LIQUIDEZ_INSUFICIENTE"
-    else:
-        indicators["liquidity_gate_passed"] = liquid
-        indicators["liquidity_gate_reason"] = "ATIVO_APROVADO_NA_TRIAGEM_DE_LIQUIDEZ" if liquid else "AGUARDANDO_DADOS_DE_LIQUIDEZ"
+    # Liquidez/atividade serve para ordenar e contextualizar o ativo.
+    # Não apaga a direção técnica nem transforma candidato em NEUTRO.
+    indicators["liquidity_gate_passed"] = liquid
+    indicators["liquidity_gate_reason"] = (
+        "ATIVIDADE_DE_MERCADO_CONFIRMADA" if liquid
+        else "ATIVIDADE_BAIXA_OU_VOLUME_NAO_DISPONIVEL_SEM_BLOQUEAR_ANALISE"
+    )
+    indicators["liquidity_is_informational_only"] = True
     analysis["indicators"] = indicators
     return scan_quality, analysis
 
