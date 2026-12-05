@@ -1602,7 +1602,7 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
       :approvalPrepared
         ?'Ordem pré-validada. Confirme para enviar agora à corretora; a expiração M1 começa após o aceite.'
         :String(prep.status||'').toUpperCase()==='AGUARDANDO_CONFIRMACAO_TECNICA'
-          ?'Sinal encontrado. O sistema está revalidando fluxo e direção; o envio será liberado quando a preparação estiver aprovada.'
+          ?(String(prep.reason||'').trim()||'Sinal encontrado. O sistema está revalidando fluxo e direção; o envio será liberado quando a preparação estiver aprovada.')
           :String(prep.reason||'').trim()||'Sinal encontrado. Aguardando preparação técnica na janela de 20 segundos antes do fechamento da vela.';
     $('signal-approval-modal').classList.remove('hidden');
     if(window.lucide)lucide.createIcons();
