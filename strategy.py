@@ -1921,6 +1921,18 @@ def _advanced_structure_v5(df: pd.DataFrame, atr_value: float) -> dict:
     return out
 
 
+def macd_indicator(
+    series: pd.Series, fast: int = 12, slow: int = 26, signal: int = 9
+) -> tuple[pd.Series, pd.Series, pd.Series]:
+    """MACD padrão 12/26/9; reutiliza a EMA já definida no módulo."""
+    macd_line = ema(series, fast) - ema(series, slow)
+    signal_line = macd_line.ewm(
+        span=signal, adjust=False, min_periods=signal
+    ).mean()
+    histogram = macd_line - signal_line
+    return macd_line, signal_line, histogram
+
+
 Direction = Literal["CALL", "PUT", "NEUTRO"]
 
 
@@ -2111,7 +2123,13 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         }
 
     close, high, low = df.close, df.high, df.low
-    ma9, ma20, ma100 = ema(close, 9), ema(close, 20), ema(close, 100)
+    # Médias 9/20/50 definem alinhamento e EMA 100 fornece contexto macro.
+    ma9, ma20, ma50, ma100 = (
+        ema(close, 9), ema(close, 20), ema(close, 50), ema(close, 100)
+    )
+    macd_line, macd_signal, macd_histogram = macd_indicator(
+        close, fast=12, slow=26, signal=9
+    )
 
     rsi14 = rsi(close, 14)
     cog_series = center_of_gravity(close, period=10)
@@ -2126,11 +2144,31 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         float(atr_series.iloc[i]) if pd.notna(atr_series.iloc[i]) else 0.0
     )
 
-    ma9_value, ma20_value, ma100_value = (
+    ma9_value, ma20_value, ma50_value, ma100_value = (
         float(ma9.iloc[i]),
         float(ma20.iloc[i]),
+        float(ma50.iloc[i]),
         float(ma100.iloc[i]),
     )
+    ma50_previous_bar = float(ma50.iloc[ip])
+    ema50_bull = bool(price > ma50_value and ma50_value >= ma50_previous_bar)
+    ema50_bear = bool(price < ma50_value and ma50_value <= ma50_previous_bar)
+
+    macd_value = float(macd_line.iloc[i])
+    macd_signal_value = float(macd_signal.iloc[i])
+    macd_hist_value = float(macd_histogram.iloc[i])
+    macd_hist_previous = float(macd_histogram.iloc[ip])
+    macd_bull = bool(
+        np.isfinite(macd_value) and np.isfinite(macd_signal_value)
+        and macd_value > macd_signal_value and macd_hist_value > 0
+        and macd_hist_value >= macd_hist_previous
+    )
+    macd_bear = bool(
+        np.isfinite(macd_value) and np.isfinite(macd_signal_value)
+        and macd_value < macd_signal_value and macd_hist_value < 0
+        and macd_hist_value <= macd_hist_previous
+    )
+    macd_direction = "CALL" if macd_bull else "PUT" if macd_bear else "NEUTRO"
     rsi_value = float(rsi14.iloc[i])
     rsi_previous = float(rsi14.iloc[ip])
     rsi_before_previous = float(rsi14.iloc[i - 2])
@@ -2823,7 +2861,17 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         if sideways:
             brain_score -= 4
 
-        # Expansão do afastamento EMA 9/21 confirma aceleração na direção.
+        # EMA 50 e MACD são confirmações graduais, não bloqueios de entrada.
+        if (direction == "CALL" and ema50_bull) or (direction == "PUT" and ema50_bear):
+            brain_score += 2
+        elif (direction == "CALL" and ema50_bear) or (direction == "PUT" and ema50_bull):
+            brain_score -= 1
+        if (direction == "CALL" and macd_bull) or (direction == "PUT" and macd_bear):
+            brain_score += 3
+        elif (direction == "CALL" and macd_bear) or (direction == "PUT" and macd_bull):
+            brain_score -= 2
+
+        # Expansão do afastamento EMA 9/20 confirma aceleração na direção.
         gap_aligned = ema_gap_signed_atr * (1 if direction == "CALL" else -1)
         if gap_aligned > 0 and ema_gap_expansion_atr > 0.015:
             brain_score += min(7, max(1, int(ema_gap_expansion_atr * 100)))
@@ -3041,7 +3089,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
             brain_score = min(97, brain_score + 2)
     confidence = int(brain_score) if direction != "NEUTRO" else 0
     indicators = {
-        "strategy_version": "V12_RSI_KDJ_DIRECTIONAL_PRIORITY",
+        "strategy_version": "V5_KDJ21_RSI14_EMA_MACD_FLOW_SMC",
         "price_action_pattern": advanced_structure["price_action_pattern"],
         "price_action_direction": advanced_structure["price_action_direction"],
         "bos_choch": advanced_structure["bos_choch"],
@@ -3113,8 +3161,14 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         "ema_slope_atr": round(ema_slope_atr, 3),
         "ema9": round(ma9_value, 6),
         "ema20": round(ma20_value, 6),
-        "ema20": round(ma20_value, 6),
+        "ema50": round(ma50_value, 6),
+        "ema50_direction": "CALL" if ema50_bull else "PUT" if ema50_bear else "NEUTRO",
         "ema100": round(ma100_value, 6),
+        "macd": round(macd_value, 8) if np.isfinite(macd_value) else None,
+        "macd_signal": round(macd_signal_value, 8) if np.isfinite(macd_signal_value) else None,
+        "macd_histogram": round(macd_hist_value, 8) if np.isfinite(macd_hist_value) else None,
+        "macd_direction": macd_direction,
+        "macd_confirmation": bool(macd_bull if candidate_direction == "CALL" else macd_bear if candidate_direction == "PUT" else False),
         "ema_confirmation": ema_direction,
         "ema_confirmation_passed": bool(
             ma_bull if candidate_direction == "CALL"
