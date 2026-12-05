@@ -287,15 +287,14 @@ async def get_candles_many(
     count: int = 120,
     on_asset: Optional[Callable[[str, list[dict]], Awaitable[None]]] = None,
 ) -> dict:
-    """Busca candles e, opcionalmente, entrega cada ativo assim que chega."""
-    if session.simulated:
-        result = {}
-        for asset in assets:
-            candles = _simulate_candles(asset, timeframe, count)
-            result[asset] = candles
-            if on_asset is not None:
-                await on_asset(asset, candles)
-        return result
+    """Busca candles em comandos unitários para liberar o canal entre ativos.
+
+    Um lote grande mantinha o Pipe ocupado durante toda a varredura. Ao enviar
+    um ativo por comando, o lock é liberado entre consultas e uma ordem BUY
+    aguardando o canal pode ser processada antes do próximo ativo.
+    """
+    if timeframe not in TIMEFRAME_SECONDS:
+        raise ValueError(f"Timeframe não suportado: {timeframe!r}.")
 
     result: dict[str, list[dict]] = {}
     diagnostics = {
@@ -304,63 +303,82 @@ async def get_candles_many(
     }
     started = time.monotonic()
 
-    async def receive_partial(message: dict) -> None:
-        asset = str(message.get("asset") or "")
-        candles = message.get("candles") or []
-        status = str(message.get("candle_status") or ("ok" if candles else "empty"))
-        if status not in {"ok", "empty", "error", "not_active"}:
-            status = "error"
-        if asset:
+    for asset in assets:
+        if session.simulated:
+            candles = _simulate_candles(asset, timeframe, count)
             result[asset] = candles
+            diagnostics["ok"] += 1
+            if on_asset is not None:
+                await on_asset(asset, candles)
+            continue
+
+        async def receive_partial(message: dict) -> None:
+            returned_asset = str(message.get("asset") or asset)
+            candles = message.get("candles") or []
+            status = str(message.get("candle_status") or ("ok" if candles else "empty"))
+            if status not in {"ok", "empty", "error", "not_active"}:
+                status = "error"
+            result[returned_asset] = candles
             diagnostics[status] += 1
             if status != "ok":
                 detail = {
-                    "asset": asset, "status": status,
+                    "asset": returned_asset, "status": status,
                     "count": int(message.get("candle_count") or len(candles)),
                     "error": str(message.get("candle_error") or "")[:400],
                 }
                 diagnostics["details"].append(detail)
                 logger.warning(
                     "Diagnóstico de candles broker=%s ativo=%s status=%s quantidade=%d motivo=%s",
-                    session.broker, asset, status, detail["count"], detail["error"] or "-"
+                    session.broker, returned_asset, status, detail["count"], detail["error"] or "-"
                 )
             else:
                 logger.debug(
                     "Candles recebidos broker=%s ativo=%s quantidade=%d",
-                    session.broker, asset, len(candles)
+                    session.broker, returned_asset, len(candles)
                 )
             if on_asset is not None:
-                await on_asset(asset, candles)
+                await on_asset(returned_asset, candles)
 
-    res = await _call(
-        session,
-        {"op": "candles_many", "assets": assets,
-         "tf": TIMEFRAME_SECONDS[timeframe], "count": count},
-        timeout=max(90.0, min(240.0, 2.0 * len(assets))),
-        on_partial=receive_partial,
-    )
-    if res.get("ok"):
-        # Compatibilidade com worker antigo ou resposta sem mensagens parciais.
-        final_data = res.get("data", {}) or {}
-        for asset, candles in final_data.items():
-            if asset not in result:
-                result[asset] = candles
+        response = await _call(
+            session,
+            {"op": "candles_many", "assets": [asset],
+             "tf": TIMEFRAME_SECONDS[timeframe], "count": count},
+            timeout=30.0,
+            on_partial=receive_partial,
+        )
+        if not response.get("ok"):
+            reason = str(response.get("error") or "Falha ao consultar candles.")
+            diagnostics["error"] += 1
+            diagnostics["details"].append({
+                "asset": asset, "status": "error", "count": 0, "error": reason[:400],
+            })
+            logger.warning(
+                "Consulta unitária de candles falhou broker=%s ativo=%s motivo=%s",
+                session.broker, asset, reason[:300],
+            )
+            continue
+
+        # Compatibilidade com workers que retornam dados somente na resposta final.
+        for returned_asset, candles in (response.get("data") or {}).items():
+            if returned_asset not in result:
+                result[returned_asset] = candles or []
                 diagnostics["ok" if candles else "empty"] += 1
                 if on_asset is not None:
-                    await on_asset(asset, candles)
-    diagnostics["received"] = sum(
-        1 for asset in assets if asset in result
-    )
+                    await on_asset(returned_asset, candles or [])
+
+    diagnostics["received"] = sum(1 for asset in assets if asset in result)
     diagnostics["duration_seconds"] = round(time.monotonic() - started, 2)
     session.last_candle_diagnostics = diagnostics
     logger.info(
         "Resumo candles broker=%s tf=%s solicitados=%d recebidos=%d com_candles=%d "
-        "vazios=%d erros=%d nao_confirmados=%d duracao=%.2fs",
+        "vazios=%d erros=%d nao_confirmados=%d duracao=%.2fs; canal liberado entre ativos",
         session.broker, timeframe, diagnostics["requested"], diagnostics["received"],
         diagnostics["ok"], diagnostics["empty"], diagnostics["error"],
         diagnostics["not_active"], diagnostics["duration_seconds"]
     )
     return result
+
+
 async def refresh_market_assets(session: BrokerSession) -> dict:
     """Consulta novamente os ativos disponíveis na corretora sem reiniciar a sessão."""
     if not session.connected:
@@ -429,8 +447,12 @@ async def place_trade(
         raise ValueError(f"Expiração/timeframe não suportado: {timeframe!r}.")
     if option_type == "turbo" and timeframe != "M1":
         raise ValueError("Turbo exige expiração M1 nesta integração.")
-    if option_type == "binary" and timeframe == "M1":
-        raise ValueError("A API da IQ Option roteia expiração de 1 minuto como Turbo; use M5 ou M15 para Binary.")
+    if (
+        option_type == "binary" and timeframe == "M1"
+        and str(session.broker).lower() == "iqoption" and not session.simulated
+    ):
+        raise ValueError("Na IQ Option, a expiração M1 deve ser enviada como Turbo; Binary exige M5 ou M15.")
+    # Polarium aceita Binary M1; o modo simulado não herda a restrição da IQ Option.
     if session.simulated:
         if option_type != "binary":
             raise ValueError(f"A modalidade {option_type.upper()} não está disponível no modo simulado.")
