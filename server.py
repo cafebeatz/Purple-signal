@@ -645,17 +645,17 @@ def _analyze_last_three_closed(candles: list[dict]) -> dict:
     A confirmação vem da estratégia aplicada às velas OHLCV e da confirmação
     técnica final; não exige três análises recentes nem consenso 2-de-3.
     """
-    if len(candles) < 50:
+    if len(candles) < 55:
         return {
             "ready": False, "direction": "NEUTRO", "confidence": 0,
             "price": float(candles[-1].get("close", 0)) if candles else 0,
             "indicators": {},
             "entry_confirmation_status": "NO_DIRECTION",
-            "neutral_reason": "HISTORICO_INSUFICIENTE_50_CANDLES",
+            "neutral_reason": "HISTORICO_INSUFICIENTE_55_CANDLES",
             "pending_reason": None,
             "candle_confirmation": {
                 "ready": False, "confirmation_passed": False,
-                "reason": "Aguardando mínimo de 50 candles fechados para calcular os indicadores."
+                "reason": "Aguardando mínimo de 55 candles fechados para calcular os indicadores."
             },
         }
 
