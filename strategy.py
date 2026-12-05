@@ -25,7 +25,12 @@ def rsi(series: pd.Series, period: int = 14) -> pd.Series:
     avg_gain = gain.ewm(alpha=1 / period, adjust=False, min_periods=period).mean()
     avg_loss = loss.ewm(alpha=1 / period, adjust=False, min_periods=period).mean()
     rs = avg_gain / avg_loss.replace(0, np.nan)
-    return (100 - 100 / (1 + rs)).fillna(50)
+    result = 100 - 100 / (1 + rs)
+    # Corrige os extremos: alta sem perdas = RSI 100; queda sem ganhos = RSI 0.
+    result = result.mask((avg_loss == 0) & (avg_gain > 0), 100)
+    result = result.mask((avg_gain == 0) & (avg_loss > 0), 0)
+    result = result.mask((avg_gain == 0) & (avg_loss == 0), 50)
+    return result.fillna(50)
 
 
 
