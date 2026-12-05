@@ -2058,8 +2058,12 @@ async def _scan_loop(user_id: str) -> None:
             # Mesmo pausado, acompanha a liquidação de sinais já abertos.
             if state.get("paused"):
                 await _settle_pending(user_id, session)
-                await asyncio.sleep(1.0)
+                await asyncio.sleep(0.5)
                 continue
+
+            # Liquida ordens vencidas antes da varredura pesada de ativos.
+            # Assim o resultado não precisa esperar o ciclo completo do scanner.
+            await _settle_pending(user_id, session)
 
             tf = "M1"
             state["timeframe"] = "M1"
@@ -2492,6 +2496,10 @@ async def _scan_loop(user_id: str) -> None:
                 )
                 state["best"] = partial_signals[0] if partial_signals else None
                 state["candles"] = candle_cache
+
+                # Confere liquidações entre lotes de 10 ativos. A consulta de
+                # resultado tem prioridade sobre novas leituras de candles no broker.
+                await _settle_pending(user_id, session)
 
             state["candles"] = candle_cache
             # A memória é única para DEMO e REAL. A origem é anotada, mas
@@ -4076,11 +4084,12 @@ async def signals_history(
     limit: int = Query(default=50, ge=1, le=500),
 ):
     state = _state(user["id"])
-    # O histórico é compartilhado por todos os dispositivos da mesma conta.
-    # Não filtrar pelo session_id em memória: cada worker/restart pode gerar
-    # um identificador local diferente e esconder ordens já gravadas no MongoDB.
+    # O histórico atual é filtrado pela sessão compartilhada da conta.
+    # Todos os aparelhos do mesmo usuário consultam o mesmo state/session_id;
+    # as sessões anteriores continuam preservadas no arquivo.
     query = {
         "user_id": user["id"],
+        "session_id": state["session_id"],
         "result": {"$nin": ["REJEITADO", "FALHA", "DESCARTADO", "EXPIRADO"]},
         "approval_status": {"$nin": ["REJEITADO", "EXPIRADO", "FALHA"]},
     }
