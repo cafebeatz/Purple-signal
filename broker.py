@@ -138,11 +138,6 @@ def _kill(session: BrokerSession) -> None:
     session.connected = False
 def _broker_name(broker: str) -> str:
     return "Polarium Broker" if broker == "polarium" else "IQ Option"
-def _asset_match_key(asset: object) -> str:
-    """Normaliza o símbolo sem perder a chave original usada pelo scanner."""
-    return "".join(char for char in str(asset or "").strip().upper() if char.isalnum())
-
-
 def market_type_for_asset(asset: str) -> str:
     """Tipo operacional binário: OTC ou mercado regular (inclui cripto binária)."""
     return "otc" if "OTC" in str(asset).upper() else "open"
@@ -303,10 +298,6 @@ async def get_candles_many(
         return result
 
     result: dict[str, list[dict]] = {}
-    requested_by_key = {
-        _asset_match_key(asset): str(asset).strip()
-        for asset in assets if str(asset or "").strip()
-    }
     diagnostics = {
         "requested": len(assets), "ok": 0, "empty": 0,
         "error": 0, "not_active": 0, "details": [],
@@ -314,8 +305,7 @@ async def get_candles_many(
     started = time.monotonic()
 
     async def receive_partial(message: dict) -> None:
-        broker_asset = str(message.get("asset") or "").strip()
-        asset = requested_by_key.get(_asset_match_key(broker_asset), broker_asset)
+        asset = str(message.get("asset") or "")
         candles = message.get("candles") or []
         status = str(message.get("candle_status") or ("ok" if candles else "empty"))
         if status not in {"ok", "empty", "error", "not_active"}:
@@ -352,20 +342,14 @@ async def get_candles_many(
     if res.get("ok"):
         # Compatibilidade com worker antigo ou resposta sem mensagens parciais.
         final_data = res.get("data", {}) or {}
-        for broker_asset, candles in final_data.items():
-            asset = requested_by_key.get(_asset_match_key(broker_asset), str(broker_asset).strip())
+        for asset, candles in final_data.items():
             if asset not in result:
                 result[asset] = candles
                 diagnostics["ok" if candles else "empty"] += 1
                 if on_asset is not None:
                     await on_asset(asset, candles)
-    result = {
-        requested_by_key.get(_asset_match_key(asset), asset): candles
-        for asset, candles in result.items()
-    }
     diagnostics["received"] = sum(
-        1 for asset in assets
-        if requested_by_key.get(_asset_match_key(asset), str(asset).strip()) in result
+        1 for asset in assets if asset in result
     )
     diagnostics["duration_seconds"] = round(time.monotonic() - started, 2)
     session.last_candle_diagnostics = diagnostics
@@ -445,8 +429,8 @@ async def place_trade(
         raise ValueError(f"Expiração/timeframe não suportado: {timeframe!r}.")
     if option_type == "turbo" and timeframe != "M1":
         raise ValueError("Turbo exige expiração M1 nesta integração.")
-    if option_type == "binary" and timeframe == "M1" and str(session.broker).lower() == "iqoption":
-        raise ValueError("Na IQ Option, a expiração M1 deve ser enviada como Turbo; Binary exige M5 ou M15.")
+    if option_type == "binary" and timeframe == "M1":
+        raise ValueError("A API da IQ Option roteia expiração de 1 minuto como Turbo; use M5 ou M15 para Binary.")
     if session.simulated:
         if option_type != "binary":
             raise ValueError(f"A modalidade {option_type.upper()} não está disponível no modo simulado.")
