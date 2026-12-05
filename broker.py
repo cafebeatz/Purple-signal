@@ -320,7 +320,7 @@ async def get_candles_many(
         status = str(message.get("candle_status") or ("ok" if candles else "empty"))
         if status not in {"ok", "empty", "error", "not_active"}:
             status = "error"
-        if asset: 
+        if asset:
             result[asset] = candles
             diagnostics[status] += 1
             if status != "ok":
