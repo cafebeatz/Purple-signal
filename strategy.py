@@ -3037,7 +3037,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
 
     # Na zona ou aguardando a confirmação da saída, não abre operação.
     # Quando a saída confirma, força a entrada no sentido do movimento de saída.
-    if buy_exhaustion_active or exhaustion_exit_pending_top:
+    if buy_exhaustion_active or prior_buy_exhaustion:
         if buy_exhaustion_exit:
             direction = "PUT"
             signal_mode = "EXHAUSTION_EXIT"
@@ -3052,7 +3052,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
                 "EXAUSTAO_TOPO_AGUARDANDO_SAIDA_E_CONFIRMACAO_BAIXISTA"
             )
 
-    if sell_exhaustion_active or exhaustion_exit_pending_bottom:
+    if sell_exhaustion_active or prior_sell_exhaustion:
         if sell_exhaustion_exit:
             direction = "CALL"
             signal_mode = "EXHAUSTION_EXIT"
