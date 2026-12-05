@@ -3365,7 +3365,7 @@ def _consolidated_kdj_rsi_ema_setup(candles: list[dict]) -> dict:
 
     reasons = []
     if consolidation:
-        reasons.append("CONSOLIDACAO_EMAS_HORIZONTAIS_OU_ENTRELaCADAS")
+        reasons.append("CONSOLIDACAO_EMAS_HORIZONTAIS_OU_ENTRELAÇADAS")
     if buy_rsi_exhausted:
         reasons.append("RSI7_ACIMA_75_EXAUSTAO_COMPRA")
     if sell_rsi_exhausted:
@@ -3427,68 +3427,12 @@ def _consolidated_kdj_rsi_ema_setup(candles: list[dict]) -> dict:
 
 
 def analyze_candles(candles: list[dict]) -> dict:
-    """Estratégia consolidada: KDJ 9-3-3, RSI 7, EMA 20/50 e força/volume."""
-    result = _analyze_legacy_filters(candles)
-    if not result.get("ready"):
-        return result
-
-    setup = _consolidated_kdj_rsi_ema_setup(candles)
-    indicators = dict(result.get("indicators") or {})
-    indicators.update({
-        "strategy_version": "V14_KDJ9_RSI7_EMA20_50_CANDLE_VOLUME",
-        "primary_strategy": "KDJ_CROSS_RSI_DIRECTION_EMA20_50_CANDLE_VOLUME",
-        "kdj_period": 9,
-        "kdj_smoothing_k": 3,
-        "kdj_smoothing_d": 3,
-        "rsi_period": 7,
-        "ema_fast_period": 20,
-        "ema_slow_period": 50,
-        "ema20": round(float(setup.get("ema20", 0.0)), 8),
-        "ema50": round(float(setup.get("ema50", 0.0)), 8),
-        "rsi": round(float(setup.get("rsi7", 50.0)), 2),
-        "kdj_k": round(float(setup.get("kdj_k", 50.0)), 2),
-        "kdj_d": round(float(setup.get("kdj_d", 50.0)), 2),
-        "kdj_j": round(float(setup.get("kdj_j", 50.0)), 2),
-        "kdj_cross_up": bool(setup.get("kdj_cross_up", False)),
-        "kdj_cross_down": bool(setup.get("kdj_cross_down", False)),
-        "rsi_direction": "UP" if setup.get("rsi_rising") else "DOWN" if setup.get("rsi_falling") else "FLAT",
-        "candle_body_ratio": setup.get("candle_body_ratio", 0.0),
-        "candle_direction": setup.get("candle_direction", "NEUTRO"),
-        "volume_current": setup.get("volume", 0.0),
-        "volume_average_20": setup.get("volume_average_20", 0.0),
-        "volume_above_average": bool(setup.get("volume_confirmed", False)),
-        "ema20_slope_atr": setup.get("ema20_slope_atr", 0.0),
-        "ema50_slope_atr": setup.get("ema50_slope_atr", 0.0),
-        "ema_gap_atr": setup.get("ema_gap_atr"),
-        "emas_horizontal": bool(setup.get("emas_horizontal", False)),
-        "emas_intertwined": bool(setup.get("emas_intertwined", False)),
-        "consolidation_detected": bool(setup.get("consolidation_detected", False)),
-        "upper_wick_ratio": setup.get("upper_wick_ratio", 0.0),
-        "lower_wick_ratio": setup.get("lower_wick_ratio", 0.0),
-        "buy_rejection_wick": bool(setup.get("buy_rejection_wick", False)),
-        "sell_rejection_wick": bool(setup.get("sell_rejection_wick", False)),
-        "buy_rsi_exhausted": bool(setup.get("buy_rsi_exhausted", False)),
-        "sell_rsi_exhausted": bool(setup.get("sell_rsi_exhausted", False)),
-        "rsi_buy_max": 75,
-        "rsi_sell_min": 25,
-        "buy_setup": bool(setup.get("buy_setup", False)),
-        "sell_setup": bool(setup.get("sell_setup", False)),
-        "entry_filter_reasons": list(setup.get("reasons", [])),
-        "entry_filter_passed": setup["direction"] in ("CALL", "PUT"),
-        "final_entry_confirmation": "APPROVED" if setup["direction"] in ("CALL", "PUT") else "WAIT",
-        "final_entry_confirmation_passed": setup["direction"] in ("CALL", "PUT"),
-        "final_entry_confirmation_reason": (
-            "KDJ_RSI_EMA_CANDLE_VOLUME_CONFIRMADOS"
-            if setup["direction"] in ("CALL", "PUT")
-            else "AGUARDANDO_CONFLUENCIA_KDJ_RSI_EMA_CANDLE_VOLUME"
-        ),
-        "candidate_stage": "IDENTIFICADO" if setup["direction"] in ("CALL", "PUT") else "EM_FORMACAO",
-        "ema_is_primary_trend_filter": True,
-        "legacy_signal_rules_overridden": True,
-    })
-    direction = setup["direction"]
-    result["direction"] = direction
-    result["candidate_direction"] = direction
-    result["confidence"] = 85 if direction in ("CALL", "PUT") else 0
-    result["indicators"] = indicators
-    return result
+    """
+    Estratégia ativa conforme cabeçalho:
+    KDJ 21 (J rápido e extremos 104-134/2) + RSI 14 (77/23),
+    com médias, fluxo, estrutura e brain_score como confirmações.
+    """
+    # A implementação completa e consolidada já calcula direção, filtros,
+    # confirmações e confiança dinâmica. Não sobrescrever com o setup V14
+    # (KDJ 9 / RSI 7), que exigia cruzamento exato e volume obrigatório.
+    return _analyze_legacy_filters(candles)
