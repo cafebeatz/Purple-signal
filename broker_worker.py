@@ -54,11 +54,6 @@ def _open_assets(client, broker: str = "iqoption") -> tuple[list[str], dict[str,
     """Descobre ativos confirmados somente em Binary e Turbo."""
     modes: dict[str, set[str]] = {}
     rejected = 0
-    # get_candles() da iqoptionapi não usa o nome diretamente no WebSocket:
-    # ele consulta iqoptionapi.constants.ACTIVES[nome]. Como o catálogo é
-    # carregado via get_all_init_v2(), precisamos preencher esse mapa aqui.
-    import iqoptionapi.constants as OP_code
-
     data = client.get_all_init_v2() or {}
     # A IQ Option separa os ativos por modalidade dentro do payload init_v2.
     # Não inferimos Turbo a partir de Binary: lemos cada catálogo próprio.
@@ -75,7 +70,7 @@ def _open_assets(client, broker: str = "iqoption") -> tuple[list[str], dict[str,
             return 0
 
         added = 0
-        for active_key, active in iterable:
+        for _, active in iterable:
             if not isinstance(active, dict):
                 rejected += 1
                 continue
@@ -90,21 +85,6 @@ def _open_assets(client, broker: str = "iqoption") -> tuple[list[str], dict[str,
             if not candidate:
                 rejected += 1
                 continue
-            # A chave do catálogo é o active_id usado pelo endpoint de candles.
-            # O pacote espera esse ID em OP_code.ACTIVES[candidate].
-            try:
-                active_id = int(active_key)
-            except (TypeError, ValueError):
-                try:
-                    active_id = int(active.get("id"))
-                except (TypeError, ValueError):
-                    logger.warning(
-                        "Ativo ignorado: ID inválido no catálogo %s nome=%s chave=%r",
-                        mode_name, candidate, active_key,
-                    )
-                    rejected += 1
-                    continue
-            OP_code.ACTIVES[candidate] = active_id
             modes.setdefault(candidate, set()).add(mode_name)
             added += 1
         return added
@@ -142,29 +122,9 @@ def _asset_groups(assets: list[str]) -> dict[str, list[str]]:
     return groups
 
 
-def _asset_match_key(asset: object) -> str:
-    """Chave estável para associar nomes de ativos entre processos."""
-    return "".join(char for char in str(asset or "").strip().upper() if char.isalnum())
-
-
 def _candles(client, asset: str, tf: int, count: int):
-    """Consulta candles com uma repetição curta para resposta vazia transitória."""
-    raw = None
-    for attempt in range(2):
-        raw = client.get_candles(asset, tf, count, time.time())
-        if raw:
-            break
-        if attempt == 0:
-            logger.warning(
-                "Candles vazios na primeira consulta; repetindo uma vez ativo=%s tf=%ss",
-                asset, tf,
-            )
-            time.sleep(0.35)
+    raw = client.get_candles(asset, tf, count, time.time())
     if not raw:
-        logger.warning(
-            "Candles continuam vazios após repetição ativo=%s tf=%ss solicitado=%d",
-            asset, tf, count,
-        )
         return None
     candles = [{"ts": int(c["from"]), "open": float(c["open"]), "high": float(c["max"]),
                 "low": float(c["min"]), "close": float(c["close"]), "volume": float(c.get("volume") or 0)}
@@ -295,41 +255,35 @@ def worker_main(conn, broker: str, email: str, password: str, account_type: str)
                 totals = {"ok": 0, "empty": 0, "error": 0, "not_active": 0}
                 started_batch = time.monotonic()
                 requested_assets = list(cmd.get("assets") or [])
-                active_assets_by_key = {
-                    _asset_match_key(name): name for name in active_asset_names
-                }
-                for requested_asset in requested_assets:
-                    requested_asset = str(requested_asset or "").strip()
+                for asset in requested_assets:
                     candles = []
                     status = "ok"
                     error_detail = None
-                    broker_asset = active_assets_by_key.get(_asset_match_key(requested_asset))
-                    if not broker_asset:
+                    if asset not in active_asset_names:
                         status = "not_active"
                         error_detail = "Ativo não consta na lista ativa confirmada no início da sessão."
                     else:
                         try:
-                            # Consulta com o símbolo oficial da corretora, mas mantém
-                            # o nome solicitado como chave de retorno para o scanner.
-                            candles = _candles(client, broker_asset, cmd["tf"], cmd["count"]) or []
+                            candles = _candles(client, asset, cmd["tf"], cmd["count"]) or []
                             if not candles:
                                 status = "empty"
                                 error_detail = "A API da corretora retornou zero candles para este ativo."
                             else:
-                                out[requested_asset] = candles
+                                out[asset] = candles
                         except Exception as exc:
                             status = "error"
                             error_detail = f"{type(exc).__name__}: {exc}"[:400]
-                            logger.exception("Falha real ao buscar candles do ativo %s", broker_asset)
+                            logger.exception("Falha real ao buscar candles do ativo %s", asset)
                     totals[status] += 1
                     logger.info(
-                        "Candles ativo=%s simbolo_broker=%s status=%s quantidade=%d solicitado=%d detalhe=%s",
-                        requested_asset, broker_asset or "-", status, len(candles),
-                        int(cmd.get("count") or 0), error_detail or "-"
+                        "Candles ativo=%s status=%s quantidade=%d solicitado=%d detalhe=%s",
+                        asset, status, len(candles), int(cmd.get("count") or 0),
+                        error_detail or "-"
                     )
-                    # A resposta parcial usa a chave solicitada pelo scanner.
+                    # Resposta parcial mantém o fluxo de atualização por ativo.
+                    # O status permite diferenciar lista vazia de exceção e ativo inválido.
                     conn.send({
-                        "ok": True, "partial": True, "asset": requested_asset,
+                        "ok": True, "partial": True, "asset": asset,
                         "candles": candles, "candle_status": status,
                         "candle_error": error_detail, "candle_count": len(candles),
                     })
@@ -378,8 +332,8 @@ def worker_main(conn, broker: str, email: str, password: str, account_type: str)
                 if option_type == "turbo" and minutes != 1:
                     conn.send({"ok": False, "error": "Turbo exige expiração de 1 minuto nesta integração."})
                     continue
-                if option_type == "binary" and minutes == 1 and broker == "iqoption":
-                    conn.send({"ok": False, "error": "Na IQ Option, M1 deve ser enviado como Turbo; Binary exige M5 ou M15."})
+                if option_type == "binary" and minutes == 1:
+                    conn.send({"ok": False, "error": "A API roteia expiração de 1 minuto como Turbo; Binary exige M5 ou M15."})
                     continue
                 try:
                     ok, order_id = client.buy(amount, asset, action, minutes)
