@@ -713,6 +713,32 @@ def analyze_candles(candles: list[dict]) -> dict:
     lower_wick = min(last_open, last_close) - last_low
     upper_wick = last_high - max(last_open, last_close)
 
+    # O último item recebido pode ser a vela atual ainda aberta.
+    # O padrão é calculado exclusivamente em ip, que já está fechado.
+    pattern_open = float(df.open.iloc[ip])
+    pattern_close = float(df.close.iloc[ip])
+    pattern_high = float(df.high.iloc[ip])
+    pattern_low = float(df.low.iloc[ip])
+    pattern_range = max(pattern_high - pattern_low, 1e-12)
+    pattern_body = abs(pattern_close - pattern_open)
+    pattern_lower_wick = min(pattern_open, pattern_close) - pattern_low
+    pattern_upper_wick = pattern_high - max(pattern_open, pattern_close)
+    pattern_body_ratio = pattern_body / pattern_range
+    hammer_candle = bool(
+        pattern_close > pattern_open
+        and pattern_body_ratio <= 0.35
+        and pattern_lower_wick >= max(pattern_body * 2.0, pattern_range * 0.45)
+        and pattern_upper_wick / pattern_range <= 0.20
+        and pattern_close >= pattern_low + pattern_range * 0.60
+    )
+    shooting_star_candle = bool(
+        pattern_close < pattern_open
+        and pattern_body_ratio <= 0.35
+        and pattern_upper_wick >= max(pattern_body * 2.0, pattern_range * 0.45)
+        and pattern_lower_wick / pattern_range <= 0.20
+        and pattern_close <= pattern_low + pattern_range * 0.40
+    )
+
     bullish_reversal_candle = (
         last_close > last_open
         and (
@@ -818,6 +844,17 @@ def analyze_candles(candles: list[dict]) -> dict:
             confirm_count = mean_reversion_confirmations
 
     # Confirmações técnicas não anulam a direção principal; apenas pontuam.
+
+    # Em qualquer zona de exaustão, não libera entrada sem o padrão confirmado
+    # no candle fechado anterior. A vela em formação não confirma martelo/estrela.
+    if buy_exhaustion_zone and (not hammer_candle or direction != "CALL"):
+        direction = "NEUTRO"
+        signal_mode = "WAIT_CLOSED_HAMMER"
+        confirm_count = 0
+    elif sell_exhaustion_zone and (not shooting_star_candle or direction != "PUT"):
+        direction = "NEUTRO"
+        signal_mode = "WAIT_CLOSED_SHOOTING_STAR"
+        confirm_count = 0
 
     diagnostics = _flow_diagnostics(df, atr_value)
 
@@ -2330,6 +2367,9 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     # A linha J identifica os extremos próprios do KDJ.
     kdj_overbought = bool(118.0 <= j_now <= 133.0)
     kdj_oversold = bool(-33.0 <= j_now <= 3.0)
+    # Zonas avaliadas no último candle FECHADO (índice ip), nunca na vela em formação.
+    buy_exhaustion_zone = bool(rsi_previous <= 23.0 or -33.0 <= j_previous <= 3.0)
+    sell_exhaustion_zone = bool(rsi_previous >= 77.0 or 118.0 <= j_previous <= 133.0)
     kdj_bull = kdj_flow_bull
     kdj_bear = kdj_flow_bear
     kdj_direction = "CALL" if kdj_bull else ("PUT" if kdj_bear else "NEUTRO")
@@ -2585,10 +2625,10 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     # todos os filtros coincidam. RSI, KDJ, pilha EMA, preço/estrutura e
     # fluxo/volume são evidências; o fluxo OHLCV é estimado, não book real.
     # Retorno à média: RSI extremo alinhado ao extremo J do KDJ e à direção da linha K.
-    kdj_reversal_put = bool(kdj_flow_bear and kdj_overbought)
-    kdj_reversal_call = bool(kdj_flow_bull and kdj_oversold)
-    rsi_reversal_put = bool(rsi_value >= 77.0 and rsi_falling)
-    rsi_reversal_call = bool(rsi_value <= 23.0 and rsi_rising)
+    kdj_reversal_put = bool(kdj_flow_bear and kdj_overbought and shooting_star_candle)
+    kdj_reversal_call = bool(kdj_flow_bull and kdj_oversold and hammer_candle)
+    rsi_reversal_put = bool(rsi_value >= 77.0 and rsi_falling and shooting_star_candle)
+    rsi_reversal_call = bool(rsi_value <= 23.0 and rsi_rising and hammer_candle)
     ema_stack_bull = bool(ma9_value > ma20_value > ma100_value)
     ema_stack_bear = bool(ma9_value < ma20_value < ma100_value)
 
@@ -2601,10 +2641,10 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         rsi_previous <= 23.0 and rsi_previous > rsi_before_previous
     )
     kdj_cross_down_previous = bool(
-        k_previous < k_before_previous and 104.0 <= j_previous <= 134.0
+        k_previous < k_before_previous and 118.0 <= j_previous <= 133.0
     )
     kdj_cross_up_previous = bool(
-        k_previous > k_before_previous and j_previous <= 2.0
+        k_previous > k_before_previous and -33.0 <= j_previous <= 3.0
     )
     ema_stack_bull_previous = bool(
         float(ma9.iloc[ip]) > float(ma20.iloc[ip]) > float(ma100.iloc[ip])
@@ -3235,6 +3275,16 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         ),
         "kdj_overbought": bool(kdj_overbought),
         "kdj_oversold": bool(kdj_oversold),
+        "buy_exhaustion_zone": bool(buy_exhaustion_zone),
+        "sell_exhaustion_zone": bool(sell_exhaustion_zone),
+        "hammer_candle_closed": bool(hammer_candle),
+        "shooting_star_candle_closed": bool(shooting_star_candle),
+        "exhaustion_candle_status": (
+            "HAMMER_CONFIRMED" if buy_exhaustion_zone and hammer_candle else
+            "SHOOTING_STAR_CONFIRMED" if sell_exhaustion_zone and shooting_star_candle else
+            "WAITING_CLOSED_CANDLE" if buy_exhaustion_zone or sell_exhaustion_zone else
+            "NOT_IN_EXHAUSTION"
+        ),
         "kdj_overbought_range": [118, 133],
         "kdj_oversold_range": [-33, 3],
         "rsi_overbought_range": [77, 100],
