@@ -707,7 +707,7 @@ def _signal_doc(
     tf_seconds = TIMEFRAME_SECONDS[tf]
     candle_close_ts = int(best.get("candle_close_at") or (now.timestamp() + tf_seconds))
     # Semiautomático: libera a pré-validação nos 20 segundos finais da vela.
-    # Automático: reavalia durante a formação, mas só autoriza após o fechamento.
+    # Automático: usa a aprovação técnica já concluída na varredura e envia diretamente.
     prepare_ts = (
         max(now.timestamp(), candle_close_ts - 20)
         if not state.get("auto_trade") else now.timestamp()
@@ -748,7 +748,10 @@ def _signal_doc(
         "candle_close_at": candle_close_iso,
         "prepare_at": prepare_iso,
         "entry_preparation": {
-            "status": "PRONTA_PARA_REVALIDACAO_IMEDIATA",
+            "status": (
+                "APROVADA_PARA_ENVIO_DIRETO"
+                if state.get("auto_trade") else "PRONTA_PARA_PREPARACAO_MANUAL"
+            ),
             "seconds_before_close": 20 if not state.get("auto_trade") else 0,
             "prepared_at": None,
         },
