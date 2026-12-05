@@ -3395,8 +3395,8 @@ def analyze_candles(candles: list[dict]) -> dict:
     fusion = _simultaneous_fusion(indicators)
     direction = fusion["direction"]
     indicators.update({
-        "strategy_version": "V17_RSI14_DIRECTION_KDJ933_CONFIRMATION",
-        "primary_strategy": "RSI14_DIRECTION_KDJ933_CONFIRMATION_ONLY",
+        "strategy_version": "V18_RSI50_KDJ_CROSS_FLOW_CANDLE_REAL_VOLUME",
+        "primary_strategy": "RSI50_KDJ_CROSS_FLOW_CANDLE_REAL_VOLUME",
         "fusion_model": "CONTINUOUS_NORMALIZED_MULTI_GROUP",
         "fusion_mode": "SIMULTANEOUS_NO_VOTING_NO_FIXED_GATE",
         "fusion_score": fusion["score"],
@@ -3409,7 +3409,7 @@ def analyze_candles(candles: list[dict]) -> dict:
         "rsi_exhaustion_priority": fusion["trigger_gate"].get("exhaustion_priority", "NORMAL"),
         "rsi_exhaustion_reversal_confirmed": bool(fusion["trigger_gate"].get("exhaustion_reversal_confirmed")),
         "rsi_exhaustion_priority_bonus": 12 if fusion["trigger_gate"].get("exhaustion_reversal_confirmed") else 0,
-        "rsi_kdj_primary_trigger_passed": bool(fusion["trigger_gate"].get("primary_rsi_kdj_aligned")),
+        "rsi_kdj_primary_trigger_passed": bool(fusion["trigger_gate"].get("passed")),
         "rsi_kdj_primary_trigger_reason": fusion["trigger_gate"].get("reason"),
         "multi_strategy_fallback_used": False,
         "entry_trigger_mode": fusion["trigger_gate"].get("trigger_mode", "RSI_KDJ_PRIMARY"),
@@ -3439,7 +3439,7 @@ def analyze_candles(candles: list[dict]) -> dict:
         "strategy_modules_active": fusion["active_modules"],
         "entry_filter_passed": direction in ("CALL", "PUT"),
         "candidate_direction": direction,
-        "final_entry_confirmation": fusion["trigger_gate"].get("trigger_mode", "RSI_KDJ_PRIMARY") + "_CONFIRMED" if direction != "NEUTRO" else "WAIT_PRIMARY_OR_FALLBACK_CONFLUENCE",
+        "final_entry_confirmation": fusion["trigger_gate"].get("trigger_mode", "RSI_KDJ_PRIMARY") + "_CONFIRMED" if direction != "NEUTRO" else "WAIT_REQUIRED_TRIGGER_CONFIRMATIONS",
         "final_entry_confirmation_passed": direction != "NEUTRO",
         "final_entry_confirmation_reason": (
             fusion["reason"] if direction != "NEUTRO"
