@@ -1003,13 +1003,23 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
   async function api(path, options={}){
     const headers={...(options.headers||{})};
     if(options.body!==undefined)headers['Content-Type']='application/json';
+    const method=String(options.method||'GET').toUpperCase();
     let res;
-    try{
-      res=await fetch(API+path,{...options,headers,credentials:'same-origin'});
-    }catch(err){
-      if(err&&err.name==='AbortError')throw new Error('A solicitação ao servidor expirou. Verifique a conexão e tente novamente.');
-      if(err instanceof TypeError)throw new Error('Falha de comunicação com o servidor (Failed to fetch). A API não respondeu; confira a conexão e o status do serviço.');
-      throw err;
+    // GET de estado/histórico pode ser repetido com segurança; POST de ordem
+    // nunca é repetido automaticamente para evitar duplicidade na corretora.
+    for(let attempt=0;attempt<(method==='GET'?2:1);attempt++){
+      try{
+        res=await fetch(API+path,{...options,headers,credentials:'same-origin'});
+        break;
+      }catch(err){
+        if(err&&err.name==='AbortError')throw new Error('A solicitação ao servidor expirou. Verifique a conexão.');
+        if(err instanceof TypeError&&method==='GET'&&attempt===0){
+          await new Promise(resolve=>setTimeout(resolve,400));
+          continue;
+        }
+        if(err instanceof TypeError)throw new Error('Falha de comunicação com o servidor (Failed to fetch). O envio não será repetido automaticamente; confira o histórico e a corretora antes de tentar novamente.');
+        throw err;
+      }
     }
     let data={};try{data=await res.json()}catch(_){}
     if(!res.ok)throw new Error(data.detail||data.message||data.error||`Erro HTTP ${res.status}`);
