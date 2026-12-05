@@ -49,7 +49,6 @@ def test_strategy_smoke_with_valid_ohlcv():
     assert "kdj_j_cross_down" in indicators
     assert "candle_force_direction" in indicators
     assert indicators["volatility_filter_applied"] is False
-    assert indicators["volatility_filter_applied"] is False
 
 
 def test_strategy_rejects_history_below_55_closed_candles():
