@@ -576,9 +576,9 @@ def analyze_candles(candles: list[dict]) -> dict:
     close, high, low = df.close, df.high, df.low
     ma9, ma20, ma100 = ema(close, 9), ema(close, 20), ema(close, 100)
     
-    rsi14 = rsi(close, 9)
+    rsi14 = rsi(close, 14)
     cog_series = center_of_gravity(close, period=10)
-    k, d, j = kdj_custom(high, low, close, period=9)
+    k, d, j = kdj_custom(high, low, close, period=21)
     fast_stoch, slow_stoch = dual_stochastic(df, fast_p=5, slow_p=21)
     
     i, ip = len(df) - 1, len(df) - 2
@@ -1185,7 +1185,7 @@ def analyze_candles(candles: list[dict]) -> dict:
             "VENDA" if rsi_bear else
             "NEUTRO"
         ),
-        "rsi_period": 9,
+        "rsi_period": 14,
         "rsi_overbought": 90,
         "rsi_oversold": 10,
         "adx": round(adx_value, 2),
