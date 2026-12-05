@@ -223,6 +223,45 @@ def make_token(user_id: str, email: str) -> str:
     return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALG)
 
 
+# Até dois aparelhos ativos por conta Purple Signal. O identificador é gerado
+# pelo frontend e enviado em X-Purple-Device-Id em todas as chamadas autenticadas.
+_DEVICE_LIMIT = 2
+_DEVICE_TTL = timedelta(minutes=5)
+_DEVICE_LOCKS: dict[str, asyncio.Lock] = {}
+
+
+async def _register_account_device(user_id: str, request: Request) -> None:
+    device_id = str(request.headers.get("X-Purple-Device-Id", "")).strip()
+    if not re.fullmatch(r"[A-Za-z0-9._:-]{8,128}", device_id):
+        raise HTTPException(status_code=400, detail="Identificação do aparelho inválida. Atualize o Purple Signal.")
+
+    lock = _DEVICE_LOCKS.setdefault(user_id, asyncio.Lock())
+    async with lock:
+        now = utc_now()
+        record = await db.device_sessions.find_one({"_id": user_id}, {"devices": 1})
+        devices = (record or {}).get("devices", [])
+        active = [
+            item for item in devices
+            if isinstance(item, dict)
+            and item.get("device_id")
+            and isinstance(item.get("last_seen"), datetime)
+            and item["last_seen"] >= now - _DEVICE_TTL
+        ]
+        known = next((item for item in active if item.get("device_id") == device_id), None)
+        if not known and len(active) >= _DEVICE_LIMIT:
+            raise HTTPException(
+                status_code=403,
+                detail="Limite atingido: esta conta Purple Signal já está conectada em 2 aparelhos. Encerre a sessão de um deles para liberar outro.",
+            )
+        active = [item for item in active if item.get("device_id") != device_id]
+        active.append({"device_id": device_id, "last_seen": now})
+        await db.device_sessions.update_one(
+            {"_id": user_id},
+            {"$set": {"devices": active, "updated_at": now}},
+            upsert=True,
+        )
+
+
 async def get_current_user(request: Request) -> dict:
     token = request.cookies.get("access_token")
     if not token:
@@ -250,6 +289,8 @@ async def get_current_user(request: Request) -> dict:
         raise HTTPException(status_code=403, detail="Conta bloqueada. Entre em contato com o suporte.")
     # Contas comuns só acessam a Área do Cliente até a Affstore confirmar
     # um evento Registration associado ao token individual deste membro.
+    if str(user.get("role", "")).lower() != "admin":
+        await _register_account_device(user["id"], request)
     if str(user.get("role", "")).lower() != "admin" and not user.get("affiliate_verified"):
         allowed_prefixes = ("/api/auth/", "/api/members/", "/api/admin/")
         if not request.url.path.startswith(allowed_prefixes):
@@ -3192,7 +3233,7 @@ async def admin_grant_member_auto(user_id: str, payload: MemberAutoGrantIn, user
 
 
 @api.post("/auth/register")
-async def register(payload: RegisterIn, response: Response):
+async def register(payload: RegisterIn, request: Request, response: Response):
     email = payload.email.lower()
     if await db.users.find_one({"email": email}):
         raise HTTPException(status_code=400, detail="E-mail já cadastrado")
@@ -3210,6 +3251,7 @@ async def register(payload: RegisterIn, response: Response):
         "created_at": iso_now(),
     }
     await db.users.insert_one(user)
+    await _register_account_device(user["id"], request)
 
     token = make_token(user["id"], user["email"])
     set_auth_cookie(response, token)
@@ -3225,7 +3267,7 @@ async def register(payload: RegisterIn, response: Response):
 
 
 @api.post("/auth/login")
-async def login(payload: LoginIn, response: Response):
+async def login(payload: LoginIn, request: Request, response: Response):
     email = payload.email.lower()
     user = await db.users.find_one({"email": email})
 
@@ -3233,6 +3275,8 @@ async def login(payload: LoginIn, response: Response):
         raise HTTPException(status_code=401, detail="Credenciais inválidas")
 
     await _member_record_today(user["id"])
+    if str(user.get("role", "")).lower() != "admin":
+        await _register_account_device(user["id"], request)
     token = make_token(user["id"], user["email"])
     set_auth_cookie(response, token)
 
@@ -3269,9 +3313,28 @@ async def broker_connect(
     user=Depends(get_current_user),
 ):
     user_id = user["id"]
-    old = _BROKER_SESSIONS.pop(user_id, None)
+    old = _BROKER_SESSIONS.get(user_id)
+    requested_broker = str(payload.broker).strip().lower()
+    requested_email = str(payload.email).strip().lower()
+    requested_type = str(payload.account_type).strip().lower()
+
+    # O segundo aparelho reutiliza a sessão da mesma conta IQ Option.
+    # Não derruba scanner nem conexão já ativos.
+    if old and old.connected:
+        same_broker_account = (
+            str(old.broker).strip().lower() == requested_broker
+            and str(old.email).strip().lower() == requested_email
+            and str(old.account_type).strip().lower() == requested_type
+        )
+        if same_broker_account:
+            return {**_session_out(old), "shared_session": True, "message": "Esta conta IQ Option já está conectada. Painel e operações compartilhados."}
+        raise HTTPException(
+            status_code=409,
+            detail="Já existe uma conta IQ Option conectada neste usuário Purple Signal. Para manter os dois aparelhos sincronizados, conecte a mesma conta IQ Option nos dois.",
+        )
 
     if old:
+        _BROKER_SESSIONS.pop(user_id, None)
         await _stop_scan(user_id)
         disconnect_broker(old)
 
@@ -3289,7 +3352,7 @@ async def broker_connect(
         raise HTTPException(status_code=502, detail=str(exc))
 
     _BROKER_SESSIONS[user_id] = session
-    return _session_out(session)
+    return {**_session_out(session), "shared_session": False}
 
 
 @api.post("/broker/disconnect")
