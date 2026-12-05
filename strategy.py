@@ -2989,67 +2989,69 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
                     min(88, 30 + candidate_scores[direction] * 4),
                 )
 
-    # --- Bloqueio de entrada a favor da exaustão (preservando reversão válida) ---
+    # --- Exaustão: bloquear continuação e exigir cruzamento TOTAL da linha J ---
     entry_context_warnings = []
-    valid_reversal_modes = (
-        "MEAN_REVERSION",
-        "DIRECTIONAL_REVERSAL_ALERT",
-        "RSI_EXTREME_KDJ_FAST_MA_REVERSAL",
-        "EMA_MOMENTUM_CONFLICT_REVERSAL",
-        # Modo do gatilho prioritário RSI + KDJ J existente nesta MAIN.
-        "RSI_KDJ_J_CROSS",
-    )
-    # Em zona de exaustão, o nome do modo não basta para liberar entrada:
-    # exige reversão confirmada por preço/candle e uma evidência adicional.
+    buy_exhaustion_active = bool(buy_exhausted or near_buy_exhaustion)
+    sell_exhaustion_active = bool(sell_exhausted or near_sell_exhaustion)
+
+    # Cruzamento TOTAL: J precisa sair do lado oposto e fechar além de K e D.
+    # RSI deve confirmar a mesma direção. Inclinação sem cruzamento não libera.
     confirmed_put_reversal = bool(
-        reversal_put
-        or (
-            rsi_kdj_bearish_alignment
-            and bearish_price_evidence
-            and (bearish_structure_evidence or bearish_flow_evidence)
-        )
-        or (
-            reversal_alert_confirmed
-            and reversal_alert_direction == "PUT"
-        )
-        or bearish_reversal_confirmed_after_bull_ema
+        rsi_falling
+        and j_crosses_down_kd
     )
     confirmed_call_reversal = bool(
-        reversal_call
-        or (
-            rsi_kdj_bullish_alignment
-            and bullish_price_evidence
-            and (bullish_structure_evidence or bullish_flow_evidence)
-        )
-        or (
-            reversal_alert_confirmed
-            and reversal_alert_direction == "CALL"
-        )
-        or bullish_reversal_confirmed_after_bear_ema
-    )
-    is_valid_put_reversal = bool(
-        signal_mode in valid_reversal_modes
-        and direction == "PUT"
-        and (not sell_exhausted or confirmed_put_reversal)
-    )
-    is_valid_call_reversal = bool(
-        signal_mode in valid_reversal_modes
-        and direction == "CALL"
-        and (not buy_exhausted or confirmed_call_reversal)
+        rsi_rising
+        and j_crosses_up_kd
     )
 
-    if direction == "CALL" and buy_exhausted and not is_valid_call_reversal:
-        entry_context_warnings.append("EXAUSTAO_COMPRA_CALL_SEM_REVERSAO_CONFIRMADA_BLOQUEADA")
-        entry_filter_reasons.append("EXAUSTAO_COMPRA_CALL_SEM_REVERSAO_CONFIRMADA_BLOQUEADA")
-        direction = "NEUTRO"
-        signal_mode = "NONE"
-        confirm_count = 0
-    elif direction == "PUT" and sell_exhausted and not is_valid_put_reversal:
-        entry_context_warnings.append("EXAUSTAO_VENDA_PUT_SEM_REVERSAO_CONFIRMADA_BLOQUEADA")
-        entry_filter_reasons.append("EXAUSTAO_VENDA_PUT_SEM_REVERSAO_CONFIRMADA_BLOQUEADA")
-        direction = "NEUTRO"
-        signal_mode = "NONE"
-        confirm_count = 0
+    # Topo / exaustão compradora: nunca comprar a favor da alta nesta zona.
+    # Só aceita venda após J cruzar completamente abaixo de K e D.
+    if buy_exhaustion_active:
+        if direction == "CALL":
+            entry_context_warnings.append(
+                "EXAUSTAO_TOPO_BLOQUEIA_CALL_A_FAVOR_DA_TENDENCIA"
+            )
+            entry_filter_reasons.append(
+                "EXAUSTAO_TOPO_BLOQUEIA_CALL_A_FAVOR_DA_TENDENCIA"
+            )
+            direction = "NEUTRO"
+            signal_mode = "NONE"
+            confirm_count = 0
+        elif direction == "PUT" and not confirmed_put_reversal:
+            entry_context_warnings.append(
+                "EXAUSTAO_TOPO_AGUARDANDO_CRUZAMENTO_TOTAL_J_ABAIXO_K_D"
+            )
+            entry_filter_reasons.append(
+                "EXAUSTAO_TOPO_AGUARDANDO_CRUZAMENTO_TOTAL_J_ABAIXO_K_D"
+            )
+            direction = "NEUTRO"
+            signal_mode = "NONE"
+            confirm_count = 0
+
+    # Fundo / exaustão vendedora: nunca vender a favor da queda nesta zona.
+    # Só aceita compra após J cruzar completamente acima de K e D.
+    if sell_exhaustion_active:
+        if direction == "PUT":
+            entry_context_warnings.append(
+                "EXAUSTAO_FUNDO_BLOQUEIA_PUT_A_FAVOR_DA_TENDENCIA"
+            )
+            entry_filter_reasons.append(
+                "EXAUSTAO_FUNDO_BLOQUEIA_PUT_A_FAVOR_DA_TENDENCIA"
+            )
+            direction = "NEUTRO"
+            signal_mode = "NONE"
+            confirm_count = 0
+        elif direction == "CALL" and not confirmed_call_reversal:
+            entry_context_warnings.append(
+                "EXAUSTAO_FUNDO_AGUARDANDO_CRUZAMENTO_TOTAL_J_ACIMA_K_D"
+            )
+            entry_filter_reasons.append(
+                "EXAUSTAO_FUNDO_AGUARDANDO_CRUZAMENTO_TOTAL_J_ACIMA_K_D"
+            )
+            direction = "NEUTRO"
+            signal_mode = "NONE"
+            confirm_count = 0
 
     # Alerta ainda não confirmado é informativo: não bloqueia o scanner nem
     # apaga o candidato principal. Quando a reversão confirma, ela prevalece.
