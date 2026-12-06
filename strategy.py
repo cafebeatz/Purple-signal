@@ -597,18 +597,6 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     close, high, low = df.close, df.high, df.low
     i, ip = len(df) - 1, len(df) - 2
     price = float(close.iloc[i])
-
-    # ETAPA 1 — análise principal: fluxo e pressão estimados a partir de OHLCV.
-    flow_data = _flow_components(df)
-    flow_side = flow_data["direction"]
-    flow_pressure = float(flow_data["pressure"])
-
-    # ATR é calculado aqui apenas como escala técnica para normalizar as análises.
-    # A avaliação da qualidade/volatilidade do mercado fica na etapa 4.
-    atr_series = wilder_atr(high, low, close, 14)
-    atr_value = float(atr_series.iloc[i]) if pd.notna(atr_series.iloc[i]) else 0.0
-
-    # ETAPA 2 — tendência: alinhamento das EMAs 9/20/50/100.
     ma9, ma20, ma50, ma100 = (ema(close, p) for p in (9, 20, 50, 100))
     e9, e20, e50, e100 = (float(x.iloc[i]) for x in (ma9, ma20, ma50, ma100))
     e9_prev, e20_prev, e50_prev, e100_prev = (
@@ -621,11 +609,31 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         "PUT" if ml < ms and mh < 0 and mh <= mh_prev else "NEUTRO"
     )
 
+    # ETAPA 4 — qualidade do mercado: ADX, ATR relativo e lateralização.
+    adx_series, _ = _adx(high, low, close, 14)
+    adx_value = float(adx_series.iloc[i])
+    atr_reference = atr_series.tail(50).dropna()
+    atr_median = float(atr_reference.median()) if len(atr_reference) else 0.0
+    atr_ratio = atr_value / atr_median if atr_median > 0 else 1.0
+    volatility_too_low = bool(atr_median > 0 and atr_ratio < 0.35)
+    volatility_spike = bool(atr_median > 0 and atr_ratio > 2.50)
+    sideways = adx_value < 16
+
     ema_call = e9 > e20 and e20 > e50 and price > e100 and e9 > e9_prev and e20 >= e20_prev
     ema_put = e9 < e20 and e20 < e50 and price < e100 and e9 < e9_prev and e20 <= e20_prev
     ema_side = "CALL" if ema_call else "PUT" if ema_put else "NEUTRO"
 
-    # ETAPA 2 — tendência: inclinação normalizada e alinhamento das EMAs.
+    # ETAPA 1 — análise principal: fluxo e pressão estimados a partir de OHLCV.
+    flow_data = _flow_components(df)
+    flow_side = flow_data["direction"]
+    flow_pressure = float(flow_data["pressure"])
+
+    # ATR é calculado aqui apenas como escala técnica para normalizar as análises.
+    # A avaliação da qualidade/volatilidade do mercado fica na etapa 4.
+    atr_series = wilder_atr(high, low, close, 14)
+    atr_value = float(atr_series.iloc[i]) if pd.notna(atr_series.iloc[i]) else 0.0
+
+    # ETAPA 2 — tendência: alinhamento e inclinação das EMAs 9/20/50/100.
     trend_data = _trend_component(close, atr_value)
     trend_side = trend_data["direction"]
     diagnostics = _flow_diagnostics(df, atr_value)
@@ -704,16 +712,6 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         side: sum(weights[k] for k, active in side_votes.items() if active)
         for side, side_votes in votes.items()
     }
-    # ETAPA 4 — qualidade do mercado: ADX, ATR relativo e lateralização.
-    adx_series, _ = _adx(high, low, close, 14)
-    adx_value = float(adx_series.iloc[i])
-    atr_reference = atr_series.tail(50).dropna()
-    atr_median = float(atr_reference.median()) if len(atr_reference) else 0.0
-    atr_ratio = atr_value / atr_median if atr_median > 0 else 1.0
-    volatility_too_low = bool(atr_median > 0 and atr_ratio < 0.35)
-    volatility_spike = bool(atr_median > 0 and atr_ratio > 2.50)
-    sideways = adx_value < 16
-
     direction = "NEUTRO"
     if not sideways and not volatility_too_low and not volatility_spike:
         if scores["CALL"] >= 5 and scores["CALL"] - scores["PUT"] >= 2:
@@ -1859,8 +1857,9 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     )
 
 
-    # RSI 14 preservado. A linha 50 define o lado direcional;
-    # 83 e 10 são zonas de exaustão, sem reversão automática.
+    # RSI 14 preservado. Entre 20 e 28, a direção é avaliada:
+    # subindo favorece CALL; caindo permanece em observação perto da sobrevenda,
+    # sem ser convertido automaticamente em sinal de PUT.
     rsi_rising = rsi_value > rsi_previous
     rsi_falling = rsi_value < rsi_previous
     rsi_ma = sma(rsi14, 9)
@@ -1918,14 +1917,14 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     )
     ema_direction = "CALL" if ma_bull else ("PUT" if ma_bear else "NEUTRO")
 
-    # KDJ: a linha K usa 50 como divisor direcional e 90/10 como exaustão.
-    # A inclinação continua disponível como diagnóstico, mas não exige cruzamento.
+    # A linha rápida K define o gatilho direcional; não exige cruzamento K/D.
     kdj_flow_bull = bool(k_now > k_previous)
     kdj_flow_bear = bool(k_now < k_previous)
-    kdj_overbought = bool(k_now >= 90.0)
-    kdj_oversold = bool(k_now <= 10.0)
-    kdj_bull = bool(k_now > 50.0 and not kdj_overbought)
-    kdj_bear = bool(k_now < 50.0 and not kdj_oversold)
+    # A linha J identifica os extremos próprios do KDJ.
+    kdj_overbought = bool(118.0 <= j_now <= 133.0)
+    kdj_oversold = bool(-33.0 <= j_now <= 3.0)
+    kdj_bull = kdj_flow_bull
+    kdj_bear = kdj_flow_bear
     kdj_direction = "CALL" if kdj_bull else ("PUT" if kdj_bear else "NEUTRO")
 
     # Gatilho prioritário de reversão nos extremos do RSI.
@@ -1947,10 +1946,16 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     rsi_50_put_aligned = bool(
         rsi_at_50_zone and kdj_flow_bear and rsi_ma_falling
     )
-    # RSI: acima de 50 favorece compra; abaixo de 50 favorece venda.
-    # 83/10 são extremos de exaustão: não geram entrada atrasada nem reversão automática.
-    rsi_bull = bool(rsi_value > 50.0 and rsi_value < 83.0)
-    rsi_bear = bool(rsi_value < 50.0 and rsi_value > 10.0)
+    rsi_bull = bool(
+        rsi_50_call_aligned
+        if rsi_at_50_zone
+        else ((rsi_value < 49.5 and rsi_rising) or (rsi_value <= 23.0 and rsi_rising))
+    )
+    rsi_bear = bool(
+        rsi_50_put_aligned
+        if rsi_at_50_zone
+        else ((rsi_value > 50.5 and rsi_falling) or (rsi_value >= 77.0 and rsi_falling))
+    )
 
     # O alinhamento bruto é refinado depois da leitura do candle: a inclinação
     # simultânea de RSI/KDJ, sozinha, não deve disparar um sinal antecipado.
@@ -2040,18 +2045,11 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         and price_rejecting_ema20_call
     )
 
-    # RSI + KDJ só concordam quando estão do mesmo lado de 50.
-    # A força do candle será conferida no fechamento antes de liberar a direção.
-    rsi_kdj_bullish_alignment = bool(
-        rsi_value > 50.0 and k_now > 50.0
-        and rsi_value < 83.0 and k_now < 90.0
-        and bullish_reversal_candle
-    )
-    rsi_kdj_bearish_alignment = bool(
-        rsi_value < 50.0 and k_now < 50.0
-        and rsi_value > 10.0 and k_now > 10.0
-        and bearish_reversal_candle
-    )
+    # Gatilho principal: RSI e linha J precisam concordar.
+    # J deve cruzar K e D juntos; não há exigência de RSI em 10/90,
+    # nem confirmação por candle, EMA ou fluxo.
+    rsi_kdj_bullish_alignment = bool(rsi_rising and j_crosses_up_kd)
+    rsi_kdj_bearish_alignment = bool(rsi_falling and j_crosses_down_kd)
     rsi_kdj_j_priority = bool(
         rsi_kdj_bullish_alignment or rsi_kdj_bearish_alignment
     )
@@ -2420,62 +2418,6 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
             direction = "NEUTRO"
             confirm_count = 0
 
-
-    # Regra de concordância RSI/KDJ:
-    # lados opostos de 50 significam conflito; aguarda o próximo candle fechado.
-    # Se o candle anterior estava em conflito, a direção só é liberada agora
-    # quando RSI, KDJ e força do candle atual concordarem.
-    rsi_kdj_conflict = bool((rsi_value > 50.0) != (k_now > 50.0))
-    previous_rsi_kdj_conflict = bool(
-        (rsi_previous > 50.0) != (k_previous > 50.0)
-    )
-    rsi_kdj_upper_exhaustion = bool(rsi_value >= 83.0 or k_now >= 90.0)
-    rsi_kdj_lower_exhaustion = bool(rsi_value <= 10.0 or k_now <= 10.0)
-    current_candle_call = bool(last_close > last_open)
-    current_candle_put = bool(last_close < last_open)
-
-    if rsi_kdj_conflict:
-        direction = "NEUTRO"
-        signal_mode = "WAIT_RSI_KDJ_CONFLICT"
-        confirm_count = 0
-    elif rsi_kdj_upper_exhaustion or rsi_kdj_lower_exhaustion:
-        direction = "NEUTRO"
-        signal_mode = "WAIT_RSI_KDJ_EXHAUSTION"
-        confirm_count = 0
-    elif rsi_value > 50.0 and k_now > 50.0:
-        if current_candle_call:
-            direction = "CALL"
-            signal_mode = "RSI_KDJ_CANDLE_ALIGNMENT"
-            confirm_count = max(confirm_count, 2)
-        else:
-            direction = "NEUTRO"
-            signal_mode = "WAIT_RSI_KDJ_NEXT_CANDLE"
-            confirm_count = 0
-    elif rsi_value < 50.0 and k_now < 50.0:
-        if current_candle_put:
-            direction = "PUT"
-            signal_mode = "RSI_KDJ_CANDLE_ALIGNMENT"
-            confirm_count = max(confirm_count, 2)
-        else:
-            direction = "NEUTRO"
-            signal_mode = "WAIT_RSI_KDJ_NEXT_CANDLE"
-            confirm_count = 0
-
-    # Quando a vela anterior estava em conflito, nunca usar a leitura antiga:
-    # somente o fechamento atual, já alinhado, pode definir a direção.
-    if previous_rsi_kdj_conflict and not rsi_kdj_conflict:
-        if rsi_value > 50.0 and k_now > 50.0 and current_candle_call and not rsi_kdj_upper_exhaustion:
-            direction = "CALL"
-            signal_mode = "RSI_KDJ_NEXT_CANDLE_CONFIRMED"
-            confirm_count = max(confirm_count, 2)
-        elif rsi_value < 50.0 and k_now < 50.0 and current_candle_put and not rsi_kdj_lower_exhaustion:
-            direction = "PUT"
-            signal_mode = "RSI_KDJ_NEXT_CANDLE_CONFIRMED"
-            confirm_count = max(confirm_count, 2)
-        else:
-            direction = "NEUTRO"
-            signal_mode = "WAIT_RSI_KDJ_NEXT_CANDLE"
-            confirm_count = 0
 
     diagnostics = _flow_diagnostics(df, atr_value)
     last_candle_direction = (
@@ -2862,8 +2804,8 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
             "CALL" if bullish_reversal_confirmed_after_bear_ema else "NEUTRO"
         ),
         "rsi_status": (
-            "SOBRECOMPRA" if rsi_value >= 83 else
-            "SOBREVENDA" if rsi_value <= 10 else
+            "SOBRECOMPRA" if rsi_value >= 77 else
+            "SOBREVENDA" if rsi_value <= 23 else
             "COMPRA" if rsi_near_oversold_rising else
             "PROXIMO_SOBREVENDA_AVALIAR" if rsi_near_oversold_falling else
             "COMPRA" if rsi_bull else
@@ -2875,8 +2817,8 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
             "DOWN" if rsi_near_oversold_falling else "FLAT"
         ),
         "rsi_period": 14,
-        "rsi_overbought": 83,
-        "rsi_oversold": 10,
+        "rsi_overbought": 77,
+        "rsi_oversold": 23,
         "rsi_direction": "UP" if rsi_rising else "DOWN" if rsi_falling else "FLAT",
         "kdj_fast_direction": "UP" if kdj_flow_bull else "DOWN" if kdj_flow_bear else "FLAT",
         "rsi_kdj_bullish_alignment": bool(rsi_kdj_bullish_alignment),
@@ -2886,15 +2828,10 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         ),
         "kdj_overbought": bool(kdj_overbought),
         "kdj_oversold": bool(kdj_oversold),
-        "kdj_overbought_range": [90, 100],
-        "kdj_oversold_range": [0, 10],
-        "rsi_overbought_range": [83, 100],
-        "rsi_oversold_range": [0, 10],
-        "rsi_kdj_midline": 50,
-        "rsi_kdj_conflict": bool(rsi_kdj_conflict),
-        "rsi_kdj_previous_conflict": bool(previous_rsi_kdj_conflict),
-        "rsi_kdj_upper_exhaustion": bool(rsi_kdj_upper_exhaustion),
-        "rsi_kdj_lower_exhaustion": bool(rsi_kdj_lower_exhaustion),
+        "kdj_overbought_range": [118, 133],
+        "kdj_oversold_range": [-33, 3],
+        "rsi_overbought_range": [77, 100],
+        "rsi_oversold_range": [0, 23],
         "adx": round(adx_value, 2),
         "adx_status": (
             "FORTE"
