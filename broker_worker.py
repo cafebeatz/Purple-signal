@@ -508,11 +508,61 @@ def worker_main(conn, broker: str, email: str, password: str, account_type: str)
                 if not closed:
                     conn.send({"ok": True, "done": False})
                 else:
-                    m = closed["msg"]
-                    win = m.get("win")
-                    profit = 0.0 if win == "equal" else (
-                        -float(m.get("sum", 0)) if win == "loose" else float(m.get("win_amount", 0)) - float(m.get("sum", 0)))
-                    conn.send({"ok": True, "done": True, "win": win, "profit": round(profit, 2)})
+                    m = closed.get("msg", closed) if isinstance(closed, dict) else {}
+                    if not isinstance(m, dict):
+                        m = {}
+
+                    # Polarium e IQ Option podem devolver estados diferentes.
+                    # Só encerramos a operação quando o estado recebido é conhecido.
+                    raw_outcome = next((
+                        m.get(key) for key in (
+                            "win", "result", "outcome", "status", "profit_status"
+                        ) if m.get(key) not in (None, "")
+                    ), None)
+                    outcome_text = str(raw_outcome).strip().lower()
+                    outcome_aliases = {
+                        "win": "WIN", "won": "WIN", "winner": "WIN",
+                        "success": "WIN", "profitable": "WIN", "1": "WIN",
+                        "loose": "LOSS", "loss": "LOSS", "lost": "LOSS",
+                        "lose": "LOSS", "defeat": "LOSS", "-1": "LOSS",
+                        "equal": "EMPATE", "draw": "EMPATE", "tie": "EMPATE",
+                        "refund": "EMPATE", "refunded": "EMPATE",
+                        "empate": "EMPATE", "0": "EMPATE",
+                    }
+                    normalized_outcome = outcome_aliases.get(outcome_text)
+                    if normalized_outcome is None:
+                        logger.warning(
+                            "Liquidação ainda não reconhecida order_id=%s broker=%s outcome=%r campos=%s",
+                            cmd.get("order_id"), broker, raw_outcome, list(m.keys())[:25],
+                        )
+                        conn.send({
+                            "ok": True, "done": False, "result_unknown": True,
+                            "raw_win": raw_outcome,
+                        })
+                        continue
+
+                    try:
+                        stake = float(m.get("sum") or m.get("amount") or 0)
+                    except (TypeError, ValueError):
+                        stake = 0.0
+                    if normalized_outcome == "EMPATE":
+                        profit = 0.0
+                    elif normalized_outcome == "LOSS":
+                        profit = -abs(stake)
+                    else:
+                        direct_profit = m.get("profit", m.get("net_profit"))
+                        if direct_profit is not None:
+                            profit = float(direct_profit)
+                        else:
+                            gross_payout = m.get("win_amount", m.get("winAmount", m.get("payout", 0)))
+                            profit = float(gross_payout or 0) - stake
+
+                    conn.send({
+                        "ok": True, "done": True,
+                        "result": normalized_outcome,
+                        "win": raw_outcome,
+                        "profit": round(profit, 2),
+                    })
             else:
                 conn.send({"ok": False, "error": f"op desconhecida {op}"})
         except Exception as e:  # noqa: BLE001
