@@ -1216,6 +1216,23 @@ async def _auto_trade_locked(
             "status": "ABERTA",
             "profit": None,
         }
+        # Congela a leitura técnica e as velas disponíveis no instante do aceite.
+        entry_candles = list((state.get("candles") or {}).get(doc.get("asset"), []) or [])
+        doc["operation_analysis"] = {
+            "entry_at": iso_now(),
+            "entry_price": float(doc.get("price") or 0),
+            "entry_reason": (
+                (doc.get("indicators") or {}).get("final_entry_confirmation_reason")
+                or (doc.get("indicators") or {}).get("reason")
+                or (doc.get("entry_review") or {}).get("reason")
+                or "Entrada aprovada pela estratégia principal; indicadores registrados abaixo."
+            ),
+            "indicators": dict(doc.get("indicators") or {}),
+            "entry_review": dict(doc.get("entry_review") or {}),
+            "candles_before": entry_candles[-30:],
+            "candles_after": [],
+            "snapshot_source": "cache_do_scanner_no_aceite_da_ordem",
+        }
         state["message"] = (
             f"Entrada autorizada enviada: {doc['asset']} "
             f"{doc['direction']} {session.currency} {amount:.2f}"
@@ -2055,6 +2072,10 @@ async def _settle_pending(user_id: str, session: BrokerSession) -> None:
                     }
                 )
 
+        analysis_candles = ((_state(user_id).get("candles") or {}).get(sig.get("asset"), []) or [])
+        if analysis_candles:
+            update["operation_analysis.candles_after"] = analysis_candles[-12:]
+        update["operation_analysis.settled_at"] = now.isoformat()
         saved = await db.signals.update_one(
             {"id": sig["id"], "user_id": user_id, "result": "PENDENTE"},
             {"$set": update},
@@ -4279,6 +4300,33 @@ async def signals_history(
         "stats": _history_stats(history_items),
         "session_id": state["session_id"],
         "session_started_at": state["session_started_at"],
+    }
+
+
+@api.get("/signals/{signal_id}/analysis")
+async def signal_operation_analysis(signal_id: str, user=Depends(get_current_user)):
+    """Entrega a análise detalhada de uma operação pertencente ao usuário autenticado."""
+    doc = await db.signals.find_one({"id": signal_id, "user_id": user["id"]}, {"_id": 0})
+    if not doc:
+        raise HTTPException(status_code=404, detail="Operação não encontrada.")
+    trade = doc.get("trade") or {}
+    if not trade.get("order_id") and str(trade.get("status") or "").upper() != "FECHADA":
+        raise HTTPException(status_code=409, detail="Este registro ainda não possui uma ordem executada para analisar.")
+    analysis = doc.get("operation_analysis") or {}
+    return {
+        "id": doc.get("id"), "asset": doc.get("asset"), "direction": doc.get("direction"),
+        "timeframe": doc.get("timeframe"), "broker": doc.get("broker"),
+        "account_type": doc.get("account_type"), "simulated": bool(doc.get("simulated")),
+        "confidence": doc.get("confidence"), "entry_price": analysis.get("entry_price", doc.get("price")),
+        "close_price": doc.get("close_price"), "entry_at": analysis.get("entry_at", doc.get("approved_at", doc.get("ts"))),
+        "expires_at": doc.get("expires_at"), "settled_at": doc.get("settled_at"),
+        "result": doc.get("result"), "profit": doc.get("profit", trade.get("profit")),
+        "trade": trade, "reason": analysis.get("entry_reason"),
+        "indicators": analysis.get("indicators") or doc.get("indicators") or {},
+        "entry_review": analysis.get("entry_review") or doc.get("entry_review") or {},
+        "candles_before": analysis.get("candles_before") or [],
+        "candles_after": analysis.get("candles_after") or [],
+        "snapshot_available": bool(analysis.get("candles_before")),
     }
 
 
