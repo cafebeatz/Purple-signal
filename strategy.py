@@ -919,6 +919,79 @@ def _analyze_filters_primary(candles: list[dict], strategy_config: dict | None =
         confidence = min(97, 35 + score * 5 + (5 if adx_value >= 25 else 0))
     else:
         confidence = min(97, 40 + score * 7 + (5 if adx_value >= 25 else 0))
+    module_labels = {
+        "flow": "Fluxo estimado",
+        "trend": "Tendência",
+        "rsi": "RSI",
+        "kdj": "KDJ",
+        "ema": "Médias móveis",
+        "macd": "MACD",
+        "candle_strength": "Força do candle",
+        "price_action": "Price Action",
+        "structure": "Estrutura de mercado",
+        "rsi_exhaustion": "Exaustão RSI",
+        "kdj_turn": "Virada KDJ",
+        "reversal_candle": "Candle de reversão",
+        "adx": "Força da tendência (ADX)",
+    }
+    module_values = {
+        "flow": f"{flow_side} · pressão {flow_pressure:.2f} · força {flow_data.get('strength', 0)} · fonte OHLCV estimado",
+        "trend": f"{trend_side} · força {trend_data.get('strength', 0)}",
+        "rsi": f"{rsi_value:.2f} · {'acima de 50' if rsi_value > 50 else 'abaixo de 50' if rsi_value < 50 else 'em 50'} · direção {rsi_side}",
+        "kdj": f"K {k_now:.2f} · D {d_now:.2f} · J {j_now:.2f} · direção {kdj_side}",
+        "ema": f"{ema_side} · EMA9 {e9:.8f} · EMA20 {e20:.8f} · EMA100 {e100:.8f}",
+        "macd": f"{macd_side} · histograma {mh:.6f}",
+        "candle_strength": f"{candle_side} · corpo {candle_body_ratio:.2f} · força compradora {diagnostics.get('buyer_strength_score', 0):.0f}/100 · vendedora {diagnostics.get('seller_strength_score', 0):.0f}/100",
+        "price_action": f"{advanced.get('price_action_direction', 'NEUTRO')} · padrão {advanced.get('price_action_pattern', 'N/D')}",
+        "structure": f"{structure.get('direction', 'NEUTRO')} · {structure.get('structure', 'N/D')}",
+        "rsi_exhaustion": f"RSI {rsi_value:.2f} · limiares {float(strategy_config.get('rsi_oversold', 20) or 20):.0f}/{float(strategy_config.get('rsi_overbought', 80) or 80):.0f}",
+        "kdj_turn": f"K {k_now:.2f} · D {d_now:.2f} · J {j_now:.2f}",
+        "reversal_candle": f"{candle_side} · pavio superior {diagnostics.get('upper_wick_ratio', 0):.2f} · inferior {diagnostics.get('lower_wick_ratio', 0):.2f}",
+        "adx": f"{adx_value:.2f} · {'forte' if adx_value >= 25 else 'moderado' if adx_value >= 20 else 'fraco'}",
+    }
+    selected_modules = list(strategy_votes.keys())
+    strategy_explanation = []
+    for module_name in selected_modules:
+        vote = str(strategy_votes.get(module_name, "NEUTRO")).upper()
+        aligned = vote == direction and direction in {"CALL", "PUT"}
+        status_label = "ALINHADO COM A ENTRADA" if aligned else "CONTRÁRIO À ENTRADA" if vote in {"CALL", "PUT"} else "SEM DIREÇÃO CONFIRMADA"
+        strategy_explanation.append({
+            "module": module_name,
+            "label": module_labels.get(module_name, module_name.replace("_", " ").title()),
+            "direction": vote,
+            "aligned": bool(aligned),
+            "status": status_label,
+            "value": module_values.get(module_name, "Sem leitura numérica disponível"),
+        })
+    if direction in {"CALL", "PUT"}:
+        strategy_explanation.append({
+            "module": "final_candle_check",
+            "label": "Confirmação final do candle",
+            "direction": candle_side,
+            "aligned": bool(candle_confirmed),
+            "status": "CONFIRMOU A ENTRADA" if candle_confirmed else "NÃO CONFIRMOU",
+            "value": (
+                f"Corpo {candle_body_ratio:.2f} · pavio superior {diagnostics.get('upper_wick_ratio', 0):.2f} "
+                f"· pavio inferior {diagnostics.get('lower_wick_ratio', 0):.2f} · "
+                f"força a favor {aligned_strength:.0f}/100 · força contrária {opposing_strength:.0f}/100"
+            ),
+        })
+        strategy_explanation.append({
+            "module": "opposing_force_check",
+            "label": "Pressão contrária",
+            "direction": "NEUTRO" if not opposing_force else ("PUT" if direction == "CALL" else "CALL"),
+            "aligned": not opposing_force,
+            "status": "SEM PRESSÃO CONTRÁRIA EXTREMA" if not opposing_force else "PRESSÃO CONTRÁRIA DETECTADA",
+            "value": "A análise final não identificou força oposta extrema." if not opposing_force else "Foi identificada força oposta extrema.",
+        })
+    strategy_reason = (
+        f"Modo {strategy_mode}: {strategy_reason} "
+        f"Direção final {direction}; {strategy_confirmations} confirmação(ões) de módulo, "
+        f"mínimo configurado {strategy_required}; candle final "
+        f"{'confirmado' if candle_confirmed else 'não confirmado'}; "
+        f"força contrária {'detectada' if opposing_force else 'não detectada'}."
+    )
+
     indicators = {
         "strategy_version": "V10_SELECTABLE_FLOW_TREND_COMBINATIONS",
         "strategy_mode": strategy_mode,
@@ -926,6 +999,9 @@ def _analyze_filters_primary(candles: list[dict], strategy_config: dict | None =
         "strategy_confirmations": int(strategy_confirmations),
         "strategy_required_confirmations": int(strategy_required),
         "strategy_reason": strategy_reason,
+        "strategy_explanation": strategy_explanation,
+        "strategy_selected_modules": selected_modules,
+        "strategy_mode_label": strategy_mode.replace("_", " ").upper(),
         "strategy_rsi_oversold_threshold": float(strategy_config.get("rsi_oversold", 20) or 20),
         "strategy_rsi_overbought_threshold": float(strategy_config.get("rsi_overbought", 80) or 80),
         "signal_mode": "FILTERS_RSI_KDJ_CONFLUENCE" if direction != "NEUTRO" else "NONE",
