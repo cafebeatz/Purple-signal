@@ -853,13 +853,13 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
 
       <section class="ps-card" id="current-session-history">
         <div class="ps-section-head"><div><span class="ps-kicker">RESULTADOS CONFIRMADOS</span><h2>Histórico da sessão atual</h2></div><span id="history-stats" class="ps-chip">Sem operações registradas</span></div>
-        <div class="table-wrap"><table><thead><tr><th>Horário</th><th>Ativo</th><th>Direção</th><th>Confiança</th><th>Resultado</th><th>Execução / ordem</th><th>Lucro</th></tr></thead><tbody id="history-body"><tr><td colspan="7" class="skeleton">Aguardando histórico do servidor…</td></tr></tbody></table></div>
+        <div class="table-wrap"><table><thead><tr><th>Horário</th><th>Ativo</th><th>Direção</th><th>Confiança</th><th>Resultado</th><th>Execução / ordem</th><th>Lucro</th><th>Análise</th></tr></thead><tbody id="history-body"><tr><td colspan="7" class="skeleton">Aguardando histórico do servidor…</td></tr></tbody></table></div>
       </section>
       <section class="ps-card" id="history-panel">
         <div class="ps-section-head"><div><span class="ps-kicker">ARQUIVO · SESSÕES ENCERRADAS</span><h2>Sessões anteriores</h2></div><div class="flex gap-2 flex-wrap"><button id="history-wipe" class="btn btn-danger text-xs" type="button">Apagar histórico de operações</button><button id="brain-wipe" class="btn btn-danger text-xs" type="button">Zerar aprendizagem</button><button id="archive-refresh" class="btn btn-secondary text-xs" type="button">Atualizar arquivo</button></div></div>
         <p class="ps-help">Apagar operações mantém a aprendizagem acumulada. Zerar aprendizagem apaga apenas a memória estatística do robô, sem apagar as operações.</p>
         <div class="table-wrap"><table><thead><tr><th>Início</th><th>Sinais</th><th>Vitórias</th><th>Derrotas</th><th>Acerto</th><th>Sessão</th></tr></thead><tbody id="archive-body"><tr><td colspan="6" class="skeleton">Aguardando arquivo…</td></tr></tbody></table></div>
-        <div class="ps-archive-search"><h3>Pesquisar operações arquivadas</h3><div class="ps-input-grid ps-archive-fields"><input id="archive-asset" class="field text-xs" placeholder="Ativo"><select id="archive-result" class="field text-xs"><option value="">Todos os resultados</option><option value="WIN">Vitória</option><option value="LOSS">Derrota</option><option value="PENDENTE">Pendente</option><option value="EMPATE">Empate</option></select><input id="archive-from" class="field text-xs" type="date" aria-label="Data inicial"><input id="archive-to" class="field text-xs" type="date" aria-label="Data final"></div><button id="archive-search" class="btn btn-secondary text-xs mt-2" type="button">Pesquisar arquivo</button><div class="table-wrap mt-3"><table><thead><tr><th>Horário</th><th>Ativo</th><th>Direção</th><th>Confiança</th><th>Resultado</th><th>Execução / ordem</th><th>Lucro</th></tr></thead><tbody id="archive-trades-body"><tr><td colspan="7" class="skeleton">Use os filtros para pesquisar operações anteriores.</td></tr></tbody></table></div></div>
+        <div class="ps-archive-search"><h3>Pesquisar operações arquivadas</h3><div class="ps-input-grid ps-archive-fields"><input id="archive-asset" class="field text-xs" placeholder="Ativo"><select id="archive-result" class="field text-xs"><option value="">Todos os resultados</option><option value="WIN">Vitória</option><option value="LOSS">Derrota</option><option value="PENDENTE">Pendente</option><option value="EMPATE">Empate</option></select><input id="archive-from" class="field text-xs" type="date" aria-label="Data inicial"><input id="archive-to" class="field text-xs" type="date" aria-label="Data final"></div><button id="archive-search" class="btn btn-secondary text-xs mt-2" type="button">Pesquisar arquivo</button><div class="table-wrap mt-3"><table><thead><tr><th>Horário</th><th>Ativo</th><th>Direção</th><th>Confiança</th><th>Resultado</th><th>Execução / ordem</th><th>Lucro</th><th>Análise</th></tr></thead><tbody id="archive-trades-body"><tr><td colspan="7" class="skeleton">Use os filtros para pesquisar operações anteriores.</td></tr></tbody></table></div></div>
       </section>
 
       <section class="ps-card" id="performance-panel">
@@ -1570,6 +1570,40 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
     knownOpenedOrderIds=current;
     if(opened)playOrderOpenedAlert();
   }
+  function analysisValue(value,digits=2){const n=Number(value);return Number.isFinite(n)?n.toFixed(digits):'—'}
+  function candleRows(candles){
+    const rows=Array.isArray(candles)?candles:[];
+    if(!rows.length)return '<p class="ps-help">Snapshot de velas não disponível para este registro.</p>';
+    return '<div class="table-wrap"><table><thead><tr><th>Momento</th><th>Abertura</th><th>Máxima</th><th>Mínima</th><th>Fechamento</th><th>Direção</th></tr></thead><tbody>'+
+      rows.map(c=>{const up=Number(c.close)>=Number(c.open);const d=new Date(Number(c.ts||0)*1000);return '<tr><td>'+escapeHtml(Number.isNaN(d.getTime())?'—':d.toLocaleString('pt-BR'))+'</td><td>'+analysisValue(c.open,5)+'</td><td>'+analysisValue(c.high,5)+'</td><td>'+analysisValue(c.low,5)+'</td><td>'+analysisValue(c.close,5)+'</td><td class="'+(up?'text-emerald-300':'text-rose-300')+'">'+(up?'ALTA':'BAIXA')+'</td></tr>'}).join('')+
+      '</tbody></table></div>';
+  }
+  async function openOperationAnalysis(id){
+    if(!id)return;
+    const modal=$('operation-analysis-modal'),content=$('operation-analysis-content');
+    modal.classList.remove('hidden');content.innerHTML='<p class="skeleton">Carregando análise da operação…</p>';
+    try{
+      const d=await api('/signals/'+encodeURIComponent(id)+'/analysis');
+      const ind=d.indicators||{},trade=d.trade||{},review=d.entry_review||{};
+      const keys=['rsi','k','d','j','ma9','ma20','ma100','ema9','ema20','ema100','adx'];
+      const indicators=keys.filter(k=>ind[k]!==undefined&&ind[k]!==null).map(k=>'<div class="readout"><span>'+escapeHtml(k.toUpperCase())+'</span><strong>'+escapeHtml(analysisValue(ind[k],2))+'</strong></div>').join('');
+      content.innerHTML=
+        '<div class="grid grid-cols-2 md:grid-cols-4 gap-2">'+
+        '<div class="readout"><span>ATIVO / DIREÇÃO</span><strong>'+escapeHtml(d.asset)+' · '+escapeHtml(d.direction)+'</strong></div>'+
+        '<div class="readout"><span>ENTRADA</span><strong>'+escapeHtml(analysisValue(d.entry_price,5))+'</strong></div>'+
+        '<div class="readout"><span>FECHAMENTO</span><strong>'+escapeHtml(analysisValue(d.close_price,5))+'</strong></div>'+
+        '<div class="readout"><span>RESULTADO</span><strong class="'+(d.result==='WIN'?'text-emerald-300':d.result==='LOSS'?'text-rose-300':'')+'">'+escapeHtml(d.result||'PENDENTE')+' · '+escapeHtml(analysisValue(d.profit))+'</strong></div></div>'+
+        '<section class="ps-card"><h3 class="font-bold mb-2">Por que entrou?</h3><p class="text-sm">'+escapeHtml(d.reason||review.final_confirmation_reason||review.reason||'Motivo textual não foi registrado nesta operação.')+'</p><p class="ps-help">Confiança: '+escapeHtml(d.confidence??'—')+'% · Corretora: '+escapeHtml(d.broker||'—')+' · Conta: '+escapeHtml(d.account_type||'—')+' · Ordem: '+escapeHtml(trade.order_id||'—')+'</p></section>'+
+        '<section class="ps-card"><h3 class="font-bold mb-2">Indicadores registrados na entrada</h3><div class="grid grid-cols-2 md:grid-cols-4 gap-2">'+(indicators||'<p class="ps-help">Indicadores não disponíveis.</p>')+'</div></section>'+
+        '<section class="ps-card"><h3 class="font-bold mb-2">Velas anteriores e contexto da entrada</h3>'+candleRows(d.candles_before)+'</section>'+
+        '<section class="ps-card"><h3 class="font-bold mb-2">Velas após a entrada / encerramento</h3>'+candleRows(d.candles_after)+'</section>'+
+        '<p class="ps-help">Entrada: '+escapeHtml(dateFmt(d.entry_at))+' · Expiração: '+escapeHtml(dateFmt(d.expires_at))+' · Liquidação: '+escapeHtml(dateFmt(d.settled_at))+'</p>'+
+        (!d.snapshot_available?'<p class="ps-help text-amber-200">Esta operação é anterior ao registro detalhado. Dados não gravados no momento da entrada não podem ser reconstruídos com precisão.</p>':'');
+    }catch(err){content.innerHTML='<p class="text-rose-300">'+escapeHtml(err.message)+'</p>'}
+  }
+  document.addEventListener('click',event=>{const button=event.target.closest('[data-operation-analysis]');if(button)openOperationAnalysis(button.getAttribute('data-operation-analysis'))});
+  $('operation-analysis-close').addEventListener('click',()=>$('operation-analysis-modal').classList.add('hidden'));
+  $('operation-analysis-modal').addEventListener('click',event=>{if(event.target===$('operation-analysis-modal'))$('operation-analysis-modal').classList.add('hidden')});
   async function refreshHistory(){
     try{
       const data=await api('/signals/history?limit=50');
@@ -1580,7 +1614,7 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
         const result=resultLabel(x);
         const execution=tradeExecutionLabel(x);
         const profit=x.profit??x.trade?.profit;
-        return `<tr><td>${escapeHtml(dateFmt(x.ts??x.created_at??x.timestamp??x.time))}</td><td>${escapeHtml(getAsset(x))}</td><td class="${directionClass(x.direction??x.action)}">${escapeHtml(directionLabel(x.direction??x.action))}</td><td>${x.confidence==null?'—':escapeHtml(x.confidence)+'%'}</td><td class="${resultClass(result)}">${escapeHtml(result)}</td><td title="${escapeHtml(x.trade?.error||x.rejection_reason||x.entry_preparation?.reason||'')}">${escapeHtml(execution)}</td><td>${profit==null?'—':escapeHtml(fmt(profit,2))}</td></tr>`;
+        return `<tr><td>${escapeHtml(dateFmt(x.ts??x.created_at??x.timestamp??x.time))}</td><td>${escapeHtml(getAsset(x))}</td><td class="${directionClass(x.direction??x.action)}">${escapeHtml(directionLabel(x.direction??x.action))}</td><td>${x.confidence==null?'—':escapeHtml(x.confidence)+'%'}</td><td class="${resultClass(result)}">${escapeHtml(result)}</td><td title="${escapeHtml(x.trade?.error||x.rejection_reason||x.entry_preparation?.reason||'')}">${escapeHtml(execution)}</td><td>${profit==null?'—':escapeHtml(fmt(profit,2))}</td><td><button type="button" class="btn btn-secondary text-xs" data-operation-analysis="${escapeHtml(x.id??x.signal_id??'')}">Ver análise</button></td></tr>`;
       }).join('');drawMarketChart();
       checkPendingApproval(Array.isArray(data.pending_approvals)?data.pending_approvals:items);
     }catch(err){$('history-body').innerHTML=`<tr><td colspan="7" class="text-rose-300">${escapeHtml(err.message)}</td></tr>`}
@@ -1761,7 +1795,7 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
     const params=new URLSearchParams({limit:'500'});
     const asset=$('archive-asset').value.trim(),result=$('archive-result').value,from=$('archive-from').value,to=$('archive-to').value;
     if(asset)params.set('asset',asset);if(result)params.set('result',result);if(from)params.set('date_from',from);if(to)params.set('date_to',to);
-    try{const r=await api('/signals/archive?'+params.toString());const items=Array.isArray(r.items)?r.items:[];$('archive-trades-body').innerHTML=items.length?items.map(x=>{const res=String(x.result||'PENDENTE').toUpperCase();const profit=x.profit??x.trade?.profit;return `<tr><td>${escapeHtml(dateFmt(x.ts))}</td><td>${escapeHtml(getAsset(x))}</td><td class="${directionClass(x.direction)}">${escapeHtml(directionLabel(x.direction))}</td><td>${x.confidence==null?'—':escapeHtml(x.confidence)+'%'}</td><td class="${resultClass(res)}">${escapeHtml(res)}</td><td>${escapeHtml(tradeExecutionLabel(x))}</td><td>${profit==null?'—':escapeHtml(fmt(profit,2))}</td></tr>`}).join(''):'<tr><td colspan="7" class="skeleton">Nenhuma operação encontrada para esses filtros.</td></tr>'}catch(e){$('archive-trades-body').innerHTML=`<tr><td colspan="7" class="text-rose-300">${escapeHtml(e.message)}</td></tr>`}
+    try{const r=await api('/signals/archive?'+params.toString());const items=Array.isArray(r.items)?r.items:[];$('archive-trades-body').innerHTML=items.length?items.map(x=>{const res=String(x.result||'PENDENTE').toUpperCase();const profit=x.profit??x.trade?.profit;return `<tr><td>${escapeHtml(dateFmt(x.ts))}</td><td>${escapeHtml(getAsset(x))}</td><td class="${directionClass(x.direction)}">${escapeHtml(directionLabel(x.direction))}</td><td>${x.confidence==null?'—':escapeHtml(x.confidence)+'%'}</td><td class="${resultClass(res)}">${escapeHtml(res)}</td><td>${escapeHtml(tradeExecutionLabel(x))}</td><td>${profit==null?'—':escapeHtml(fmt(profit,2))}</td><td><button type="button" class="btn btn-secondary text-xs" data-operation-analysis="${escapeHtml(x.id??x.signal_id??'')}">Ver análise</button></td></tr>`}).join(''):'<tr><td colspan="7" class="skeleton">Nenhuma operação encontrada para esses filtros.</td></tr>'}catch(e){$('archive-trades-body').innerHTML=`<tr><td colspan="7" class="text-rose-300">${escapeHtml(e.message)}</td></tr>`}
   }
   $('archive-search').addEventListener('click',searchArchive);
   let marketNewsData=null, marketNewsView='news';
@@ -1929,5 +1963,11 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
   }
 })();
 </script>
+<div id="operation-analysis-modal" class="ps-modal hidden" role="dialog" aria-modal="true" aria-labelledby="operation-analysis-title">
+  <div class="ps-modal-card" style="width:min(980px,96vw);max-height:88vh;overflow:auto">
+    <div class="ps-section-head"><div><span class="ps-kicker">RAIO-X DA OPERAÇÃO</span><h2 id="operation-analysis-title">Análise da entrada</h2></div><button id="operation-analysis-close" class="btn btn-secondary" type="button">Fechar</button></div>
+    <div id="operation-analysis-content" class="space-y-3"><p class="skeleton">Carregando análise…</p></div>
+  </div>
+</div>
 </body>
 </html>
