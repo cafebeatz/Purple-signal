@@ -1942,11 +1942,29 @@ async def _settle_pending(user_id: str, session: BrokerSession) -> None:
                     state["message"] = "Ordem expirou sem retorno de liquidação; bloqueio liberado sem contabilizar resultado."
                 continue
 
-            raw_win = str(result_data.get("win", "")).lower()
-            result = {"win": "WIN", "loose": "LOSS", "loss": "LOSS"}.get(
-                raw_win,
-                "EMPATE",
-            )
+            raw_outcome = result_data.get("result")
+            raw_win = str(result_data.get("win", "")).strip().lower()
+            outcome_text = str(raw_outcome or raw_win).strip().lower()
+            outcome_aliases = {
+                "win": "WIN", "won": "WIN", "winner": "WIN",
+                "success": "WIN", "profitable": "WIN", "1": "WIN",
+                "loose": "LOSS", "loss": "LOSS", "lost": "LOSS",
+                "lose": "LOSS", "defeat": "LOSS", "-1": "LOSS",
+                "equal": "EMPATE", "draw": "EMPATE", "tie": "EMPATE",
+                "refund": "EMPATE", "refunded": "EMPATE",
+                "empate": "EMPATE", "0": "EMPATE",
+            }
+            result = outcome_aliases.get(outcome_text)
+            if result is None:
+                # Não converter estado desconhecido em empate: aguarda nova
+                # consulta e, se não houver confirmação, termina não conciliada.
+                logger.warning(
+                    "Resultado não reconhecido pela corretora; mantendo pendente "
+                    "user=%s broker=%s order_id=%s raw=%r",
+                    user_id, session.broker, trade.get("order_id"),
+                    raw_outcome if raw_outcome is not None else result_data.get("win"),
+                )
+                continue
             profit = float(result_data.get("profit") or 0)
             update = {
                 "result": result,
