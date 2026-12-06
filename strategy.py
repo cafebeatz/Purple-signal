@@ -597,6 +597,35 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     close, high, low = df.close, df.high, df.low
     i, ip = len(df) - 1, len(df) - 2
     price = float(close.iloc[i])
+
+    # RSI e KDJ passam a participar da decisão como confirmações reais.
+    # RSI exige direção e posição relativa à faixa central; KDJ usa a
+    # ordenação da linha J em relação a K/D, sem exigir cruzamento recente.
+    rsi_series = rsi(close, 14)
+    rsi_value = float(rsi_series.iloc[i])
+    rsi_previous = float(rsi_series.iloc[ip])
+    rsi_side = (
+        "CALL" if rsi_value > 51 and rsi_value > rsi_previous else
+        "PUT" if rsi_value < 41 and rsi_value < rsi_previous else
+        "NEUTRO"
+    )
+
+    k_line, d_line, j_line = kdj_custom(high, low, close, 21)
+    k_value, d_value, j_value = (
+        float(series.iloc[i]) for series in (k_line, d_line, j_line)
+    )
+    j_previous = float(j_line.iloc[ip])
+    kdj_side = (
+        "CALL" if j_value > k_value > d_value and j_value >= j_previous else
+        "PUT" if d_value > k_value > j_value and j_value <= j_previous else
+        "NEUTRO"
+    )
+    oscillator_conflict = bool(
+        rsi_side in ("CALL", "PUT")
+        and kdj_side in ("CALL", "PUT")
+        and rsi_side != kdj_side
+    )
+
     ma9, ma20, ma50, ma100 = (ema(close, p) for p in (9, 20, 50, 100))
     e9, e20, e50, e100 = (float(x.iloc[i]) for x in (ma9, ma20, ma50, ma100))
     e9_prev, e20_prev, e50_prev, e100_prev = (
@@ -668,9 +697,12 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         and bearish_candle
     )
 
-    # Cada bloco técnico vota sem depender de RSI/KDJ.
+    # RSI e KDJ têm peso próprio na confluência de entrada.
+    # Se ambos discordarem, ou apontarem contra a direção candidata, aguarda.
     votes = {
         "CALL": {
+            "rsi_confirmation": rsi_side == "CALL",
+            "kdj_confirmation": kdj_side == "CALL",
             "ema_alignment": ema_side == "CALL",
             "macd_momentum": macd_side == "CALL",
             "trend_slope": trend_side == "CALL",
@@ -682,6 +714,8 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
             "fibonacci_rejection": fib_direction == "CALL",
         },
         "PUT": {
+            "rsi_confirmation": rsi_side == "PUT",
+            "kdj_confirmation": kdj_side == "PUT",
             "ema_alignment": ema_side == "PUT",
             "macd_momentum": macd_side == "PUT",
             "trend_slope": trend_side == "PUT",
@@ -694,6 +728,7 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         },
     }
     weights = {
+        "rsi_confirmation": 1, "kdj_confirmation": 1,
         "ema_alignment": 2, "macd_momentum": 2, "trend_slope": 2,
         "flow_pressure": 2, "market_structure": 2, "smc_confluence": 2,
         "candle_strength": 1, "pullback": 2, "fibonacci_rejection": 1,
@@ -708,6 +743,18 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
             direction = "CALL"
         elif scores["PUT"] >= 5 and scores["PUT"] - scores["CALL"] >= 2:
             direction = "PUT"
+
+    # Pelo menos RSI ou KDJ precisa apoiar a direção candidata.
+    # Divergência entre os dois osciladores ou oposição direta bloqueia a entrada.
+    oscillator_support = bool(
+        direction in ("CALL", "PUT")
+        and (rsi_side == direction or kdj_side == direction)
+        and not oscillator_conflict
+        and rsi_side != ("PUT" if direction == "CALL" else "CALL")
+        and kdj_side != ("PUT" if direction == "CALL" else "CALL")
+    )
+    if direction in ("CALL", "PUT") and not oscillator_support:
+        direction = "NEUTRO"
 
     # Confirmação final por candle e ausência de pressão extrema contrária.
     aligned_strength = diagnostics["buyer_strength_score"] if direction == "CALL" else diagnostics["seller_strength_score"]
@@ -728,13 +775,29 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     score = scores["CALL"] if direction == "CALL" else scores["PUT"] if direction == "PUT" else 0
     confidence = min(97, 35 + score * 5 + (5 if adx_value >= 25 else 0)) if direction != "NEUTRO" else 0
     indicators = {
-        "strategy_version": "V6_FILTERS_PRIMARY_NO_RSI_KDJ",
-        "signal_mode": "FILTERS_CONFLUENCE" if direction != "NEUTRO" else "NONE",
+        "strategy_version": "V7_FILTERS_RSI_KDJ_CONFIRMATION",
+        "signal_mode": "FILTERS_RSI_KDJ_CONFLUENCE" if direction != "NEUTRO" else "NONE",
+        "rsi14": round(rsi_value, 2),
+        "rsi14_previous": round(rsi_previous, 2),
+        "rsi_direction": rsi_side,
+        "kdj_k": round(k_value, 2),
+        "kdj_d": round(d_value, 2),
+        "kdj_j": round(j_value, 2),
+        "kdj_j_previous": round(j_previous, 2),
+        "kdj_direction": kdj_side,
+        "oscillator_conflict": oscillator_conflict,
+        "oscillator_support": oscillator_support,
         "candidate_direction": direction,
         "candidate_score_call": scores["CALL"],
         "candidate_score_put": scores["PUT"],
         "candidate_conditions_call": votes["CALL"],
         "candidate_conditions_put": votes["PUT"],
+        "rsi_kdj_confirmation": {
+            "rsi_direction": rsi_side,
+            "kdj_direction": kdj_side,
+            "conflict": oscillator_conflict,
+            "supported": oscillator_support,
+        },
         "entry_confirmations": sum(votes[direction].values()) if direction != "NEUTRO" else 0,
         "entry_filter_passed": final_passed,
         "final_entry_confirmation": "APPROVED" if final_passed else "WAIT",
