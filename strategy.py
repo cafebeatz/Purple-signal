@@ -734,10 +734,14 @@ def _analyze_filters_primary(candles: list[dict], strategy_config: dict | None =
         for side, side_votes in votes.items()
     }
     direction = "NEUTRO"
-    if not sideways and not volatility_too_low and not volatility_spike:
-        if scores["CALL"] >= 5 and scores["CALL"] - scores["PUT"] >= 2:
+    # Mercado lateral exige confluência maior, mas não elimina automaticamente
+    # oportunidades em que fluxo, tendência e estrutura já apontam juntos.
+    if not volatility_too_low and not volatility_spike:
+        minimum_score = 6 if sideways else 4
+        minimum_edge = 2 if sideways else 1
+        if scores["CALL"] >= minimum_score and scores["CALL"] - scores["PUT"] >= minimum_edge:
             direction = "CALL"
-        elif scores["PUT"] >= 5 and scores["PUT"] - scores["CALL"] >= 2:
+        elif scores["PUT"] >= minimum_score and scores["PUT"] - scores["CALL"] >= minimum_edge:
             direction = "PUT"
 
     # Confirmação final RSI/KDJ: aplicada somente depois da leitura
@@ -907,7 +911,33 @@ def _analyze_filters_primary(candles: list[dict], strategy_config: dict | None =
     mode_extra_passed = strategy_mode not in {"combo", "flow_only", "flow_trend", "rsi_kdj", "trend_rsi_kdj", "rsi_macd_flow", "trend_macd_flow"} or strategy_confirmations >= strategy_required
     if strategy_mode == "macd_candle":
         mode_extra_passed = mode_extra_passed and strategy_confirmations >= 3
-    final_passed = bool(direction in ("CALL", "PUT") and candle_confirmed and not opposing_force and mode_extra_passed)
+
+    # Um candle sem corpo direcional não deve apagar uma confluência já formada.
+    # A dispensa do candle colorido só vale com 3+ módulos independentes alinhados,
+    # pontuação forte, ADX funcional e sem pressão extrema contrária.
+    selected_votes = strategy_votes or {}
+    aligned_module_count = sum(
+        1 for vote in selected_votes.values()
+        if direction in {"CALL", "PUT"} and str(vote).upper() == direction
+    )
+    aligned_primary_count = sum(
+        1 for key in ("flow_pressure", "trend_slope", "ema_alignment",
+                      "macd_momentum", "market_structure", "smc_confluence")
+        if votes.get(direction, {}).get(key)
+    ) if direction in {"CALL", "PUT"} else 0
+    strong_directional_confluence = bool(
+        direction in {"CALL", "PUT"}
+        and not sideways and adx_value >= 16
+        and aligned_primary_count >= 3
+        and scores[direction] >= 6
+    )
+    candle_or_confluence = candle_confirmed or strong_directional_confluence
+    final_passed = bool(
+        direction in ("CALL", "PUT")
+        and candle_or_confluence
+        and not opposing_force
+        and mode_extra_passed
+    )
     if not final_passed:
         direction = "NEUTRO"
     candidate_direction = direction
@@ -1047,7 +1077,18 @@ def _analyze_filters_primary(candles: list[dict], strategy_config: dict | None =
         "entry_filter_passed": final_passed,
         "final_entry_confirmation": "APPROVED" if final_passed else "WAIT",
         "final_entry_confirmation_passed": final_passed,
-        "final_entry_confirmation_reason": "CANDLE_CONFIRMADO_E_CONFLUENCIA" if final_passed else "AGUARDANDO_CONFLUENCIA_OU_CANDLE",
+        "final_entry_confirmation_reason": (
+            "CANDLE_CONFIRMADO_E_CONFLUENCIA" if candle_confirmed
+            else "CONFLUENCIA_FORTE_SEM_CANDLE_DIRECIONAL" if strong_directional_confluence and final_passed
+            else "AGUARDANDO_CONFLUENCIA_OU_CANDLE"
+        ),
+        "strong_directional_confluence": strong_directional_confluence,
+        "aligned_primary_modules": int(aligned_primary_count),
+        "aligned_strategy_modules": int(aligned_module_count),
+        "balanced_minimum_score": int(6 if sideways else 4),
+        "market_sideways": bool(sideways),
+        "volatility_too_low": bool(volatility_too_low),
+        "volatility_spike": bool(volatility_spike),
         "opposing_force_detected": opposing_force,
         "ema9": round(e9, 8), "ema20": round(e20, 8),
         "ema50": round(e50, 8), "ema100": round(e100, 8),
