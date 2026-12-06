@@ -760,14 +760,13 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         elif scores["PUT"] >= 5 and scores["PUT"] - scores["CALL"] >= 2:
             direction = "PUT"
 
-    # Pelo menos RSI ou KDJ precisa apoiar a direção candidata.
-    # Divergência entre os dois osciladores ou oposição direta bloqueia a entrada.
+    # RSI e KDJ precisam confirmar juntos a mesma direção.
+    # Se um deles estiver neutro, divergente ou contrário, aguarda.
     oscillator_support = bool(
         direction in ("CALL", "PUT")
-        and (rsi_side == direction or kdj_side == direction)
+        and rsi_side == direction
+        and kdj_side == direction
         and not oscillator_conflict
-        and rsi_side != ("PUT" if direction == "CALL" else "CALL")
-        and kdj_side != ("PUT" if direction == "CALL" else "CALL")
     )
     if direction in ("CALL", "PUT") and not oscillator_support:
         direction = "NEUTRO"
