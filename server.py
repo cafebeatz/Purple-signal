@@ -174,9 +174,9 @@ class ScanConfigIn(BaseModel):
     max_loss: float = Field(default=0.0, ge=0, le=100000000)
     progression_mode: str = Field(default="none", pattern="^(none|gale|soros)$")
     soros_steps: int = Field(default=1, ge=1, le=3)
-    strategy_mode: str = Field(default="balanced", pattern="^(balanced|rsi_trend|rsi_exhaustion|macd_candle|combo)$")
-    combo_indicators: list[str] = Field(default_factory=lambda: ["rsi", "kdj", "ema", "macd", "candle_strength"], min_length=2, max_length=7)
-    combo_min_confirmations: int = Field(default=3, ge=2, le=7)
+    strategy_mode: str = Field(default="balanced", pattern="^(balanced|rsi_trend|rsi_exhaustion|macd_candle|combo|flow_only|flow_trend|rsi_kdj|trend_rsi_kdj|rsi_macd_flow|trend_macd_flow)$")
+    combo_indicators: list[str] = Field(default_factory=lambda: ["flow", "trend", "rsi", "kdj", "ema", "macd", "candle_strength"], min_length=1, max_length=9)
+    combo_min_confirmations: int = Field(default=3, ge=1, le=9)
 
 
 class RobotConfigIn(BaseModel):
@@ -342,7 +342,7 @@ def _state(user_id: str) -> dict:
             "progression_mode": "none",
             "soros_steps": 1,
             "strategy_mode": "balanced",
-            "combo_indicators": ["rsi", "kdj", "ema", "macd", "candle_strength"],
+            "combo_indicators": ["flow", "trend", "rsi", "kdj", "ema", "macd", "candle_strength"],
             "combo_min_confirmations": 3,
             "progression_level": 0,
             "progression_profit_pool": 0.0,
@@ -372,7 +372,7 @@ def _state(user_id: str) -> dict:
 def _strategy_config_from_state(state: dict) -> dict:
     return {
         "strategy_mode": str(state.get("strategy_mode") or "balanced"),
-        "combo_indicators": list(state.get("combo_indicators") or ["rsi", "kdj", "ema", "macd", "candle_strength"]),
+        "combo_indicators": list(state.get("combo_indicators") or ["flow", "trend", "rsi", "kdj", "ema", "macd", "candle_strength"]),
         "combo_min_confirmations": int(state.get("combo_min_confirmations") or 3),
     }
 
@@ -3895,7 +3895,7 @@ async def scan_state(user=Depends(get_current_user)):
     if saved_strategy:
         state.update({
             "strategy_mode": saved_strategy.get("strategy_mode", "balanced"),
-            "combo_indicators": saved_strategy.get("combo_indicators") or ["rsi", "kdj", "ema", "macd", "candle_strength"],
+            "combo_indicators": saved_strategy.get("combo_indicators") or ["flow", "trend", "rsi", "kdj", "ema", "macd", "candle_strength"],
             "combo_min_confirmations": int(saved_strategy.get("combo_min_confirmations") or 3),
         })
 
