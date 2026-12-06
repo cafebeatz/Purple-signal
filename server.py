@@ -3629,6 +3629,14 @@ async def scan_select_ranked_signal(payload: ScanRankSelectionIn, user=Depends(g
             raise HTTPException(status_code=409, detail="Já existe uma ordem em andamento ou aberta. Aguarde a liquidação antes de escolher outra.")
 
     existing = await db.signals.find_one(scope, {"_id": 0, "id": 1, "approval_status": 1})
+    if automatic:
+        pending_manual = await db.signals.find_one({
+            "user_id": user_id, "session_id": state["session_id"],
+            "result": "PENDENTE", "approval_status": "AGUARDANDO_REAVALIACAO",
+            "manual_rank_selection": True,
+        }, {"_id": 0, "id": 1})
+        if pending_manual and (not existing or pending_manual.get("id") != existing.get("id")):
+            raise HTTPException(status_code=409, detail="Já existe uma seleção do ranking aguardando o fechamento da vela.")
     if existing:
         if automatic and existing.get("approval_status") == "AGUARDANDO_REAVALIACAO":
             await db.signals.delete_many({
@@ -3655,14 +3663,6 @@ async def scan_select_ranked_signal(payload: ScanRankSelectionIn, user=Depends(g
         raise HTTPException(status_code=409, detail="Este sinal já foi processado ou está registrado.")
 
     if automatic:
-        pending_manual = await db.signals.find_one({
-            "user_id": user_id, "session_id": state["session_id"],
-            "result": "PENDENTE", "approval_status": "AGUARDANDO_REAVALIACAO",
-            "manual_rank_selection": True,
-        }, {"_id": 0, "id": 1})
-        if pending_manual:
-            raise HTTPException(status_code=409, detail="Já existe uma seleção do ranking aguardando o fechamento da vela.")
-
         # A escolha explícita no ranking substitui somente sinais automáticos
         # ainda não enviados. Ordens em execução/abertas nunca são canceladas.
         await db.signals.delete_many({
