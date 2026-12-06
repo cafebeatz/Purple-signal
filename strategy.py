@@ -549,7 +549,7 @@ Direction = Literal["CALL", "PUT", "NEUTRO"]
 
 
 
-def _analyze_filters_primary(candles: list[dict]) -> dict:
+def _analyze_filters_primary(candles: list[dict], strategy_config: dict | None = None) -> dict:
     """Estratégia principal sem RSI/KDJ: confluência de tendência, MACD,
     ADX/ATR, fluxo OHLCV, estrutura, SMC, candle e pullback.
     """
@@ -774,19 +774,76 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         )
         exhaustion_mode = "NONE"
 
+    strategy_config = strategy_config or {}
+    strategy_mode = str(strategy_config.get("strategy_mode") or "balanced").lower()
+    if strategy_mode not in {"balanced", "rsi_trend", "rsi_exhaustion", "macd_candle", "combo"}:
+        strategy_mode = "balanced"
     oscillator_conflict = bool(
-        rsi_side in ("CALL", "PUT")
-        and kdj_side in ("CALL", "PUT")
-        and rsi_side != kdj_side
+        rsi_side in ("CALL", "PUT") and kdj_side in ("CALL", "PUT") and rsi_side != kdj_side
     )
     oscillator_support = bool(
-        direction in ("CALL", "PUT")
-        and rsi_side == direction
-        and kdj_side == direction
-        and not oscillator_conflict
+        direction in ("CALL", "PUT") and rsi_side == direction and kdj_side == direction and not oscillator_conflict
     )
-    if direction in ("CALL", "PUT") and not oscillator_support:
-        direction = "NEUTRO"
+    strategy_votes = {}
+    strategy_confirmations = 0
+    strategy_required = 2
+    strategy_reason = "Estratégia equilibrada original."
+
+    if strategy_mode == "balanced":
+        if direction in ("CALL", "PUT") and not oscillator_support:
+            direction = "NEUTRO"
+        strategy_confirmations = int(bool(oscillator_support)) + int(direction in ("CALL", "PUT"))
+        strategy_reason = "Confluência principal com RSI e KDJ confirmando a direção."
+    elif strategy_mode == "rsi_trend":
+        rsi_trend_side = "CALL" if rsi_value > 50 else "PUT" if rsi_value < 50 else "NEUTRO"
+        strategy_votes = {"rsi": rsi_trend_side, "kdj": kdj_side, "ema": ema_side}
+        strategy_confirmations = sum(v == rsi_trend_side for v in strategy_votes.values()) if rsi_trend_side in {"CALL", "PUT"} else 0
+        direction = rsi_trend_side if rsi_trend_side in {"CALL", "PUT"} and kdj_side == rsi_trend_side and ema_side == rsi_trend_side else "NEUTRO"
+        oscillator_support = direction in {"CALL", "PUT"}
+        strategy_reason = "Continuação: RSI acima/abaixo de 50, KDJ ordenado e médias alinhadas."
+    elif strategy_mode == "rsi_exhaustion":
+        rsi_low = float(strategy_config.get("rsi_oversold", 30) or 30)
+        rsi_high = float(strategy_config.get("rsi_overbought", 70) or 70)
+        j_turns_up = j_now > max(k_now, d_now) and j_previous <= max(k_previous, d_previous)
+        j_turns_down = j_now < min(k_now, d_now) and j_previous >= min(k_previous, d_previous)
+        exhaustion_call = rsi_value <= rsi_low and rsi_rising and j_turns_up
+        exhaustion_put = rsi_value >= rsi_high and rsi_falling and j_turns_down
+        direction = "CALL" if exhaustion_call else "PUT" if exhaustion_put else "NEUTRO"
+        strategy_confirmations = 3 if direction in {"CALL", "PUT"} else 0
+        oscillator_support = direction in {"CALL", "PUT"}
+        strategy_votes = {
+            "rsi_exhaustion": "CALL" if exhaustion_call else "PUT" if exhaustion_put else "NEUTRO",
+            "kdj_turn": "CALL" if j_turns_up else "PUT" if j_turns_down else "NEUTRO",
+            "reversal_candle": "CALL" if bullish_candle else "PUT" if bearish_candle else "NEUTRO",
+        }
+        strategy_reason = f"Reversão por exaustão RSI ({rsi_low:.0f}/{rsi_high:.0f}) com virada do KDJ-J."
+    elif strategy_mode == "macd_candle":
+        aligned = macd_side in {"CALL", "PUT"} and candle_side == macd_side
+        direction = macd_side if aligned and adx_value >= 16 else "NEUTRO"
+        strategy_confirmations = int(macd_side in {"CALL", "PUT"}) + int(candle_side == macd_side) + int(adx_value >= 16)
+        oscillator_support = direction in {"CALL", "PUT"}
+        strategy_votes = {"macd": macd_side, "candle_strength": candle_side, "adx": "CALL" if adx_value >= 16 else "NEUTRO"}
+        strategy_reason = "MACD alinhado à força da vela, com ADX mínimo de 16."
+    else:
+        components = {
+            "rsi": "CALL" if rsi_value > 50 else "PUT" if rsi_value < 50 else "NEUTRO",
+            "kdj": kdj_side, "ema": ema_side, "macd": macd_side,
+            "candle_strength": candle_side,
+            "price_action": advanced.get("price_action_direction", "NEUTRO"),
+            "structure": structure.get("direction", "NEUTRO"),
+        }
+        allowed = set(components)
+        selected = [str(x) for x in (strategy_config.get("combo_indicators") or ["rsi", "kdj", "ema", "macd", "candle_strength"]) if str(x) in allowed]
+        if len(selected) < 2:
+            selected = ["rsi", "kdj", "ema"]
+        strategy_required = max(2, min(int(strategy_config.get("combo_min_confirmations") or 3), len(selected)))
+        strategy_votes = {name: components[name] for name in selected}
+        calls = sum(v == "CALL" for v in strategy_votes.values())
+        puts = sum(v == "PUT" for v in strategy_votes.values())
+        strategy_confirmations = max(calls, puts)
+        direction = "CALL" if calls >= strategy_required and calls > puts else "PUT" if puts >= strategy_required and puts > calls else "NEUTRO"
+        oscillator_support = direction in {"CALL", "PUT"}
+        strategy_reason = f"Combinação: {strategy_confirmations}/{len(selected)} confirmações; mínimo {strategy_required}."
 
     # Confirmação final por candle e ausência de pressão extrema contrária.
     aligned_strength = diagnostics["buyer_strength_score"] if direction == "CALL" else diagnostics["seller_strength_score"]
@@ -800,14 +857,23 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         and candle_body_ratio >= 0.25
     )
     candle_confirmed = bullish_candle if direction == "CALL" else bearish_candle if direction == "PUT" else False
-    final_passed = bool(direction in ("CALL", "PUT") and candle_confirmed and not opposing_force)
+    mode_extra_passed = strategy_mode != "combo" or strategy_confirmations >= strategy_required
+    if strategy_mode == "macd_candle":
+        mode_extra_passed = mode_extra_passed and strategy_confirmations >= 3
+    final_passed = bool(direction in ("CALL", "PUT") and candle_confirmed and not opposing_force and mode_extra_passed)
+    candidate_direction = direction
     if not final_passed:
         direction = "NEUTRO"
 
-    score = scores["CALL"] if direction == "CALL" else scores["PUT"] if direction == "PUT" else 0
-    confidence = min(97, 35 + score * 5 + (5 if adx_value >= 25 else 0)) if direction != "NEUTRO" else 0
+    score = (scores["CALL"] if direction == "CALL" else scores["PUT"] if direction == "PUT" else 0) if strategy_mode == "balanced" else strategy_confirmations
+    confidence = min(97, 40 + score * 7 + (5 if adx_value >= 25 else 0)) if direction != "NEUTRO" else 0
     indicators = {
-        "strategy_version": "V8_PRICE_ACTION_FIRST_RSI_KDJ_FINAL",
+        "strategy_version": "V9_USER_SELECTABLE_STRATEGY_MODES",
+        "strategy_mode": strategy_mode,
+        "strategy_votes": strategy_votes,
+        "strategy_confirmations": int(strategy_confirmations),
+        "strategy_required_confirmations": int(strategy_required),
+        "strategy_reason": strategy_reason,
         "signal_mode": "FILTERS_RSI_KDJ_CONFLUENCE" if direction != "NEUTRO" else "NONE",
         "rsi14": round(rsi_value, 2),
         "rsi14_previous": round(rsi_previous, 2),
@@ -3816,6 +3882,6 @@ def _consolidated_kdj_rsi_ema_setup(candles: list[dict]) -> dict:
     }
 
 
-def analyze_candles(candles: list[dict]) -> dict:
-    """Estratégia principal baseada nos filtros técnicos; RSI/KDJ fora dos sinais."""
-    return _analyze_filters_primary(candles)
+def analyze_candles(candles: list[dict], strategy_config: dict | None = None) -> dict:
+    """Motor principal com perfil de comportamento selecionável pelo usuário."""
+    return _analyze_filters_primary(candles, strategy_config)
