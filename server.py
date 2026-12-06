@@ -1336,14 +1336,36 @@ async def _process_delayed_entries(user_id: str, state: dict, session: BrokerSes
 
         # Aguarda o encerramento da vela que originou o sinal. Isso é apenas
         # uma espera temporal: não refaz a análise nem pede uma segunda confirmação.
+        tf_seconds = TIMEFRAME_SECONDS.get(
+            str(doc.get("timeframe") or "M1").upper(), TIMEFRAME_SECONDS["M1"]
+        )
         try:
-            candle_close_at = parse_iso(doc.get("candle_close_at"))
+            raw_close_at = doc.get("candle_close_at")
+            candle_close_at = parse_iso(raw_close_at) if raw_close_at else None
         except (TypeError, ValueError):
-            logger.warning(
-                "Envio cancelado: horário de fechamento da vela inválido signal=%s asset=%s",
-                doc.get("id"), doc.get("asset"),
+            candle_close_at = None
+
+        # Compatibilidade com sinais antigos/selecionados pelo ranking que
+        # não tenham candle_close_at válido: deriva o fechamento da vela original.
+        if candle_close_at is None:
+            try:
+                signal_candle_ts = int(doc.get("candle_ts") or 0)
+            except (TypeError, ValueError):
+                signal_candle_ts = 0
+            if signal_candle_ts <= 0:
+                logger.error(
+                    "Sinal automático sem candle_close_at e candle_ts válido; "
+                    "mantido pendente para diagnóstico signal=%s asset=%s",
+                    doc.get("id"), doc.get("asset"),
+                )
+                continue
+            candle_close_at = datetime.fromtimestamp(
+                signal_candle_ts + tf_seconds, timezone.utc
             )
-            continue
+            logger.warning(
+                "Fechamento da vela recuperado por candle_ts signal=%s asset=%s close_at=%s",
+                doc.get("id"), doc.get("asset"), candle_close_at.isoformat(),
+            )
         if utc_now() < candle_close_at:
             continue
 
