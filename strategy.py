@@ -926,7 +926,8 @@ def _analyze_filters_primary(candles: list[dict], strategy_config: dict | None =
         if votes.get(direction, {}).get(key)
     ) if direction in {"CALL", "PUT"} else 0
     strong_directional_confluence = bool(
-        direction in {"CALL", "PUT"}
+        strategy_mode == "balanced"
+        and direction in {"CALL", "PUT"}
         and not sideways and adx_value >= 16
         and aligned_primary_count >= 3
         and scores[direction] >= 6
