@@ -3983,17 +3983,16 @@ async def robot_start(
     if await _robot_maintenance_enabled():
         raise HTTPException(status_code=503, detail="Robô em manutenção. Novas ativações estão temporariamente bloqueadas.")
     configured_password = os.environ.get("AUTO_TRADE_PASSWORD", "")
-    if _member_admin(user):
-        if not configured_password:
-            raise HTTPException(status_code=503, detail="Senha geral do modo automático não foi configurada no servidor.")
-        if not hmac.compare_digest(payload.password, configured_password):
-            raise HTTPException(status_code=401, detail="Senha geral do modo automático inválida.")
-    else:
-        access = user.get("member_auto_access") or {}
-        if not _member_auto_active(user):
-            raise HTTPException(status_code=403, detail="Modo automático bloqueado. É necessária uma liberação paga válida por até 30 dias.")
-        if not verify_password(payload.password, str(access.get("password_hash") or "")):
-            raise HTTPException(status_code=401, detail="Senha temporária do modo automático inválida.")
+    if not configured_password:
+        raise HTTPException(status_code=503, detail="Senha geral do modo automático não foi configurada no servidor.")
+    if not hmac.compare_digest(payload.password, configured_password):
+        raise HTTPException(status_code=401, detail="Senha geral do modo automático inválida.")
+
+    # A senha geral vem sempre do Environment (AUTO_TRADE_PASSWORD).
+    # Membros continuam precisando de uma liberação ativa; isso é independente
+    # da senha compartilhada que autoriza o modo automático.
+    if not _member_admin(user) and not _member_auto_active(user):
+        raise HTTPException(status_code=403, detail="Modo automático bloqueado. É necessária uma liberação paga válida por até 30 dias.")
 
     state = _state(user_id)
     session = _BROKER_SESSIONS.get(user_id)
