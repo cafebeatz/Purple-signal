@@ -1330,8 +1330,44 @@ async def _process_delayed_entries(user_id: str, state: dict, session: BrokerSes
         {"_id": 0},
     ).to_list(100)
 
+    # Uma seleção explícita no ranking tem prioridade absoluta: somente ela
+    # pode atravessar a fila e chegar ao envio. Os demais candidatos ficam
+    # aguardando/cancelados pela rota de seleção, nunca são enviados junto.
+    manual_selected = await db.signals.find_one(
+        {
+            "user_id": user_id,
+            "session_id": state["session_id"],
+            "result": "PENDENTE",
+            "approval_status": "AGUARDANDO_REAVALIACAO",
+            "manual_rank_selection": True,
+        },
+        {"_id": 0, "id": 1},
+    )
+    if manual_selected:
+        selected_id = manual_selected.get("id")
+        waiting = [doc for doc in waiting if doc.get("id") == selected_id]
+    else:
+        # Sem escolha manual, o automático também despacha no máximo um
+        # candidato por ciclo; evita consumir várias entradas enfileiradas.
+        waiting = waiting[:1]
+
     for doc in waiting:
         if not state.get("auto_trade") or state.get("paused") or not session.connected:
+            continue
+
+        # Revalida a prioridade imediatamente antes do envio para cobrir
+        # corrida entre o scanner e o clique do usuário no ranking.
+        current_manual = await db.signals.find_one(
+            {
+                "user_id": user_id,
+                "session_id": state["session_id"],
+                "result": "PENDENTE",
+                "approval_status": "AGUARDANDO_REAVALIACAO",
+                "manual_rank_selection": True,
+            },
+            {"_id": 0, "id": 1},
+        )
+        if current_manual and current_manual.get("id") != doc.get("id"):
             continue
 
         # Aguarda o encerramento da vela que originou o sinal. Isso é apenas
@@ -3679,12 +3715,14 @@ async def scan_select_ranked_signal(payload: ScanRankSelectionIn, user=Depends(g
             raise HTTPException(status_code=409, detail="Já existe uma seleção do ranking aguardando o fechamento da vela.")
     if existing:
         if automatic and existing.get("approval_status") == "AGUARDANDO_REAVALIACAO":
+            # A escolha do usuário substitui toda a fila ainda não enviada,
+            # preservando apenas o sinal escolhido. Ordens já reivindicadas,
+            # enviadas ou com resultado indeterminado não são tocadas.
             await db.signals.delete_many({
                 "user_id": user_id,
                 "session_id": state["session_id"],
                 "result": "PENDENTE",
                 "approval_status": "AGUARDANDO_REAVALIACAO",
-                "manual_rank_selection": {"$ne": True},
                 "trade.order_id": {"$in": [None, ""]},
                 "id": {"$ne": existing["id"]},
             })
