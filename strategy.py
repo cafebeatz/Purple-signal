@@ -598,28 +598,44 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     i, ip = len(df) - 1, len(df) - 2
     price = float(close.iloc[i])
 
-    # RSI e KDJ passam a participar da decisão como confirmações reais.
-    # RSI exige direção e posição relativa à faixa central; KDJ usa a
-    # ordenação da linha J em relação a K/D, sem exigir cruzamento recente.
+    # RSI e KDJ são confirmações direcionais pela linha central 50.
+    # Extremos simultâneos exigem reversão confirmada antes de liberar entrada.
     rsi_series = rsi(close, 14)
     rsi_value = float(rsi_series.iloc[i])
     rsi_previous = float(rsi_series.iloc[ip])
-    rsi_side = (
-        "CALL" if rsi_value > 51 and rsi_value > rsi_previous else
-        "PUT" if rsi_value < 41 and rsi_value < rsi_previous else
-        "NEUTRO"
-    )
+    rsi_rising = rsi_value > rsi_previous
+    rsi_falling = rsi_value < rsi_previous
 
     k_line, d_line, j_line = kdj_custom(high, low, close, 21)
     k_value, d_value, j_value = (
         float(series.iloc[i]) for series in (k_line, d_line, j_line)
     )
     j_previous = float(j_line.iloc[ip])
-    kdj_side = (
-        "CALL" if j_value > k_value > d_value and j_value >= j_previous else
-        "PUT" if d_value > k_value > j_value and j_value <= j_previous else
-        "NEUTRO"
-    )
+    j_rising = j_value > j_previous
+    j_falling = j_value < j_previous
+
+    rsi_overbought = rsi_value >= 83
+    rsi_oversold = rsi_value <= 10
+    kdj_overbought = j_value >= 90
+    kdj_oversold = j_value <= 10
+    overbought_exhaustion = rsi_overbought and kdj_overbought
+    oversold_exhaustion = rsi_oversold and kdj_oversold
+
+    # Em exaustão conjunta, não perseguir o movimento:
+    # só libera a direção contrária quando RSI e J começam a reverter
+    # e a ordenação KDJ confirma a mudança.
+    if overbought_exhaustion:
+        rsi_side = "PUT" if rsi_falling and j_falling and d_value > k_value > j_value else "NEUTRO"
+        kdj_side = "PUT" if rsi_side == "PUT" else "NEUTRO"
+    elif oversold_exhaustion:
+        rsi_side = "CALL" if rsi_rising and j_rising and j_value > k_value > d_value else "NEUTRO"
+        kdj_side = "CALL" if rsi_side == "CALL" else "NEUTRO"
+    else:
+        rsi_side = "CALL" if rsi_value > 50 else "PUT" if rsi_value < 50 else "NEUTRO"
+        kdj_side = "CALL" if j_value > 50 else "PUT" if j_value < 50 else "NEUTRO"
+
+    # Se RSI e KDJ ficarem em lados opostos de 50, a confirmação é neutra:
+    # a próxima avaliação ocorre no candle fechado seguinte.
     oscillator_conflict = bool(
         rsi_side in ("CALL", "PUT")
         and kdj_side in ("CALL", "PUT")
@@ -786,6 +802,12 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         "kdj_j_previous": round(j_previous, 2),
         "kdj_direction": kdj_side,
         "oscillator_conflict": oscillator_conflict,
+        "rsi_overbought": rsi_overbought,
+        "rsi_oversold": rsi_oversold,
+        "kdj_overbought": kdj_overbought,
+        "kdj_oversold": kdj_oversold,
+        "overbought_exhaustion": overbought_exhaustion,
+        "oversold_exhaustion": oversold_exhaustion,
         "oscillator_support": oscillator_support,
         "candidate_direction": direction,
         "candidate_score_call": scores["CALL"],
