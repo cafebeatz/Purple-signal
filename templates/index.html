@@ -807,6 +807,30 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
           <label class="ps-span-2">Limite de perda diária<input id="max-loss" class="field mt-1" type="number" min="0" step="0.01" value="0"></label>
           <label>Progressão<select id="progression-mode" class="field mt-1"><option value="none">Sem Gale / Soros</option><option value="gale">Gale 1 · uma recuperação</option><option value="soros">Soros</option></select></label>
           <label>Etapas Soros<select id="soros-steps" class="field mt-1"><option value="1">Soros 1</option><option value="2">Soros 2</option><option value="3">Soros 3</option></select></label>
+          <label class="ps-span-2">Comportamento da estratégia
+            <select id="strategy-mode" class="field mt-1">
+              <option value="balanced">Equilibrada · estratégia atual</option>
+              <option value="rsi_trend">Continuação · RSI acima/abaixo de 50</option>
+              <option value="rsi_exhaustion">Exaustão · buscar reversões RSI</option>
+              <option value="macd_candle">MACD + força da vela</option>
+              <option value="combo">Combinação personalizada</option>
+            </select>
+          </label>
+          <div id="strategy-combo-options" class="ps-span-2 hidden rounded-lg border border-violet-400/20 p-3">
+            <p class="text-xs font-bold mb-2">Indicadores que participam da combinação</p>
+            <div class="grid grid-cols-2 gap-2 text-xs">
+              <label><input type="checkbox" class="strategy-component" value="rsi" checked> RSI 50</label>
+              <label><input type="checkbox" class="strategy-component" value="kdj" checked> KDJ</label>
+              <label><input type="checkbox" class="strategy-component" value="ema" checked> Médias EMA</label>
+              <label><input type="checkbox" class="strategy-component" value="macd" checked> MACD</label>
+              <label><input type="checkbox" class="strategy-component" value="candle_strength" checked> Força da vela</label>
+              <label><input type="checkbox" class="strategy-component" value="price_action"> Price Action / SMC</label>
+              <label><input type="checkbox" class="strategy-component" value="structure"> Estrutura do mercado</label>
+            </div>
+            <label class="block mt-3 text-xs">Confirmações mínimas
+              <select id="combo-min-confirmations" class="field mt-1"><option value="2">2 módulos</option><option value="3" selected>3 módulos</option><option value="4">4 módulos</option><option value="5">5 módulos</option><option value="6">6 módulos</option><option value="7">7 módulos</option></select>
+            </label>
+          </div>
         </div>
         <div class="ps-action-grid">
           <button id="scan-start" class="btn btn-primary" type="button" disabled><i data-lucide="scan-search"></i> VARREDURA COMPLETA M1</button>
@@ -997,7 +1021,7 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
   const deferredApprovalIds=new Set();
   let pollTimers=[], candleCloseAt=0, currentServerTimeframe='M1';
   let configSaveTimer=null, configSaving=false, configDirty=false;
-  const configFields=['timeframe','confidence','robot-amount','target-gain','max-loss'];
+  const configFields=['timeframe','confidence','robot-amount','target-gain','max-loss','strategy-mode','combo-min-confirmations'];
   const fmt=(v,d=5)=>Number.isFinite(Number(v))?Number(v).toFixed(d):'—';
   const safe=(v)=>String(v??'—');
   const dateFmt=(v)=>{
@@ -1179,7 +1203,10 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
     target_gain:Number($('target-gain').value),
     max_loss:Number($('max-loss').value),
     progression_mode:$('progression-mode').value,
-    soros_steps:Number($('soros-steps').value)
+    soros_steps:Number($('soros-steps').value),
+    strategy_mode:$('strategy-mode').value,
+    combo_indicators:[...document.querySelectorAll('.strategy-component:checked')].map(el=>el.value),
+    combo_min_confirmations:Number($('combo-min-confirmations').value)
   }}
   async function saveConfig(){
     if(!authenticated)return;
@@ -1212,6 +1239,17 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
   ['robot-amount','target-gain','max-loss','progression-mode','soros-steps'].forEach(id=>$(id).addEventListener('change',scheduleConfigSave));
   $('progression-mode').addEventListener('change',()=>{$('soros-steps').disabled=$('progression-mode').value!=='soros'});
   $('soros-steps').disabled=$('progression-mode').value!=='soros';
+  function updateStrategyModeUI(){
+    $('strategy-combo-options').classList.toggle('hidden',$('strategy-mode').value!=='combo');
+    const checked=document.querySelectorAll('.strategy-component:checked').length;
+    $('combo-min-confirmations').max=String(Math.max(2,checked));
+    if(Number($('combo-min-confirmations').value)>checked){
+      $('combo-min-confirmations').value=String(Math.max(2,checked));
+    }
+  }
+  $('strategy-mode').addEventListener('change',()=>{updateStrategyModeUI();scheduleConfigSave()});
+  document.querySelectorAll('.strategy-component,#combo-min-confirmations').forEach(el=>el.addEventListener('change',()=>{updateStrategyModeUI();scheduleConfigSave()}));
+  updateStrategyModeUI();
   $('scan-start').addEventListener('click',async()=>{
     const button=$('scan-start');
     button.disabled=true;
@@ -1446,6 +1484,11 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
         $('progression-mode').value=s.progression_mode||'none';
         $('soros-steps').value=String(s.soros_steps||1);
         $('soros-steps').disabled=$('progression-mode').value!=='soros';
+        $('strategy-mode').value=s.strategy_mode||'balanced';
+        const selectedComponents=s.combo_indicators||['rsi','kdj','ema','macd','candle_strength'];
+        document.querySelectorAll('.strategy-component').forEach(el=>{el.checked=selectedComponents.includes(el.value)});
+        $('combo-min-confirmations').value=String(s.combo_min_confirmations||3);
+        updateStrategyModeUI();
       }
       $('daily-profit').textContent=fmt(s.daily_profit??0,2);$('risk-status').textContent=s.risk_halted?'BLOQUEADO':'Normal';$('risk-status').className='block text-base mt-1 '+(s.risk_halted?'text-rose-300':'text-emerald-300');$('daily-profit-side').textContent=fmt(s.daily_profit??0,2);$('risk-status-side').textContent=s.risk_halted?'BLOQUEADO':'NORMAL';$('robot-status-note').textContent=s.risk_reason||s.message||'Proteção diária ativa conforme configuração.';
       const scanProgress=s.scan_progress||{};
@@ -1604,10 +1647,30 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
         '<section class="ps-card"><h3 class="font-bold mb-2">Velas anteriores e contexto da entrada</h3>'+candleRows(d.candles_before)+'</section>'+
         '<section class="ps-card"><h3 class="font-bold mb-2">Velas após a entrada / encerramento</h3>'+candleRows(d.candles_after)+'</section>'+
         '<p class="ps-help">Entrada: '+escapeHtml(dateFmt(d.entry_at))+' · Expiração: '+escapeHtml(dateFmt(d.expires_at))+' · Liquidação: '+escapeHtml(dateFmt(d.settled_at))+'</p>'+
+        '<div class="ps-card"><p class="ps-help mb-2">Estratégia utilizada: '+escapeHtml(d.strategy_mode||ind.strategy_mode||'balanced')+'</p>'+
+        (['WIN','LOSS','EMPATE'].includes(String(d.result||'').toUpperCase())
+          ? '<button type="button" class="btn btn-primary" data-learn-operation="'+escapeHtml(d.id)+'" '+(d.brain_learning_submitted?'disabled':'')+'>'+(d.brain_learning_submitted?'✓ Enviado ao cérebro':'Enviar esta operação ao cérebro aprender')+'</button>'
+          : '<p class="ps-help">O cérebro poderá aprender com esta operação depois que ela for finalizada.</p>')+
+        '</div>'+
         (!d.snapshot_available?'<p class="ps-help text-amber-200">Esta operação é anterior ao registro detalhado. Dados não gravados no momento da entrada não podem ser reconstruídos com precisão.</p>':'');
     }catch(err){content.innerHTML='<p class="text-rose-300">'+escapeHtml(err.message)+'</p>'}
   }
   document.addEventListener('click',event=>{const button=event.target.closest('[data-operation-analysis]');if(button)openOperationAnalysis(button.getAttribute('data-operation-analysis'))});
+  document.addEventListener('click',async event=>{
+    const button=event.target.closest('[data-learn-operation]');
+    if(!button||button.disabled)return;
+    const id=button.getAttribute('data-learn-operation');
+    button.disabled=true;button.textContent='Enviando ao cérebro…';
+    try{
+      const result=await api('/brain/learn/'+encodeURIComponent(id),{method:'POST'});
+      button.textContent='✓ Enviado ao cérebro';
+      toast(result.message||'Operação enviada para aprendizagem.');
+    }catch(err){
+      button.disabled=false;
+      button.textContent='Enviar esta operação ao cérebro aprender';
+      toast(err.message);
+    }
+  });
   $('operation-analysis-close').addEventListener('click',()=>$('operation-analysis-modal').classList.add('hidden'));
   $('operation-analysis-modal').addEventListener('click',event=>{if(event.target===$('operation-analysis-modal'))$('operation-analysis-modal').classList.add('hidden')});
   async function refreshHistory(){
