@@ -370,11 +370,8 @@ def _state(user_id: str) -> dict:
 
 
 def _strategy_config_from_state(state: dict) -> dict:
-    return {
-        "strategy_mode": str(state.get("strategy_mode") or "balanced"),
-        "combo_indicators": list(state.get("combo_indicators") or ["flow", "trend", "rsi", "kdj", "ema", "macd", "candle_strength"]),
-        "combo_min_confirmations": int(state.get("combo_min_confirmations") or 3),
-    }
+    # Perfil fixo original: sem seletor de comportamento ou combinações pelo usuário.
+    return {"strategy_mode": "balanced"}
 
 
 async def _daily_realized_profit(user_id: str) -> float:
@@ -3645,16 +3642,16 @@ async def scan_config(payload: ScanConfigIn, user=Depends(get_current_user)):
         "max_loss": payload.max_loss,
         "progression_mode": payload.progression_mode,
         "soros_steps": payload.soros_steps,
-        "strategy_mode": payload.strategy_mode,
-        "combo_indicators": payload.combo_indicators,
-        "combo_min_confirmations": payload.combo_min_confirmations,
+        "strategy_mode": "balanced",
+        "combo_indicators": [],
+        "combo_min_confirmations": 0,
     })
     await db.user_strategy_settings.update_one(
         {"user_id": user["id"]},
         {"$set": {
-            "strategy_mode": payload.strategy_mode,
-            "combo_indicators": payload.combo_indicators,
-            "combo_min_confirmations": payload.combo_min_confirmations,
+            "strategy_mode": "balanced",
+            "combo_indicators": [],
+            "combo_min_confirmations": 0,
             "updated_at": iso_now(),
         }},
         upsert=True,
@@ -3896,9 +3893,9 @@ async def scan_state(user=Depends(get_current_user)):
     saved_strategy = await db.user_strategy_settings.find_one({"user_id": user_id}, {"_id": 0})
     if saved_strategy:
         state.update({
-            "strategy_mode": saved_strategy.get("strategy_mode", "balanced"),
-            "combo_indicators": saved_strategy.get("combo_indicators") or ["flow", "trend", "rsi", "kdj", "ema", "macd", "candle_strength"],
-            "combo_min_confirmations": int(saved_strategy.get("combo_min_confirmations") or 3),
+            "strategy_mode": "balanced",
+            "combo_indicators": [],
+            "combo_min_confirmations": 0,
         })
 
     tf = "M1"
