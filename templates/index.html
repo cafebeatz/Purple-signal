@@ -809,9 +809,15 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
           <label>Etapas Soros<select id="soros-steps" class="field mt-1"><option value="1">Soros 1</option><option value="2">Soros 2</option><option value="3">Soros 3</option></select></label>
           <label class="ps-span-2">Comportamento da estratégia
             <select id="strategy-mode" class="field mt-1">
-              <option value="balanced">Equilibrada · estratégia atual</option>
-              <option value="rsi_trend">Continuação · RSI acima/abaixo de 50</option>
-              <option value="rsi_exhaustion">Exaustão · buscar reversões RSI</option>
+              <option value="balanced">Completa · fluxo, tendência e confluências</option>
+              <option value="flow_only">Somente fluxo</option>
+              <option value="flow_trend">Fluxo + tendência</option>
+              <option value="rsi_kdj">RSI + KDJ</option>
+              <option value="trend_rsi_kdj">Tendência + RSI + KDJ</option>
+              <option value="rsi_macd_flow">RSI + MACD + fluxo</option>
+              <option value="trend_macd_flow">Tendência + MACD + fluxo</option>
+              <option value="rsi_trend">Continuação · RSI + KDJ + médias</option>
+              <option value="rsi_exhaustion">Exaustão · RSI/KDJ 20/80 contextual</option>
               <option value="macd_candle">MACD + força da vela</option>
               <option value="combo">Combinação personalizada</option>
             </select>
@@ -819,16 +825,18 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
           <div id="strategy-combo-options" class="ps-span-2 hidden rounded-lg border border-violet-400/20 p-3">
             <p class="text-xs font-bold mb-2">Indicadores que participam da combinação</p>
             <div class="grid grid-cols-2 gap-2 text-xs">
-              <label><input type="checkbox" class="strategy-component" value="rsi" checked> RSI 50</label>
+              <label><input type="checkbox" class="strategy-component" value="flow" checked> Fluxo estimado</label>
+              <label><input type="checkbox" class="strategy-component" value="trend" checked> Tendência</label>
+              <label><input type="checkbox" class="strategy-component" value="rsi" checked> RSI</label>
               <label><input type="checkbox" class="strategy-component" value="kdj" checked> KDJ</label>
               <label><input type="checkbox" class="strategy-component" value="ema" checked> Médias EMA</label>
               <label><input type="checkbox" class="strategy-component" value="macd" checked> MACD</label>
-              <label><input type="checkbox" class="strategy-component" value="candle_strength" checked> Força da vela</label>
+              <label><input type="checkbox" class="strategy-component" value="candle_strength" checked> Força do candle</label>
               <label><input type="checkbox" class="strategy-component" value="price_action"> Price Action / SMC</label>
-              <label><input type="checkbox" class="strategy-component" value="structure"> Estrutura do mercado</label>
+              <label><input type="checkbox" class="strategy-component" value="structure"> Estrutura de mercado</label>
             </div>
             <label class="block mt-3 text-xs">Confirmações mínimas
-              <select id="combo-min-confirmations" class="field mt-1"><option value="2">2 módulos</option><option value="3" selected>3 módulos</option><option value="4">4 módulos</option><option value="5">5 módulos</option><option value="6">6 módulos</option><option value="7">7 módulos</option></select>
+              <select id="combo-min-confirmations" class="field mt-1"><option value="1">1 módulo</option><option value="2">2 módulos</option><option value="3" selected>3 módulos</option><option value="4">4 módulos</option><option value="5">5 módulos</option><option value="6">6 módulos</option><option value="7">7 módulos</option><option value="8">8 módulos</option><option value="9">9 módulos</option></select>
             </label>
           </div>
         </div>
@@ -1215,9 +1223,9 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
       $('scan-message').textContent='Confira os valores: entrada mínima 1; metas e limites não podem ser negativos.';
       return false;
     }
-    if(cfg.strategy_mode==='combo'&&cfg.combo_indicators.length<2){
-      $('scan-message').textContent='Na combinação personalizada, selecione pelo menos dois indicadores.';
-      toast('Selecione pelo menos dois indicadores para combinar.');
+    if(cfg.strategy_mode==='combo'&&cfg.combo_indicators.length<1){
+      $('scan-message').textContent='Na combinação personalizada, selecione pelo menos um componente.';
+      toast('Selecione pelo menos um componente para combinar.');
       return false;
     }
     if(cfg.strategy_mode==='combo')cfg.combo_min_confirmations=Math.min(cfg.combo_min_confirmations,cfg.combo_indicators.length);
@@ -1250,9 +1258,9 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
   function updateStrategyModeUI(){
     $('strategy-combo-options').classList.toggle('hidden',$('strategy-mode').value!=='combo');
     const checked=document.querySelectorAll('.strategy-component:checked').length;
-    $('combo-min-confirmations').max=String(Math.max(2,checked));
+    $('combo-min-confirmations').max=String(Math.max(1,checked));
     if(Number($('combo-min-confirmations').value)>checked){
-      $('combo-min-confirmations').value=String(Math.max(2,checked));
+      $('combo-min-confirmations').value=String(Math.max(1,checked));
     }
   }
   $('strategy-mode').addEventListener('change',()=>{updateStrategyModeUI();scheduleConfigSave()});
@@ -1493,7 +1501,7 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
         $('soros-steps').value=String(s.soros_steps||1);
         $('soros-steps').disabled=$('progression-mode').value!=='soros';
         $('strategy-mode').value=s.strategy_mode||'balanced';
-        const selectedComponents=s.combo_indicators||['rsi','kdj','ema','macd','candle_strength'];
+        const selectedComponents=s.combo_indicators||['flow','trend','rsi','kdj','ema','macd','candle_strength'];
         document.querySelectorAll('.strategy-component').forEach(el=>{el.checked=selectedComponents.includes(el.value)});
         $('combo-min-confirmations').value=String(s.combo_min_confirmations||3);
         updateStrategyModeUI();
