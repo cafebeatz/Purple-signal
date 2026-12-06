@@ -599,7 +599,7 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
 
     # RSI 14 e KDJ 21: a zona exige concordância dos dois indicadores.
     rsi_series = rsi(close, 14)
-    kdj_k_series, kdj_d_series, kdj_j_series = kdj_custom(high, low, close, period=21)
+    kdj_k_series, kdj_d_series, kdj_j_series = kdj_custom(high, low, close, period=9)
     rsi_now, rsi_prev = float(rsi_series.iloc[i]), float(rsi_series.iloc[ip])
     k_now, d_now = float(kdj_k_series.iloc[i]), float(kdj_d_series.iloc[i])
     k_prev, d_prev = float(kdj_k_series.iloc[ip]), float(kdj_d_series.iloc[ip])
@@ -789,7 +789,7 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         score = max(score, 7)
     confidence = min(97, 35 + score * 5 + (5 if adx_value >= 25 else 0)) if candidate_direction != "NEUTRO" else 0
     indicators = {
-        "strategy_version": "V7_RSI14_KDJ21_ZONES_WITH_CLOSED_CANDLE",
+        "strategy_version": "V8_RSI14_KDJ9_3_3_ZONES_WITH_CLOSED_CANDLE",
         "signal_mode": (
             "RSI_KDJ_OVERSOLD_REVERSAL" if reversal_call else
             "RSI_KDJ_OVERBOUGHT_REVERSAL" if reversal_put else
@@ -802,7 +802,9 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         "kdj_k": round(k_now, 2),
         "kdj_d": round(d_now, 2),
         "kdj_j": round(j_now, 2),
-        "kdj_period": 21,
+        "kdj_period": 9,
+        "kdj_smoothing_k": 3,
+        "kdj_smoothing_d": 3,
         "kdj_cross_up": bool(kdj_cross_up),
         "kdj_cross_down": bool(kdj_cross_down),
         "rsi_rising": bool(rsi_rising),
