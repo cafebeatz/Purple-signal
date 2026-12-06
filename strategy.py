@@ -658,6 +658,7 @@ def _analyze_filters_primary(candles: list[dict], strategy_config: dict | None =
     trend_data = _trend_component(close, atr_value)
     trend_side = trend_data["direction"]
     diagnostics = _flow_diagnostics(df, atr_value)
+    candle_side = diagnostics["candle_strength_direction"]
     structure = _market_structure_analysis(df, atr_value)
     advanced = _advanced_structure_v5(df, atr_value)
 
