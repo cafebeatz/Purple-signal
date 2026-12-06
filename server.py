@@ -3609,23 +3609,6 @@ async def scan_select_ranked_signal(payload: ScanRankSelectionIn, user=Depends(g
         "option_type": option_type,
         "candle_ts": int(payload.candle_ts),
     }
-    existing = await db.signals.find_one(scope, {"_id": 0, "id": 1, "approval_status": 1})
-    if existing:
-        if automatic and existing.get("approval_status") == "AGUARDANDO_REAVALIACAO":
-            await db.signals.update_one(scope, {"$set": {
-                "manual_rank_selection": True,
-                "selected_from": "scanner_ranking",
-                "selected_at": iso_now(),
-            }})
-            state["last_signal_candle"][f"{asset}:{option_type}"] = int(payload.candle_ts)
-            return {
-                "ok": True, "signal_id": existing["id"],
-                "message": f"{asset} {direction} selecionado. O envio ficará aguardando o fechamento desta vela.",
-            }
-        if not automatic and existing.get("approval_status") == "AGUARDANDO_CONFIRMACAO":
-            return {"ok": True, "signal_id": existing["id"], "message": "Este sinal já está aguardando sua confirmação."}
-        raise HTTPException(status_code=409, detail="Este sinal já foi processado ou está registrado.")
-
     if automatic:
         active_order = await db.signals.find_one({
             "user_id": user_id,
@@ -3645,6 +3628,33 @@ async def scan_select_ranked_signal(payload: ScanRankSelectionIn, user=Depends(g
         if active_order:
             raise HTTPException(status_code=409, detail="Já existe uma ordem em andamento ou aberta. Aguarde a liquidação antes de escolher outra.")
 
+    existing = await db.signals.find_one(scope, {"_id": 0, "id": 1, "approval_status": 1})
+    if existing:
+        if automatic and existing.get("approval_status") == "AGUARDANDO_REAVALIACAO":
+            await db.signals.delete_many({
+                "user_id": user_id,
+                "session_id": state["session_id"],
+                "result": "PENDENTE",
+                "approval_status": "AGUARDANDO_REAVALIACAO",
+                "manual_rank_selection": {"$ne": True},
+                "trade.order_id": {"$in": [None, ""]},
+                "id": {"$ne": existing["id"]},
+            })
+            await db.signals.update_one(scope, {"$set": {
+                "manual_rank_selection": True,
+                "selected_from": "scanner_ranking",
+                "selected_at": iso_now(),
+            }})
+            state["last_signal_candle"][f"{asset}:{option_type}"] = int(payload.candle_ts)
+            return {
+                "ok": True, "signal_id": existing["id"],
+                "message": f"{asset} {direction} selecionado. O envio ficará aguardando o fechamento desta vela.",
+            }
+        if not automatic and existing.get("approval_status") == "AGUARDANDO_CONFIRMACAO":
+            return {"ok": True, "signal_id": existing["id"], "message": "Este sinal já está aguardando sua confirmação."}
+        raise HTTPException(status_code=409, detail="Este sinal já foi processado ou está registrado.")
+
+    if automatic:
         pending_manual = await db.signals.find_one({
             "user_id": user_id, "session_id": state["session_id"],
             "result": "PENDENTE", "approval_status": "AGUARDANDO_REAVALIACAO",
