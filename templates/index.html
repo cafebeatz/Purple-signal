@@ -1307,8 +1307,8 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
       // No automático, um único clique na linha do ranking programa a ordem
       // escolhida. O motor autônomo permanece ativo após processar essa seleção.
       if(activeRobotMode==='auto'&&scanning){
-        const dir=normalizeDirection(item.direction||item.signal);
-        const conf=Number(item.confidence||0);
+        const dir=normalizeDirection(item.direction||item.action||item.signal);
+        const conf=Number(item.confidence??item.confidence_pct??item.score??0);
         const minConf=Number($('confidence').value||0);
         if(item.entry_confirmed!==true||conf<minConf||item.execution_available===false||!['CALL','PUT'].includes(dir)){
           toast('Este item ainda não está pronto para envio automático. Escolha um sinal confirmado e acima da confiança mínima.');
