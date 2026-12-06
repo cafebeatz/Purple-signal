@@ -782,6 +782,11 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     final_passed = bool(candidate_direction in ("CALL", "PUT") and candle_confirmed and not opposing_force)
 
     score = scores["CALL"] if candidate_direction == "CALL" else scores["PUT"] if candidate_direction == "PUT" else 0
+    # Um gatilho RSI/KDJ completo ou rompimento neutro validado já representa
+    # uma configuração operacional própria; não pode ficar abaixo do mínimo
+    # de confiança apenas porque os votos auxiliares divergiram.
+    if reversal_call or reversal_put or neutral_breakout_confirmed:
+        score = max(score, 7)
     confidence = min(97, 35 + score * 5 + (5 if adx_value >= 25 else 0)) if candidate_direction != "NEUTRO" else 0
     indicators = {
         "strategy_version": "V7_RSI14_KDJ21_ZONES_WITH_CLOSED_CANDLE",
