@@ -1420,6 +1420,19 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
     }
     const up=dir==='CALL',expected=up?'UP':'DOWN';
     const rows=[];
+    const modeLabel=String(ind.strategy_mode_label||ind.strategy_mode||'').replaceAll('_',' ').toUpperCase();
+    if(modeLabel){
+      rows.push(technicalReason('MODO DE OPERAÇÃO',modeLabel+' · '+String(ind.strategy_reason||'Análise conforme os componentes selecionados.'),'neutral'));
+    }
+    const explanation=Array.isArray(ind.strategy_explanation)?ind.strategy_explanation:[];
+    if(explanation.length){
+      explanation.forEach(item=>{
+        const status=String(item.status||'');
+        const detail=(item.direction&&item.direction!=='NEUTRO'?'Direção: '+item.direction+'. ':'')+
+          String(item.value||'')+(status?' · '+status:'');
+        rows.push(technicalReason(String(item.label||item.module||'COMPONENTE').toUpperCase(),detail,item.aligned?(up?'up':'down'):'neutral'));
+      });
+    }
     const rsiDir=String(ind.rsi_direction||'').toUpperCase();
     const rsiVal=ind.rsi;
     if(rsiDir){
