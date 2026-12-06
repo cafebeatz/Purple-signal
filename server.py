@@ -174,6 +174,9 @@ class ScanConfigIn(BaseModel):
     max_loss: float = Field(default=0.0, ge=0, le=100000000)
     progression_mode: str = Field(default="none", pattern="^(none|gale|soros)$")
     soros_steps: int = Field(default=1, ge=1, le=3)
+    strategy_mode: str = Field(default="balanced", pattern="^(balanced|rsi_trend|rsi_exhaustion|macd_candle|combo)$")
+    combo_indicators: list[str] = Field(default_factory=lambda: ["rsi", "kdj", "ema", "macd", "candle_strength"], min_length=2, max_length=7)
+    combo_min_confirmations: int = Field(default=3, ge=2, le=7)
 
 
 class RobotConfigIn(BaseModel):
@@ -338,6 +341,9 @@ def _state(user_id: str) -> dict:
             "max_loss": 0.0,
             "progression_mode": "none",
             "soros_steps": 1,
+            "strategy_mode": "balanced",
+            "combo_indicators": ["rsi", "kdj", "ema", "macd", "candle_strength"],
+            "combo_min_confirmations": 3,
             "progression_level": 0,
             "progression_profit_pool": 0.0,
             "gale_asset": None,
@@ -361,6 +367,14 @@ def _state(user_id: str) -> dict:
         }
         _SCAN_STATE[user_id] = state
     return state
+
+
+def _strategy_config_from_state(state: dict) -> dict:
+    return {
+        "strategy_mode": str(state.get("strategy_mode") or "balanced"),
+        "combo_indicators": list(state.get("combo_indicators") or ["rsi", "kdj", "ema", "macd", "candle_strength"]),
+        "combo_min_confirmations": int(state.get("combo_min_confirmations") or 3),
+    }
 
 
 async def _daily_realized_profit(user_id: str) -> float:
@@ -490,9 +504,9 @@ def _session_out(session: BrokerSession) -> dict:
 # Sinais, ordens e liquidação
 # ---------------------------------------------------------------------------
 
-def _analyze_with_confirmed_momentum_reversal(candles: list[dict]) -> dict:
+def _analyze_with_confirmed_momentum_reversal(candles: list[dict], strategy_config: dict | None = None) -> dict:
     """Mantém a direção e as confirmações definidas pelo motor único strategy.py."""
-    return analyze_candles(candles)
+    return analyze_candles(candles, strategy_config)
 
 
 def _entry_status_approved(status: str) -> bool:
@@ -616,7 +630,7 @@ def _select_parallel_strategy_candidate(analysis: dict) -> dict:
     return result
 
 
-def _analyze_last_three_closed(candles: list[dict]) -> dict:
+def _analyze_last_three_closed(candles: list[dict], strategy_config: dict | None = None) -> dict:
     """
     Analisa o histórico completo de candles fechados em uma única leitura.
     A confirmação vem da estratégia aplicada às velas OHLCV e da confirmação
@@ -636,7 +650,7 @@ def _analyze_last_three_closed(candles: list[dict]) -> dict:
     # Uma única análise sobre toda a série fechada. A estratégia examina
     # tendência, estrutura, fluxo estimado e a formação OHLCV mais recente.
     latest = _select_parallel_strategy_candidate(
-        _analyze_with_confirmed_momentum_reversal(candles)
+        _analyze_with_confirmed_momentum_reversal(candles, strategy_config)
     )
     latest = dict(latest or {})
     indicators = dict(latest.get("indicators") or {})
@@ -708,7 +722,7 @@ def _analyze_last_three_closed(candles: list[dict]) -> dict:
 
 
 
-def _evaluate_asset_once(candles: list[dict]) -> tuple[dict, dict]:
+def _evaluate_asset_once(candles: list[dict], strategy_config: dict | None = None) -> tuple[dict, dict]:
     """Executa uma única avaliação integrada do ativo.
 
     Mantém todos os critérios originais do scanner e da estratégia:
@@ -716,7 +730,7 @@ def _evaluate_asset_once(candles: list[dict]) -> tuple[dict, dict]:
     como pré-filtro independente nem elimina uma direção aprovada pela estratégia.
     """
     scan_quality = score_asset(candles)
-    analysis = _analyze_last_three_closed(candles)
+    analysis = _analyze_last_three_closed(candles, strategy_config)
     indicators = dict(analysis.get("indicators") or {})
     indicators["scanner_snapshot"] = {
         "qualified": bool(scan_quality.get("qualified")),
@@ -731,10 +745,10 @@ def _evaluate_asset_once(candles: list[dict]) -> tuple[dict, dict]:
     return scan_quality, analysis
 
 
-def _evaluate_asset_guarded(asset: str, candles: list[dict]) -> tuple[tuple[dict, dict] | None, str | None]:
+def _evaluate_asset_guarded(asset: str, candles: list[dict], strategy_config: dict | None = None) -> tuple[tuple[dict, dict] | None, str | None]:
     """Isola falhas de análise: um ativo com dados problemáticos não interrompe o lote."""
     try:
-        return _evaluate_asset_once(candles), None
+        return _evaluate_asset_once(candles, strategy_config), None
     except Exception as exc:  # noqa: BLE001
         logger.exception("Falha isolada na análise do ativo %s", asset)
         return None, f"{type(exc).__name__}: {str(exc)[:180]}"
@@ -852,7 +866,7 @@ async def _load_quantum_brain_profile(user_id: str) -> dict:
     return profile
 
 
-def _quantum_brain_snapshot(item: dict, session: BrokerSession) -> dict:
+def _quantum_brain_snapshot(item: dict, session: BrokerSession, strategy_config: dict | None = None) -> dict:
     """Resume o contexto técnico sem interferir nas regras que autorizam entradas."""
     indicators = item.get("indicators") or {}
     fields = {
@@ -861,6 +875,7 @@ def _quantum_brain_snapshot(item: dict, session: BrokerSession) -> dict:
         "market_type": str(item.get("market_type") or "UNKNOWN"),
         "direction": str(item.get("direction") or "NEUTRO").upper(),
         "signal_mode": str(indicators.get("signal_mode") or "UNKNOWN"),
+        "strategy_mode": str((strategy_config or {}).get("strategy_mode") or indicators.get("strategy_mode") or "balanced"),
         "ema_confirmation": str(indicators.get("ema_confirmation") or "UNKNOWN"),
         "rsi_status": str(indicators.get("rsi_status") or "UNKNOWN"),
         "kdj_direction": str(indicators.get("kdj_direction") or "UNKNOWN"),
@@ -874,7 +889,7 @@ def _quantum_brain_snapshot(item: dict, session: BrokerSession) -> dict:
         "indicators": {
             key: indicators.get(key)
             for key in (
-                "ema9", "ema21", "ema100", "rsi", "kdj_k", "kdj_d", "kdj_j",
+                "ema9", "ema20", "ema21", "ema100", "rsi", "rsi14", "kdj_k", "kdj_d", "kdj_j",
                 "macd", "macd_signal", "adx", "di_plus", "di_minus",
                 "entry_confirmations", "brain_score",
             )
@@ -1546,7 +1561,7 @@ async def _prepare_manual_entries(user_id: str, state: dict, session: BrokerSess
             )
             continue
 
-        analysis = _analyze_with_confirmed_momentum_reversal(candles)
+        analysis = _analyze_with_confirmed_momentum_reversal(candles, _strategy_config_from_state(state))
         indicators = analysis.get("indicators") or {}
         final_status = str(indicators.get("final_entry_confirmation", "NO_CANDIDATE")).upper()
         final_passed = bool(indicators.get("final_entry_confirmation_passed"))
@@ -1735,7 +1750,7 @@ async def _process_semiauto_gale(user_id: str, state: dict, session: BrokerSessi
             continue
 
         # Revalida os candles fechados; nunca reaproveita a direção do LOSS.
-        candidate_analysis = _analyze_last_three_closed(candidate_candles)
+        candidate_analysis = _analyze_last_three_closed(candidate_candles, _strategy_config_from_state(state))
         candidate_indicators = candidate_analysis.get("indicators") or {}
         candidate_direction = str(candidate_analysis.get("direction") or "NEUTRO").upper()
         candidate_final = str(candidate_indicators.get("final_entry_confirmation") or "").upper()
@@ -2268,8 +2283,9 @@ async def _scan_loop(user_id: str) -> None:
 
                 # Analisa cada ativo isoladamente: uma exceção não cancela as demais análises.
                 evaluable_assets = [asset for asset in batch if candle_cache.get(asset)]
+                strategy_config = _strategy_config_from_state(state)
                 evaluation_results = await asyncio.gather(*(
-                    asyncio.to_thread(_evaluate_asset_guarded, asset, candle_cache[asset])
+                    asyncio.to_thread(_evaluate_asset_guarded, asset, candle_cache[asset], strategy_config)
                     for asset in evaluable_assets
                 ))
                 evaluations = {}
@@ -2606,7 +2622,7 @@ async def _scan_loop(user_id: str) -> None:
             if signal_results:
                 brain_profile = await _load_quantum_brain_profile(user_id)
                 for candidate in signal_results:
-                    snapshot = _quantum_brain_snapshot(candidate, session)
+                    snapshot = _quantum_brain_snapshot(candidate, session, _strategy_config_from_state(state))
                     stats = brain_profile.get(snapshot["pattern_key"], {})
                     adjustment = _quantum_brain_adjustment(stats)
                     candidate["brain_snapshot"] = snapshot
@@ -3626,7 +3642,20 @@ async def scan_config(payload: ScanConfigIn, user=Depends(get_current_user)):
         "max_loss": payload.max_loss,
         "progression_mode": payload.progression_mode,
         "soros_steps": payload.soros_steps,
+        "strategy_mode": payload.strategy_mode,
+        "combo_indicators": payload.combo_indicators,
+        "combo_min_confirmations": payload.combo_min_confirmations,
     })
+    await db.user_strategy_settings.update_one(
+        {"user_id": user["id"]},
+        {"$set": {
+            "strategy_mode": payload.strategy_mode,
+            "combo_indicators": payload.combo_indicators,
+            "combo_min_confirmations": payload.combo_min_confirmations,
+            "updated_at": iso_now(),
+        }},
+        upsert=True,
+    )
     state["progression_level"] = 0
     state["progression_profit_pool"] = 0.0
     state["gale_asset"] = None
@@ -3861,6 +3890,13 @@ async def scan_stop(user=Depends(get_current_user)):
 async def scan_state(user=Depends(get_current_user)):
     user_id = user["id"]
     state = await _refresh_risk_state(user_id)
+    saved_strategy = await db.user_strategy_settings.find_one({"user_id": user_id}, {"_id": 0})
+    if saved_strategy:
+        state.update({
+            "strategy_mode": saved_strategy.get("strategy_mode", "balanced"),
+            "combo_indicators": saved_strategy.get("combo_indicators") or ["rsi", "kdj", "ema", "macd", "candle_strength"],
+            "combo_min_confirmations": int(saved_strategy.get("combo_min_confirmations") or 3),
+        })
 
     tf = "M1"
     state["timeframe"] = "M1"
@@ -3900,6 +3936,9 @@ async def scan_state(user=Depends(get_current_user)):
         "max_loss": state["max_loss"],
         "progression_mode": state.get("progression_mode", "none"),
         "soros_steps": state.get("soros_steps", 1),
+        "strategy_mode": state.get("strategy_mode", "balanced"),
+        "combo_indicators": state.get("combo_indicators", ["rsi", "kdj", "ema", "macd", "candle_strength"]),
+        "combo_min_confirmations": state.get("combo_min_confirmations", 3),
         "progression_level": state.get("progression_level", 0),
         "gale_asset": state.get("gale_asset"),
         "progression_next_amount": _next_progression_amount(state),
@@ -4142,7 +4181,7 @@ async def confirm_signal(signal_id: str, user=Depends(get_current_user)):
     )
     if len(live_candles) < 100:
         raise HTTPException(status_code=409, detail=f"Aguardando 100 candles válidos para revalidar a entrada (recebidos: {len(live_candles)}).")
-    fresh_analysis = _analyze_with_confirmed_momentum_reversal(live_candles)
+    fresh_analysis = _analyze_with_confirmed_momentum_reversal(live_candles, _strategy_config_from_state(state))
     manual_indicators = fresh_analysis.get("indicators") or {}
     manual_status = str(manual_indicators.get("final_entry_confirmation", "NO_CANDIDATE")).upper()
     manual_direction = str(fresh_analysis.get("direction") or "NEUTRO").upper()
@@ -4305,6 +4344,78 @@ async def signals_history(
     }
 
 
+@api.post("/brain/learn/{signal_id}")
+async def submit_operation_to_brain(signal_id: str, user=Depends(get_current_user)):
+    """Marca uma operação escolhida pelo usuário como exemplo explícito de aprendizagem."""
+    user_id = user["id"]
+    sig = await db.signals.find_one({"id": signal_id, "user_id": user_id}, {"_id": 0})
+    if not sig:
+        raise HTTPException(status_code=404, detail="Operação não encontrada.")
+    result = str(sig.get("result") or "").upper()
+    if result not in {"WIN", "LOSS", "EMPATE"}:
+        raise HTTPException(status_code=409, detail="Só é possível ensinar o cérebro com uma operação finalizada.")
+    trade = sig.get("trade") or {}
+    if not trade.get("order_id"):
+        raise HTTPException(status_code=409, detail="A operação não possui uma ordem confirmada para aprendizagem.")
+    analysis = sig.get("operation_analysis") or {}
+    indicators = dict(analysis.get("indicators") or sig.get("indicators") or {})
+    snapshot = dict(sig.get("brain_snapshot") or {})
+    features = dict(snapshot.get("features") or {})
+    mode = str(indicators.get("strategy_mode") or features.get("strategy_mode") or "balanced")
+    features.update({
+        "asset": str(sig.get("asset") or "UNKNOWN"),
+        "timeframe": str(sig.get("timeframe") or "M1"),
+        "direction": str(sig.get("direction") or "NEUTRO").upper(),
+        "strategy_mode": mode,
+        "rsi_status": str(indicators.get("rsi_status") or "UNKNOWN"),
+        "kdj_direction": str(indicators.get("kdj_direction") or "UNKNOWN"),
+        "macd_status": str(indicators.get("macd_status") or indicators.get("macd_direction") or "UNKNOWN"),
+    })
+    pattern_key = str(snapshot.get("pattern_key") or "|".join(str(v) for v in features.values()))
+    snapshot.update({
+        "pattern_key": pattern_key, "features": features,
+        "indicators": {
+            key: indicators.get(key) for key in (
+                "rsi", "rsi14", "rsi_direction", "ema9", "ema20", "ema50", "ema100",
+                "kdj_k", "kdj_d", "kdj_j", "macd", "macd_signal", "macd_histogram",
+                "macd_direction", "adx", "candle_strength_direction",
+                "buyer_strength_score", "seller_strength_score", "strategy_mode",
+                "strategy_votes", "strategy_confirmations",
+            ) if indicators.get(key) is not None
+        },
+        "captured_at": snapshot.get("captured_at") or sig.get("ts") or iso_now(),
+        "user_selected_for_learning": True,
+    })
+    selected_at = iso_now()
+    event = {
+        "signal_id": signal_id, "user_id": user_id, "pattern_key": pattern_key,
+        "snapshot": snapshot, "result": result, "asset": sig.get("asset"),
+        "timeframe": sig.get("timeframe"), "direction": sig.get("direction"),
+        "broker": sig.get("broker"), "account_type": sig.get("account_type"),
+        "simulated": bool(sig.get("simulated")),
+        "account_source": "DEMO" if sig.get("simulated") or str(sig.get("account_type") or "").lower() == "demo" else "REAL",
+        "settled_at": sig.get("settled_at") or selected_at,
+        "user_selected": True, "learning_source": "USER_SELECTED",
+        "user_selected_at": selected_at,
+    }
+    await db.strategy_brain_events.update_one(
+        {"signal_id": signal_id, "user_id": user_id},
+        {"$set": {
+            "pattern_key": pattern_key, "snapshot": snapshot, "result": result,
+            "user_selected": True, "learning_source": "USER_SELECTED",
+            "user_selected_at": selected_at,
+        }, "$setOnInsert": event},
+        upsert=True,
+    )
+    await db.signals.update_one(
+        {"id": signal_id, "user_id": user_id},
+        {"$set": {"brain_learning_submitted": True, "brain_learning_submitted_at": selected_at}},
+    )
+    _QUANTUM_BRAIN_CACHE.pop(user_id, None)
+    return {"ok": True, "learned": True, "result": result,
+            "message": "Operação enviada ao cérebro. O padrão e o resultado foram associados à estratégia utilizada."}
+
+
 @api.get("/signals/{signal_id}/analysis")
 async def signal_operation_analysis(signal_id: str, user=Depends(get_current_user)):
     """Entrega a análise detalhada de uma operação pertencente ao usuário autenticado."""
@@ -4329,6 +4440,8 @@ async def signal_operation_analysis(signal_id: str, user=Depends(get_current_use
         "candles_before": analysis.get("candles_before") or [],
         "candles_after": analysis.get("candles_after") or [],
         "snapshot_available": bool(analysis.get("candles_before")),
+        "brain_learning_submitted": bool(doc.get("brain_learning_submitted")),
+        "strategy_mode": str(((analysis.get("indicators") or {}).get("strategy_mode")) or "balanced"),
     }
 
 
