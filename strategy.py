@@ -4,6 +4,7 @@ Base: KDJ 21 com linha rápida direcional e extremos J 118-133/-33 a 3; RSI 14 c
 from __future__ import annotations
 
 from typing import Literal
+import time
 
 import numpy as np
 import pandas as pd
@@ -555,7 +556,28 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     if not isinstance(candles, (list, tuple)) or len(candles) < 100:
         return {"ready": False, "reason": "Candles insuficientes para EMA 100"}
 
-    df = pd.DataFrame(candles).copy()
+    # Se o broker informar o início do candle, nunca use o candle ainda aberto.
+    candle_rows = list(candles)
+    time_key = next((key for key in ("ts", "from", "start", "time") if key in candle_rows[-1]), None)
+    if time_key:
+        try:
+            stamps = []
+            for row in candle_rows[-8:]:
+                value = float(row.get(time_key))
+                if value > 1e12:
+                    value /= 1000.0
+                stamps.append(value)
+            deltas = [b - a for a, b in zip(stamps, stamps[1:]) if b > a]
+            interval = float(np.median(deltas)) if deltas else 0.0
+            last_stamp = stamps[-1]
+            if interval > 0 and last_stamp + interval > time.time():
+                candle_rows = candle_rows[:-1]
+        except (TypeError, ValueError, OverflowError):
+            pass
+    if len(candle_rows) < 100:
+        return {"ready": False, "reason": "Aguardando fechamento do candle para confirmar o sinal"}
+
+    df = pd.DataFrame(candle_rows).copy()
     for col in ("open", "high", "low", "close"):
         if col not in df:
             return {"ready": False, "reason": f"Campo obrigatório ausente: {col}"}
@@ -574,6 +596,26 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     close, high, low = df.close, df.high, df.low
     i, ip = len(df) - 1, len(df) - 2
     price = float(close.iloc[i])
+
+    # RSI 14 e KDJ 21: a zona exige concordância dos dois indicadores.
+    rsi_series = rsi(close, 14)
+    kdj_k_series, kdj_d_series, kdj_j_series = kdj_custom(high, low, close, period=21)
+    rsi_now, rsi_prev = float(rsi_series.iloc[i]), float(rsi_series.iloc[ip])
+    k_now, d_now = float(kdj_k_series.iloc[i]), float(kdj_d_series.iloc[i])
+    k_prev, d_prev = float(kdj_k_series.iloc[ip]), float(kdj_d_series.iloc[ip])
+    j_now = float(kdj_j_series.iloc[i])
+    kdj_cross_up = k_prev <= d_prev and k_now > d_now
+    kdj_cross_down = k_prev >= d_prev and k_now < d_now
+    rsi_rising, rsi_falling = rsi_now > rsi_prev, rsi_now < rsi_prev
+
+    overbought_zone = rsi_now > 80 and k_now > 80 and d_now > 80
+    oversold_zone = rsi_now < 20 and k_now < 20 and d_now < 20
+    neutral_zone = (
+        50 <= rsi_now <= 80
+        and 50 <= k_now <= 80
+        and 50 <= d_now <= 80
+    )
+
     ma9, ma20, ma50, ma100 = (ema(close, p) for p in (9, 20, 50, 100))
     e9, e20, e50, e100 = (float(x.iloc[i]) for x in (ma9, ma20, ma50, ma100))
     e9_prev, e20_prev, e50_prev, e100_prev = (
@@ -679,12 +721,50 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         side: sum(weights[k] for k, active in side_votes.items() if active)
         for side, side_votes in votes.items()
     }
+    # Gatilhos específicos das zonas RSI/KDJ.
+    # Reversão: cruzamento K/D + RSI na direção do sinal + candle fechado.
+    reversal_call = bool(
+        oversold_zone and kdj_cross_up and rsi_rising and bullish_candle
+    )
+    reversal_put = bool(
+        overbought_zone and kdj_cross_down and rsi_falling and bearish_candle
+    )
+
+    # Na faixa neutra 50–80, só vale rompimento de estrutura com volume real
+    # acima da média dos 20 candles anteriores e candle de rompimento fechado.
+    prior_volumes = df.volume.iloc[max(0, i - 20):i]
+    volume_average = float(prior_volumes.mean()) if len(prior_volumes) == 20 else 0.0
+    current_volume = float(df.volume.iloc[i])
+    volume_confirmed = bool(volume_average > 0 and current_volume >= volume_average * 1.15)
+    breakout_call = bool(
+        structure.get("last_swing_high", 0)
+        and price > float(structure["last_swing_high"])
+        and volume_confirmed and bullish_candle
+    )
+    breakout_put = bool(
+        structure.get("last_swing_low", 0)
+        and price < float(structure["last_swing_low"])
+        and volume_confirmed and bearish_candle
+    )
+    neutral_breakout_confirmed = bool(
+        neutral_zone and (breakout_call or breakout_put)
+    )
+
     direction = "NEUTRO"
     if not sideways and not volatility_too_low and not volatility_spike:
-        if scores["CALL"] >= 5 and scores["CALL"] - scores["PUT"] >= 2:
+        # Nas zonas extremas, o gatilho RSI/KDJ é obrigatório.
+        if reversal_call:
             direction = "CALL"
-        elif scores["PUT"] >= 5 and scores["PUT"] - scores["CALL"] >= 2:
+        elif reversal_put:
             direction = "PUT"
+        # Na zona neutra, bloquear sinais comuns: só liberar rompimento + volume.
+        elif neutral_zone and neutral_breakout_confirmed:
+            direction = "CALL" if breakout_call else "PUT"
+        elif not (overbought_zone or oversold_zone or neutral_zone):
+            if scores["CALL"] >= 5 and scores["CALL"] - scores["PUT"] >= 2:
+                direction = "CALL"
+            elif scores["PUT"] >= 5 and scores["PUT"] - scores["CALL"] >= 2:
+                direction = "PUT"
 
     # Confirmação final por candle e ausência de pressão extrema contrária.
     aligned_strength = diagnostics["buyer_strength_score"] if direction == "CALL" else diagnostics["seller_strength_score"]
@@ -704,8 +784,35 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     score = scores["CALL"] if candidate_direction == "CALL" else scores["PUT"] if candidate_direction == "PUT" else 0
     confidence = min(97, 35 + score * 5 + (5 if adx_value >= 25 else 0)) if candidate_direction != "NEUTRO" else 0
     indicators = {
-        "strategy_version": "V6_FILTERS_PRIMARY_NO_RSI_KDJ",
-        "signal_mode": "FILTERS_CONFLUENCE" if direction != "NEUTRO" else "NONE",
+        "strategy_version": "V7_RSI14_KDJ21_ZONES_WITH_CLOSED_CANDLE",
+        "signal_mode": (
+            "RSI_KDJ_OVERSOLD_REVERSAL" if reversal_call else
+            "RSI_KDJ_OVERBOUGHT_REVERSAL" if reversal_put else
+            "NEUTRAL_BREAKOUT_VOLUME" if neutral_breakout_confirmed and direction != "NEUTRO" else
+            "FILTERS_CONFLUENCE" if direction != "NEUTRO" else "NONE"
+        ),
+        "rsi": round(rsi_now, 2),
+        "rsi_previous": round(rsi_prev, 2),
+        "rsi_period": 14,
+        "kdj_k": round(k_now, 2),
+        "kdj_d": round(d_now, 2),
+        "kdj_j": round(j_now, 2),
+        "kdj_period": 21,
+        "kdj_cross_up": bool(kdj_cross_up),
+        "kdj_cross_down": bool(kdj_cross_down),
+        "rsi_rising": bool(rsi_rising),
+        "rsi_falling": bool(rsi_falling),
+        "rsi_kdj_overbought_zone": bool(overbought_zone),
+        "rsi_kdj_oversold_zone": bool(oversold_zone),
+        "rsi_kdj_neutral_zone": bool(neutral_zone),
+        "rsi_kdj_reversal_call": bool(reversal_call),
+        "rsi_kdj_reversal_put": bool(reversal_put),
+        "neutral_breakout_call": bool(breakout_call),
+        "neutral_breakout_put": bool(breakout_put),
+        "neutral_breakout_volume_confirmed": bool(volume_confirmed),
+        "neutral_breakout_volume_average": round(volume_average, 4),
+        "neutral_breakout_volume": round(current_volume, 4),
+        "candle_close_confirmed": True,
         "candidate_direction": candidate_direction,
         "candidate_score_call": scores["CALL"],
         "candidate_score_put": scores["PUT"],
