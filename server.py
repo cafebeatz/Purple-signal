@@ -879,7 +879,7 @@ def _quantum_brain_snapshot(item: dict, session: BrokerSession, strategy_config:
         "ema_confirmation": str(indicators.get("ema_confirmation") or "UNKNOWN"),
         "rsi_status": str(indicators.get("rsi_status") or "UNKNOWN"),
         "kdj_direction": str(indicators.get("kdj_direction") or "UNKNOWN"),
-        "macd_status": str(indicators.get("macd_status") or "UNKNOWN"),
+        "macd_status": str(indicators.get("macd_status") or indicators.get("macd_direction") or "UNKNOWN"),
         "adx_status": str(indicators.get("adx_status") or "UNKNOWN"),
     }
     pattern_key = "|".join(fields.values())
@@ -4400,11 +4400,7 @@ async def submit_operation_to_brain(signal_id: str, user=Depends(get_current_use
     }
     await db.strategy_brain_events.update_one(
         {"signal_id": signal_id, "user_id": user_id},
-        {"$set": {
-            "pattern_key": pattern_key, "snapshot": snapshot, "result": result,
-            "user_selected": True, "learning_source": "USER_SELECTED",
-            "user_selected_at": selected_at,
-        }, "$setOnInsert": event},
+        {"$set": event},
         upsert=True,
     )
     await db.signals.update_one(
