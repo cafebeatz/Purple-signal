@@ -800,6 +800,7 @@ def _signal_doc(
         "indicators": best.get("indicators", {}),
         "scanner_snapshot": best.get("scanner_snapshot", {}),
         "brain_snapshot": best.get("brain_snapshot"),
+        "strategy_config": _strategy_config_from_state(state),
         "ts": now.isoformat(),
         # A janela de análise termina no fechamento da vela; a expiração M1
         # da operação será redefinida somente após o aceite da corretora.
@@ -1561,7 +1562,7 @@ async def _prepare_manual_entries(user_id: str, state: dict, session: BrokerSess
             )
             continue
 
-        analysis = _analyze_with_confirmed_momentum_reversal(candles, _strategy_config_from_state(state))
+        analysis = _analyze_with_confirmed_momentum_reversal(candles, doc.get("strategy_config") or _strategy_config_from_state(state))
         indicators = analysis.get("indicators") or {}
         final_status = str(indicators.get("final_entry_confirmation", "NO_CANDIDATE")).upper()
         final_passed = bool(indicators.get("final_entry_confirmation_passed"))
@@ -4181,7 +4182,7 @@ async def confirm_signal(signal_id: str, user=Depends(get_current_user)):
     )
     if len(live_candles) < 100:
         raise HTTPException(status_code=409, detail=f"Aguardando 100 candles válidos para revalidar a entrada (recebidos: {len(live_candles)}).")
-    fresh_analysis = _analyze_with_confirmed_momentum_reversal(live_candles, _strategy_config_from_state(state))
+    fresh_analysis = _analyze_with_confirmed_momentum_reversal(live_candles, pending_doc.get("strategy_config") or _strategy_config_from_state(state))
     manual_indicators = fresh_analysis.get("indicators") or {}
     manual_status = str(manual_indicators.get("final_entry_confirmation", "NO_CANDIDATE")).upper()
     manual_direction = str(fresh_analysis.get("direction") or "NEUTRO").upper()
