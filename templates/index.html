@@ -1209,16 +1209,16 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
     combo_min_confirmations:Number($('combo-min-confirmations').value)
   }}
   async function saveConfig(){
-    if(!authenticated)return;
+    if(!authenticated)return false;
     const cfg=readConfig();
     if(!Number.isFinite(cfg.amount)||cfg.amount<1||!Number.isFinite(cfg.target_gain)||cfg.target_gain<0||!Number.isFinite(cfg.max_loss)||cfg.max_loss<0){
       $('scan-message').textContent='Confira os valores: entrada mínima 1; metas e limites não podem ser negativos.';
-      return;
+      return false;
     }
     if(cfg.strategy_mode==='combo'&&cfg.combo_indicators.length<2){
       $('scan-message').textContent='Na combinação personalizada, selecione pelo menos dois indicadores.';
       toast('Selecione pelo menos dois indicadores para combinar.');
-      return;
+      return false;
     }
     if(cfg.strategy_mode==='combo')cfg.combo_min_confirmations=Math.min(cfg.combo_min_confirmations,cfg.combo_indicators.length);
     configSaving=true;
@@ -1226,9 +1226,11 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
       await api('/scan/config',{method:'PUT',body:JSON.stringify(cfg)});
       configDirty=false;
       $('scan-message').textContent='Configurações salvas no servidor.';
+      return true;
     }catch(err){
       $('scan-message').textContent='Não foi possível salvar as configurações: '+err.message;
       toast(err.message);
+      return false;
     }finally{configSaving=false}
   }
   function scheduleConfigSave(){
@@ -1260,7 +1262,7 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
     const button=$('scan-start');
     button.disabled=true;
     try{
-      await saveConfig();
+      if(!await saveConfig())return;
       const market=await api('/broker/refresh-assets',{method:'POST'});
       renderBrokerAssets(market);
       $('scan-message').textContent='Ativos atualizados: '+market.total+' · Mercado aberto '+market.open+' · OTC '+market.otc+' · Cripto '+market.crypto+' · procurando condições CALL/PUT...';
@@ -1276,7 +1278,7 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
     if(rescanBusy)return;
     const button=$('scan-refresh');rescanBusy=true;button.disabled=true;
     try{
-      await saveConfig();
+      if(!await saveConfig())return;
       const market=await api('/broker/refresh-assets',{method:'POST'});
       renderBrokerAssets(market);
       $('scan-message').textContent='Ativos atualizados: '+market.total+' · Mercado aberto '+market.open+' · OTC '+market.otc+' · Cripto '+market.crypto+' · iniciando nova análise M1...';
@@ -1809,7 +1811,7 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
     if($('robot-mode').value==='semi'){
       if(scanning)return;
       try{
-        await saveConfig();
+        if(!await saveConfig())return;
         const result=await api('/scan/start',{method:'POST',body:JSON.stringify({timeframe:'M1',min_confidence:Number($('confidence').value),auto_trade:false,amount:Number($('robot-amount').value),target_gain:Number($('target-gain').value),max_loss:Number($('max-loss').value),progression_mode:$('progression-mode').value,soros_steps:Number($('soros-steps').value)})});
         scanning=true;robotActive=false;activeRobotMode='semi';updateRobotUI();
         $('scan-message').textContent=result.message||'Modo semiautomático ativado.';toast('Semiautomático ativado. Cada ordem aguardará sua confirmação.');
@@ -1825,7 +1827,7 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
     e.preventDefault();const password=$('robot-password').value;if(!password){$('robot-auth-message').textContent='Digite a senha geral para continuar.';return}
     const btn=$('robot-auth-submit');btn.disabled=true;btn.textContent='Validando…';$('robot-auth-message').textContent='Validando autorização com o servidor…';
     try{
-      await saveConfig();
+      if(!await saveConfig())return;
       const cfg={auto_trade:true,password,amount:Number($('robot-amount').value),target_gain:Number($('target-gain').value),max_loss:Number($('max-loss').value),progression_mode:$('progression-mode').value,soros_steps:Number($('soros-steps').value)};
       const r=await api('/robot/start',{method:'POST',body:JSON.stringify(cfg)});
       robotActive=true;robotPaused=false;scanning=true;activeRobotMode='auto';
