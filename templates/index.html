@@ -1287,8 +1287,7 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
       // Semiautomático aceita candidato em formação; automático só libera
       // seleção de sinal totalmente confirmado e aguarda o fechamento da vela.
       const semiRankSelect=activeRobotMode==='semi'&&x.signal_ready===true;
-      const autoRankSelect=activeRobotMode==='auto'&&x.entry_confirmed===true&&Number(conf||0)>=Number($('confidence').value||0);
-      const canManualSelect=scanning&&(semiRankSelect||autoRankSelect)&&x.execution_available!==false&&['CALL','PUT'].includes(normalizeDirection(dir));
+      const canManualSelect=scanning&&semiRankSelect&&x.execution_available!==false&&['CALL','PUT'].includes(normalizeDirection(dir));
       return `<div class="rounded-xl border border-slate-700/70 p-3">
         <button type="button" data-index="${i}" class="row-hover w-full text-left">
           <div class="flex justify-between gap-2"><strong class="text-sm">${escapeHtml(asset)}</strong><span class="text-xs ${directionClass(dir)}">${escapeHtml(directionLabel(dir))}</span></div>
@@ -1296,26 +1295,50 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
           <div class="flex justify-between mt-1 text-[9px] muted"><span>${escapeHtml(stage)}</span><span>${escapeHtml(scoreText)}</span></div>
           ${dir!=='CALL'&&dir!=='PUT'&&gateReason?`<div class="mt-2 text-[10px] leading-relaxed text-amber-200/90">Motivo: ${escapeHtml(gateReason)}${flowSource?' · Fluxo: '+escapeHtml(flowSource):''}</div>`:''}
         </button>
-        ${canManualSelect?`<button type="button" data-send-index="${i}" class="btn btn-primary w-full mt-3">${autoRankSelect?'Selecionar e enviar após fechar a vela':'Selecionar sinal · solicitar envio'}</button>`:''}
+        ${activeRobotMode==='auto'&&scanning&&x.entry_confirmed===true&&Number(conf||0)>=Number($('confidence').value||0)&&x.execution_available!==false&&['CALL','PUT'].includes(normalizeDirection(dir))?'<div class="mt-3 text-center text-[10px] text-violet-200">Clique nesta linha para programar o envio após fechar a vela</div>':''}
+        ${canManualSelect?`<button type="button" data-send-index="${i}" class="btn btn-primary w-full mt-3">Selecionar sinal · solicitar envio</button>`:''}
       </div>`;
     }).join('');
-    $('scanner-list').querySelectorAll('button[data-index]').forEach(b=>b.addEventListener('click',()=>{
-      const item=items[Number(b.dataset.index)];selectedSignal=item;selectedAsset=getAsset(item);renderHero(item);refreshChart();
+    $('scanner-list').querySelectorAll('button[data-index]').forEach(b=>b.addEventListener('click',async()=>{
+      const item=items[Number(b.dataset.index)];
+      if(!item)return;
+      selectedSignal=item;selectedAsset=getAsset(item);renderHero(item);refreshChart();
+
+      // No automático, um único clique na linha do ranking programa a ordem
+      // escolhida. O motor autônomo permanece ativo após processar essa seleção.
+      if(activeRobotMode==='auto'&&scanning){
+        const dir=normalizeDirection(item.direction||item.signal);
+        const conf=Number(item.confidence||0);
+        const minConf=Number($('confidence').value||0);
+        if(item.entry_confirmed!==true||conf<minConf||item.execution_available===false||!['CALL','PUT'].includes(dir)){
+          toast('Este item ainda não está pronto para envio automático. Escolha um sinal confirmado e acima da confiança mínima.');
+          return;
+        }
+        b.disabled=true;
+        try{
+          const result=await api('/scan/select',{method:'POST',body:JSON.stringify({
+            asset:getAsset(item),option_type:item.option_type||'binary',candle_ts:Number(item.candle_ts||0)
+          })});
+          toast(result.message||'Ordem selecionada. Aguardando o fechamento da vela atual.');
+          await refreshHistory();
+        }catch(err){toast(err.message);}
+        finally{b.disabled=false;}
+      }
     }));
+    // No Semiautomático, a ação de envio continua explícita no botão da linha.
     $('scanner-list').querySelectorAll('button[data-send-index]').forEach(b=>b.addEventListener('click',async()=>{
       const item=items[Number(b.dataset.sendIndex)];
       if(!item)return;
-      const isAuto=activeRobotMode==='auto';
-      if((!isAuto&&activeRobotMode!=='semi')||!scanning){toast('Ative o robô automático ou semiautomático para selecionar um sinal.');return}
-      b.disabled=true;b.textContent=isAuto?'Aguardando fechamento da vela…':'Preparando sinal…';
+      if(activeRobotMode!=='semi'||!scanning){toast('Ative o Semiautomático para selecionar um sinal.');return}
+      b.disabled=true;b.textContent='Preparando sinal…';
       try{
         const result=await api('/scan/select',{method:'POST',body:JSON.stringify({
           asset:getAsset(item),option_type:item.option_type||'binary',candle_ts:Number(item.candle_ts||0)
         })});
         selectedSignal=item;selectedAsset=getAsset(item);renderHero(item);
-        toast(result.message||(isAuto?'Ordem programada para depois do fechamento da vela.':'Sinal selecionado para confirmação.'));
+        toast(result.message||'Sinal selecionado para confirmação.');
         await refreshHistory();
-      }catch(err){toast(err.message);b.disabled=false;b.textContent=isAuto?'Selecionar e enviar após fechar a vela':'Selecionar sinal · solicitar envio';}
+      }catch(err){toast(err.message);b.disabled=false;b.textContent='Selecionar sinal · solicitar envio';}
     }));
     if(!selectedAsset||!items.some(x=>getAsset(x)===selectedAsset)){selectedSignal=items[0];selectedAsset=getAsset(items[0]);renderHero(items[0]);refreshChart()}
   }
