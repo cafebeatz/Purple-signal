@@ -980,6 +980,12 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
   <div id="toast" class="fixed bottom-4 right-4 max-w-sm panel px-4 py-3 text-sm hidden" role="status"></div>
 </main>
 
+<div id="operation-analysis-modal" class="ps-modal hidden" role="dialog" aria-modal="true" aria-labelledby="operation-analysis-title">
+  <div class="ps-modal-card" style="width:min(980px,96vw);max-height:88vh;overflow:auto">
+    <div class="ps-section-head"><div><span class="ps-kicker">RAIO-X DA OPERAÇÃO</span><h2 id="operation-analysis-title">Análise da entrada</h2></div><button id="operation-analysis-close" class="btn btn-secondary" type="button">Fechar</button></div>
+    <div id="operation-analysis-content" class="space-y-3"><p class="skeleton">Carregando análise…</p></div>
+  </div>
+</div>
 <script>
 (() => {
   'use strict';
@@ -1963,11 +1969,5 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
   }
 })();
 </script>
-<div id="operation-analysis-modal" class="ps-modal hidden" role="dialog" aria-modal="true" aria-labelledby="operation-analysis-title">
-  <div class="ps-modal-card" style="width:min(980px,96vw);max-height:88vh;overflow:auto">
-    <div class="ps-section-head"><div><span class="ps-kicker">RAIO-X DA OPERAÇÃO</span><h2 id="operation-analysis-title">Análise da entrada</h2></div><button id="operation-analysis-close" class="btn btn-secondary" type="button">Fechar</button></div>
-    <div id="operation-analysis-content" class="space-y-3"><p class="skeleton">Carregando análise…</p></div>
-  </div>
-</div>
 </body>
 </html>
