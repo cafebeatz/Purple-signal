@@ -1287,7 +1287,7 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
       // Semiautomático aceita candidato em formação; automático só libera
       // seleção de sinal totalmente confirmado e aguarda o fechamento da vela.
       const semiRankSelect=activeRobotMode==='semi'&&x.signal_ready===true;
-      const autoRankSelect=activeRobotMode==='auto'&&x.entry_confirmed===true;
+      const autoRankSelect=activeRobotMode==='auto'&&x.entry_confirmed===true&&Number(conf||0)>=Number($('confidence').value||0);
       const canManualSelect=scanning&&(semiRankSelect||autoRankSelect)&&x.execution_available!==false&&['CALL','PUT'].includes(normalizeDirection(dir));
       return `<div class="rounded-xl border border-slate-700/70 p-3">
         <button type="button" data-index="${i}" class="row-hover w-full text-left">
