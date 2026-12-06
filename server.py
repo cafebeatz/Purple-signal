@@ -751,7 +751,7 @@ def _signal_doc(
     tf_seconds = TIMEFRAME_SECONDS[tf]
     candle_close_ts = int(best.get("candle_close_at") or (now.timestamp() + tf_seconds))
     # Semiautomático: libera a pré-validação nos 20 segundos finais da vela.
-    # Automático: usa a aprovação técnica já concluída na varredura e envia diretamente.
+    # Automático: mantém a aprovação do scanner e agenda o envio após fechar a vela atual.
     prepare_ts = (
         max(now.timestamp(), candle_close_ts - 20)
         if not state.get("auto_trade") else now.timestamp()
@@ -793,7 +793,7 @@ def _signal_doc(
         "prepare_at": prepare_iso,
         "entry_preparation": {
             "status": (
-                "APROVADA_PARA_ENVIO_DIRETO"
+                "APROVADA_AGUARDANDO_FECHAMENTO_DA_VELA"
                 if state.get("auto_trade") else "PRONTA_PARA_PREPARACAO_MANUAL"
             ),
             "seconds_before_close": 20 if not state.get("auto_trade") else 0,
@@ -2623,7 +2623,7 @@ async def _scan_loop(user_id: str) -> None:
 
                 state["message"] = (
                     f"Sinal automático aprovado {tf} {str(selected.get('option_type') or 'binary').upper()}: "
-                    f"{selected['asset']} {selected['direction']} ({selected['confidence']}%) — enviando à corretora."
+                    f"{selected['asset']} {selected['direction']} ({selected['confidence']}%) — aguardando fechamento da vela para envio."
                     if auto_candidate_ready and not confirmed_candidate_ready else
                     f"Sinal identificado {tf} {str(selected.get('option_type') or 'binary').upper()}: "
                     f"{selected['asset']} {selected['direction']} ({selected['confidence']}%) — preparando entrada."
