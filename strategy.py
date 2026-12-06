@@ -609,9 +609,9 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         "PUT" if ml < ms and mh < 0 and mh <= mh_prev else "NEUTRO"
     )
 
-    adx_series, atr_series = _adx(high, low, close, 14)
+    # ETAPA 4 — qualidade do mercado: ADX, ATR relativo e lateralização.
+    adx_series, _ = _adx(high, low, close, 14)
     adx_value = float(adx_series.iloc[i])
-    atr_value = float(atr_series.iloc[i])
     atr_reference = atr_series.tail(50).dropna()
     atr_median = float(atr_reference.median()) if len(atr_reference) else 0.0
     atr_ratio = atr_value / atr_median if atr_median > 0 else 1.0
@@ -623,9 +623,17 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     ema_put = e9 < e20 and e20 < e50 and price < e100 and e9 < e9_prev and e20 <= e20_prev
     ema_side = "CALL" if ema_call else "PUT" if ema_put else "NEUTRO"
 
+    # ETAPA 1 — análise principal: fluxo e pressão estimados a partir de OHLCV.
     flow_data = _flow_components(df)
     flow_side = flow_data["direction"]
     flow_pressure = float(flow_data["pressure"])
+
+    # ATR é calculado aqui apenas como escala técnica para normalizar as análises.
+    # A avaliação da qualidade/volatilidade do mercado fica na etapa 4.
+    atr_series = wilder_atr(high, low, close, 14)
+    atr_value = float(atr_series.iloc[i]) if pd.notna(atr_series.iloc[i]) else 0.0
+
+    # ETAPA 2 — tendência: alinhamento e inclinação das EMAs 9/20/50/100.
     trend_data = _trend_component(close, atr_value)
     trend_side = trend_data["direction"]
     diagnostics = _flow_diagnostics(df, atr_value)
@@ -668,7 +676,9 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         and bearish_candle
     )
 
-    # Cada bloco técnico vota sem depender de RSI/KDJ.
+    # ETAPA 3 — confirmações: MACD, estrutura/SMC, candle/volume,
+    # pullback, Fibonacci e, após a direção candidata, KDJ/RSI.
+    # Cada bloco técnico vota sem depender do KDJ/RSI.
     votes = {
         "CALL": {
             "ema_alignment": ema_side == "CALL",
@@ -2965,5 +2975,5 @@ def _kdj_rsi_confirmation(candles: list[dict]) -> dict:
 
 
 def analyze_candles(candles: list[dict]) -> dict:
-    """Estratégia principal baseada nos filtros técnicos; RSI/KDJ fora dos sinais."""
+    """Executa a estratégia principal organizada em quatro etapas."""
     return _analyze_filters_primary(candles)
