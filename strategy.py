@@ -862,12 +862,17 @@ def _analyze_filters_primary(candles: list[dict], strategy_config: dict | None =
     if strategy_mode == "macd_candle":
         mode_extra_passed = mode_extra_passed and strategy_confirmations >= 3
     final_passed = bool(direction in ("CALL", "PUT") and candle_confirmed and not opposing_force and mode_extra_passed)
-    candidate_direction = direction
     if not final_passed:
         direction = "NEUTRO"
+    candidate_direction = direction
 
     score = (scores["CALL"] if direction == "CALL" else scores["PUT"] if direction == "PUT" else 0) if strategy_mode == "balanced" else strategy_confirmations
-    confidence = min(97, 40 + score * 7 + (5 if adx_value >= 25 else 0)) if direction != "NEUTRO" else 0
+    if direction == "NEUTRO":
+        confidence = 0
+    elif strategy_mode == "balanced":
+        confidence = min(97, 35 + score * 5 + (5 if adx_value >= 25 else 0))
+    else:
+        confidence = min(97, 40 + score * 7 + (5 if adx_value >= 25 else 0))
     indicators = {
         "strategy_version": "V9_USER_SELECTABLE_STRATEGY_MODES",
         "strategy_mode": strategy_mode,
