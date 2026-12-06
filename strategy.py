@@ -597,6 +597,18 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     close, high, low = df.close, df.high, df.low
     i, ip = len(df) - 1, len(df) - 2
     price = float(close.iloc[i])
+
+    # ETAPA 1 — análise principal: fluxo e pressão estimados a partir de OHLCV.
+    flow_data = _flow_components(df)
+    flow_side = flow_data["direction"]
+    flow_pressure = float(flow_data["pressure"])
+
+    # ATR é calculado aqui apenas como escala técnica para normalizar as análises.
+    # A avaliação da qualidade/volatilidade do mercado fica na etapa 4.
+    atr_series = wilder_atr(high, low, close, 14)
+    atr_value = float(atr_series.iloc[i]) if pd.notna(atr_series.iloc[i]) else 0.0
+
+    # ETAPA 2 — tendência: alinhamento das EMAs 9/20/50/100.
     ma9, ma20, ma50, ma100 = (ema(close, p) for p in (9, 20, 50, 100))
     e9, e20, e50, e100 = (float(x.iloc[i]) for x in (ma9, ma20, ma50, ma100))
     e9_prev, e20_prev, e50_prev, e100_prev = (
@@ -609,31 +621,11 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         "PUT" if ml < ms and mh < 0 and mh <= mh_prev else "NEUTRO"
     )
 
-    # ETAPA 4 — qualidade do mercado: ADX, ATR relativo e lateralização.
-    adx_series, _ = _adx(high, low, close, 14)
-    adx_value = float(adx_series.iloc[i])
-    atr_reference = atr_series.tail(50).dropna()
-    atr_median = float(atr_reference.median()) if len(atr_reference) else 0.0
-    atr_ratio = atr_value / atr_median if atr_median > 0 else 1.0
-    volatility_too_low = bool(atr_median > 0 and atr_ratio < 0.35)
-    volatility_spike = bool(atr_median > 0 and atr_ratio > 2.50)
-    sideways = adx_value < 16
-
     ema_call = e9 > e20 and e20 > e50 and price > e100 and e9 > e9_prev and e20 >= e20_prev
     ema_put = e9 < e20 and e20 < e50 and price < e100 and e9 < e9_prev and e20 <= e20_prev
     ema_side = "CALL" if ema_call else "PUT" if ema_put else "NEUTRO"
 
-    # ETAPA 1 — análise principal: fluxo e pressão estimados a partir de OHLCV.
-    flow_data = _flow_components(df)
-    flow_side = flow_data["direction"]
-    flow_pressure = float(flow_data["pressure"])
-
-    # ATR é calculado aqui apenas como escala técnica para normalizar as análises.
-    # A avaliação da qualidade/volatilidade do mercado fica na etapa 4.
-    atr_series = wilder_atr(high, low, close, 14)
-    atr_value = float(atr_series.iloc[i]) if pd.notna(atr_series.iloc[i]) else 0.0
-
-    # ETAPA 2 — tendência: alinhamento e inclinação das EMAs 9/20/50/100.
+    # ETAPA 2 — tendência: inclinação normalizada e alinhamento das EMAs.
     trend_data = _trend_component(close, atr_value)
     trend_side = trend_data["direction"]
     diagnostics = _flow_diagnostics(df, atr_value)
@@ -712,6 +704,16 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         side: sum(weights[k] for k, active in side_votes.items() if active)
         for side, side_votes in votes.items()
     }
+    # ETAPA 4 — qualidade do mercado: ADX, ATR relativo e lateralização.
+    adx_series, _ = _adx(high, low, close, 14)
+    adx_value = float(adx_series.iloc[i])
+    atr_reference = atr_series.tail(50).dropna()
+    atr_median = float(atr_reference.median()) if len(atr_reference) else 0.0
+    atr_ratio = atr_value / atr_median if atr_median > 0 else 1.0
+    volatility_too_low = bool(atr_median > 0 and atr_ratio < 0.35)
+    volatility_spike = bool(atr_median > 0 and atr_ratio > 2.50)
+    sideways = adx_value < 16
+
     direction = "NEUTRO"
     if not sideways and not volatility_too_low and not volatility_spike:
         if scores["CALL"] >= 5 and scores["CALL"] - scores["PUT"] >= 2:
