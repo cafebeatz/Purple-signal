@@ -2641,11 +2641,20 @@ async def _scan_loop(user_id: str) -> None:
             # Uma escolha explícita feita no ranking tem prioridade sobre a
             # seleção automática. Enquanto ela aguarda o fechamento da vela,
             # não enfileira outro candidato por conta própria.
+            # Mantém a seleção manual exclusiva até a ordem escolhida ser
+            # liquidada. Assim o scanner não cria outra fila enquanto a ordem
+            # selecionada aguarda a vela, está sendo enviada ou segue aberta.
             manual_selection_waiting = bool(state.get("auto_trade") and await db.signals.find_one({
                 "user_id": user_id,
                 "session_id": state["session_id"],
                 "result": "PENDENTE",
-                "approval_status": "AGUARDANDO_REAVALIACAO",
+                "approval_status": {"$in": [
+                    "AGUARDANDO_REAVALIACAO",
+                    "EXECUTANDO_REAVALIACAO",
+                    "AUTOMATICO_ENVIADO",
+                    "CONFIRMADO",
+                    "ENVIO_INDETERMINADO",
+                ]},
                 "manual_rank_selection": True,
             }, {"_id": 1}))
             # O ranking pode manter no topo um sinal já registrado para este candle.
@@ -2706,7 +2715,7 @@ async def _scan_loop(user_id: str) -> None:
                 )
 
             elif manual_selection_waiting:
-                state["message"] = "Seleção manual do ranking aguardando o fechamento da vela; nenhuma outra entrada automática será enfileirada."
+                state["message"] = "Seleção manual do ranking em processamento ou ordem aberta; nenhuma outra entrada automática será enfileirada."
             elif best and bool(best.get("entry_confirmed")):
                 state["message"] = (
                     f"Sinal {best['direction']} {str(best.get('option_type') or 'binary').upper()} identificado em {best['asset']} "
