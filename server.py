@@ -848,9 +848,9 @@ async def _load_quantum_brain_profile(user_id: str) -> dict:
         {"$match": {"user_id": user_id, "result": {"$in": ["WIN", "LOSS", "EMPATE"]}}},
         {"$group": {
             "_id": "$pattern_key",
-            "wins": {"$sum": {"$cond": [{"$eq": ["$result", "WIN"]}, 1, 0]}},
-            "losses": {"$sum": {"$cond": [{"$eq": ["$result", "LOSS"]}, 1, 0]}},
-            "ties": {"$sum": {"$cond": [{"$eq": ["$result", "EMPATE"]}, 1, 0]}},
+            "wins": {"$sum": {"$cond": [{"$eq": ["$result", "WIN"]}, {"$cond": [{"$eq": ["$user_selected", True]}, 2, 1]}, 0]}},
+            "losses": {"$sum": {"$cond": [{"$eq": ["$result", "LOSS"]}, {"$cond": [{"$eq": ["$user_selected", True]}, 2, 1]}, 0]}},
+            "ties": {"$sum": {"$cond": [{"$eq": ["$result", "EMPATE"]}, {"$cond": [{"$eq": ["$user_selected", True]}, 2, 1]}, 0]}},
         }},
     ]
     rows = await db.strategy_brain_events.aggregate(pipeline).to_list(length=5000)
@@ -4384,6 +4384,11 @@ async def submit_operation_to_brain(signal_id: str, user=Depends(get_current_use
             ) if indicators.get(key) is not None
         },
         "captured_at": snapshot.get("captured_at") or sig.get("ts") or iso_now(),
+        "entry_reason": analysis.get("entry_reason") or (sig.get("entry_review") or {}).get("reason") or "",
+        "entry_price": analysis.get("entry_price", sig.get("price")),
+        "close_price": analysis.get("close_price"),
+        "candles_before": (analysis.get("candles_before") or [])[-20:],
+        "candles_after": (analysis.get("candles_after") or [])[-12:],
         "user_selected_for_learning": True,
     })
     selected_at = iso_now()
