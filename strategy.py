@@ -854,9 +854,9 @@ def _analyze_filters_primary(candles: list[dict], strategy_config: dict | None =
             "flow_only": (["flow"], 1, "Somente fluxo"),
             "flow_trend": (["flow", "trend"], 2, "Fluxo + tendência"),
             "rsi_kdj": (["rsi", "kdj"], 2, "RSI + KDJ"),
-            "trend_rsi_kdj": (["trend", "rsi", "kdj"], 2, "Tendência + RSI + KDJ"),
-            "rsi_macd_flow": (["rsi", "macd", "flow"], 2, "RSI + MACD + fluxo"),
-            "trend_macd_flow": (["trend", "macd", "flow"], 2, "Tendência + MACD + fluxo"),
+            "trend_rsi_kdj": (["trend", "rsi", "kdj"], 3, "Tendência + RSI + KDJ"),
+            "rsi_macd_flow": (["rsi", "macd", "flow"], 3, "RSI + MACD + fluxo"),
+            "trend_macd_flow": (["trend", "macd", "flow"], 3, "Tendência + MACD + fluxo"),
         }
         if strategy_mode in presets:
             selected, strategy_required, preset_label = presets[strategy_mode]
