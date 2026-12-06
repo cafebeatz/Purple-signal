@@ -1215,6 +1215,12 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
       $('scan-message').textContent='Confira os valores: entrada mínima 1; metas e limites não podem ser negativos.';
       return;
     }
+    if(cfg.strategy_mode==='combo'&&cfg.combo_indicators.length<2){
+      $('scan-message').textContent='Na combinação personalizada, selecione pelo menos dois indicadores.';
+      toast('Selecione pelo menos dois indicadores para combinar.');
+      return;
+    }
+    if(cfg.strategy_mode==='combo')cfg.combo_min_confirmations=Math.min(cfg.combo_min_confirmations,cfg.combo_indicators.length);
     configSaving=true;
     try{
       await api('/scan/config',{method:'PUT',body:JSON.stringify(cfg)});
@@ -1819,6 +1825,7 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
     e.preventDefault();const password=$('robot-password').value;if(!password){$('robot-auth-message').textContent='Digite a senha geral para continuar.';return}
     const btn=$('robot-auth-submit');btn.disabled=true;btn.textContent='Validando…';$('robot-auth-message').textContent='Validando autorização com o servidor…';
     try{
+      await saveConfig();
       const cfg={auto_trade:true,password,amount:Number($('robot-amount').value),target_gain:Number($('target-gain').value),max_loss:Number($('max-loss').value),progression_mode:$('progression-mode').value,soros_steps:Number($('soros-steps').value)};
       const r=await api('/robot/start',{method:'POST',body:JSON.stringify(cfg)});
       robotActive=true;robotPaused=false;scanning=true;activeRobotMode='auto';
