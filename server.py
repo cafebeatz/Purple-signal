@@ -505,8 +505,10 @@ def _session_out(session: BrokerSession) -> dict:
 # ---------------------------------------------------------------------------
 
 def _analyze_with_confirmed_momentum_reversal(candles: list[dict], strategy_config: dict | None = None) -> dict:
-    """Mantém a direção e as confirmações definidas pelo motor único strategy.py."""
-    return analyze_candles(candles, strategy_config)
+    """Reutiliza exatamente a assinatura do motor principal para pré-validação e confirmação."""
+    # analyze_candles recebe somente candles; strategy_config é mantido no wrapper
+    # por compatibilidade com os documentos de sinal, mas não é argumento do motor.
+    return analyze_candles(candles)
 
 
 def _entry_status_approved(status: str) -> bool:
