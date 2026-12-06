@@ -599,8 +599,8 @@ def _analyze_filters_primary(candles: list[dict], strategy_config: dict | None =
     price = float(close.iloc[i])
 
     # RSI/KDJ são calculados aqui, mas só validam a direção no fim.
-    # Exaustão: RSI >80 + J >=100 procura reversão para PUT;
-    # RSI <10 + J <10 procura reversão para CALL.
+    # Exaustão é contexto de confirmação, não gatilho isolado:
+    # RSI >80 + J >80 identifica sobrecompra; RSI <20 + J <20 identifica sobrevenda.
     rsi_series = rsi(close, 14)
     rsi_value = float(rsi_series.iloc[i])
     rsi_previous = float(rsi_series.iloc[ip])
@@ -620,9 +620,9 @@ def _analyze_filters_primary(candles: list[dict], strategy_config: dict | None =
     kdj_cross_down = j_previous >= k_previous and j_value < k_value
 
     rsi_overbought = rsi_value > 80
-    rsi_oversold = rsi_value < 10
-    kdj_overbought = j_value >= 100
-    kdj_oversold = j_value < 10
+    rsi_oversold = rsi_value < 20
+    kdj_overbought = j_value > 80
+    kdj_oversold = j_value < 20
     overbought_exhaustion = rsi_overbought and kdj_overbought
     oversold_exhaustion = rsi_oversold and kdj_oversold
 
@@ -791,10 +791,24 @@ def _analyze_filters_primary(candles: list[dict], strategy_config: dict | None =
     strategy_reason = "Estratégia equilibrada original."
 
     if strategy_mode == "balanced":
-        if direction in ("CALL", "PUT") and not oscillator_support:
-            direction = "NEUTRO"
+        # A direção principal nasce da confluência de tendência, MACD,
+        # fluxo OHLCV, estrutura/SMC e candle. RSI/KDJ são confirmações
+        # contextuais (inclusive exaustão 20/80), nunca um bloqueio isolado
+        # de uma oportunidade forte de fluxo/tendência.
+        strategy_votes = {
+            "rsi": rsi_side,
+            "kdj": kdj_side,
+            "ema": ema_side,
+            "macd": macd_side,
+            "flow": flow_side,
+            "trend": trend_side,
+        }
         strategy_confirmations = int(bool(oscillator_support)) + int(direction in ("CALL", "PUT"))
-        strategy_reason = "Confluência principal com RSI e KDJ confirmando a direção."
+        strategy_reason = (
+            "Confluência principal de fluxo/tendência/MACD/estrutura; "
+            "RSI e KDJ (exaustão 20/80) entram como confirmação contextual, "
+            "sem substituir nem bloquear sozinhos a análise principal."
+        )
     elif strategy_mode == "rsi_trend":
         rsi_trend_side = "CALL" if rsi_value > 50 else "PUT" if rsi_value < 50 else "NEUTRO"
         strategy_votes = {"rsi": rsi_trend_side, "kdj": kdj_side, "ema": ema_side}
@@ -803,8 +817,8 @@ def _analyze_filters_primary(candles: list[dict], strategy_config: dict | None =
         oscillator_support = direction in {"CALL", "PUT"}
         strategy_reason = "Continuação: RSI acima/abaixo de 50, KDJ ordenado e médias alinhadas."
     elif strategy_mode == "rsi_exhaustion":
-        rsi_low = float(strategy_config.get("rsi_oversold", 30) or 30)
-        rsi_high = float(strategy_config.get("rsi_overbought", 70) or 70)
+        rsi_low = float(strategy_config.get("rsi_oversold", 20) or 20)
+        rsi_high = float(strategy_config.get("rsi_overbought", 80) or 80)
         j_turns_up = j_now > max(k_now, d_now) and j_previous <= max(k_previous, d_previous)
         j_turns_down = j_now < min(k_now, d_now) and j_previous >= min(k_previous, d_previous)
         exhaustion_call = rsi_value <= rsi_low and rsi_rising and j_turns_up
@@ -880,8 +894,8 @@ def _analyze_filters_primary(candles: list[dict], strategy_config: dict | None =
         "strategy_confirmations": int(strategy_confirmations),
         "strategy_required_confirmations": int(strategy_required),
         "strategy_reason": strategy_reason,
-        "strategy_rsi_oversold_threshold": float(strategy_config.get("rsi_oversold", 30) or 30),
-        "strategy_rsi_overbought_threshold": float(strategy_config.get("rsi_overbought", 70) or 70),
+        "strategy_rsi_oversold_threshold": float(strategy_config.get("rsi_oversold", 20) or 20),
+        "strategy_rsi_overbought_threshold": float(strategy_config.get("rsi_overbought", 80) or 80),
         "signal_mode": "FILTERS_RSI_KDJ_CONFLUENCE" if direction != "NEUTRO" else "NONE",
         "rsi14": round(rsi_value, 2),
         "rsi14_previous": round(rsi_previous, 2),
@@ -902,8 +916,10 @@ def _analyze_filters_primary(candles: list[dict], strategy_config: dict | None =
         "rsi_overbought": rsi_overbought,
         "rsi_overbought_threshold": 80,
         "rsi_oversold": rsi_oversold,
+        "rsi_oversold_threshold": 20,
         "kdj_overbought": kdj_overbought,
-        "kdj_overbought_threshold": 100,
+        "kdj_overbought_threshold": 80,
+        "kdj_oversold_threshold": 20,
         "kdj_oversold": kdj_oversold,
         "overbought_exhaustion": overbought_exhaustion,
         "oversold_exhaustion": oversold_exhaustion,
