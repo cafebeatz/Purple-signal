@@ -1859,9 +1859,8 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     )
 
 
-    # RSI 14 preservado. Entre 20 e 28, a direção é avaliada:
-    # subindo favorece CALL; caindo permanece em observação perto da sobrevenda,
-    # sem ser convertido automaticamente em sinal de PUT.
+    # RSI 14 preservado. A linha 50 define o lado direcional;
+    # 83 e 10 são zonas de exaustão, sem reversão automática.
     rsi_rising = rsi_value > rsi_previous
     rsi_falling = rsi_value < rsi_previous
     rsi_ma = sma(rsi14, 9)
@@ -2863,8 +2862,8 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
             "CALL" if bullish_reversal_confirmed_after_bear_ema else "NEUTRO"
         ),
         "rsi_status": (
-            "SOBRECOMPRA" if rsi_value >= 77 else
-            "SOBREVENDA" if rsi_value <= 23 else
+            "SOBRECOMPRA" if rsi_value >= 83 else
+            "SOBREVENDA" if rsi_value <= 10 else
             "COMPRA" if rsi_near_oversold_rising else
             "PROXIMO_SOBREVENDA_AVALIAR" if rsi_near_oversold_falling else
             "COMPRA" if rsi_bull else
