@@ -2562,9 +2562,17 @@ async def _scan_loop(user_id: str) -> None:
             state["last_scan_ts"] = iso_now()
             state["best"] = signal_results[0] if signal_results else None
 
-            # O ranking pode manter no topo um sinal que já foi registrado para
-            # este candle. Procura o próximo candidato executável ainda não
-            # enfileirado, para o automático não ficar preso ao primeiro item.
+            # Uma escolha explícita feita no ranking tem prioridade sobre a
+            # seleção automática. Enquanto ela aguarda o fechamento da vela,
+            # não enfileira outro candidato por conta própria.
+            manual_selection_waiting = bool(state.get("auto_trade") and await db.signals.find_one({
+                "user_id": user_id,
+                "session_id": state["session_id"],
+                "result": "PENDENTE",
+                "approval_status": "AGUARDANDO_REAVALIACAO",
+                "manual_rank_selection": True,
+            }, {"_id": 1}))
+            # O ranking pode manter no topo um sinal já registrado para este candle.
             dispatch_candidate = None
             for ranked_candidate in signal_results:
                 ranked_asset = str(ranked_candidate.get("asset") or "")
@@ -2606,7 +2614,7 @@ async def _scan_loop(user_id: str) -> None:
                 and dispatch_candidate.get("entry_confirmed")
                 and float(dispatch_candidate.get("confidence") or 0) >= float(state.get("min_confidence") or 0)
             )
-            if dispatch_candidate and (confirmed_candidate_ready or auto_candidate_ready):
+            if dispatch_candidate and (confirmed_candidate_ready or auto_candidate_ready) and not manual_selection_waiting:
                 selected = dispatch_candidate
                 signal_key = f"{selected['asset']}:{selected.get('option_type') or 'binary'}"
                 doc = _signal_doc(user_id, selected, tf, session, state)
@@ -2621,6 +2629,8 @@ async def _scan_loop(user_id: str) -> None:
                     f"{selected['asset']} {selected['direction']} ({selected['confidence']}%) — preparando entrada."
                 )
 
+            elif manual_selection_waiting:
+                state["message"] = "Seleção manual do ranking aguardando o fechamento da vela; nenhuma outra entrada automática será enfileirada."
             elif best and bool(best.get("entry_confirmed")):
                 state["message"] = (
                     f"Sinal {best['direction']} {str(best.get('option_type') or 'binary').upper()} identificado em {best['asset']} "
@@ -3545,17 +3555,18 @@ class ScanRankSelectionIn(BaseModel):
 
 @api.post("/scan/select")
 async def scan_select_ranked_signal(payload: ScanRankSelectionIn, user=Depends(get_current_user)):
-    """Cria uma aprovação manual a partir de um candidato atual do ranking."""
+    """Prioriza um candidato do ranking no automático ou prepara a aprovação semiautomática."""
     user_id = user["id"]
     state = _state(user_id)
     session = _BROKER_SESSIONS.get(user_id)
+    automatic = bool(state.get("auto_trade"))
 
-    if not state.get("running") or state.get("auto_trade"):
-        raise HTTPException(status_code=409, detail="A seleção manual pelo ranking está disponível somente com o Semiautomático ativo.")
+    if not state.get("running"):
+        raise HTTPException(status_code=409, detail="Ative o scanner antes de selecionar um sinal do ranking.")
     if not session or not session.connected:
         raise HTTPException(status_code=400, detail="Conecte a corretora antes de selecionar um sinal.")
     if state.get("paused"):
-        raise HTTPException(status_code=409, detail="Scanner pausado; retome o Semiautomático para selecionar um sinal.")
+        raise HTTPException(status_code=409, detail="Robô pausado; retome antes de selecionar um sinal.")
     if state.get("risk_halted"):
         raise HTTPException(status_code=423, detail="Proteção de banca ativada; nenhuma nova entrada pode ser criada.")
 
@@ -3569,44 +3580,102 @@ async def scan_select_ranked_signal(payload: ScanRankSelectionIn, user=Depends(g
     ), None)
     if not candidate:
         raise HTTPException(status_code=409, detail="Este item saiu do ranking ou foi atualizado. Selecione o sinal atual.")
+
     direction = str(candidate.get("direction") or "").upper()
     confidence = float(candidate.get("confidence") or 0)
-    if not bool(candidate.get("signal_ready")) or direction not in {"CALL", "PUT"}:
-        raise HTTPException(status_code=409, detail="Este ativo ainda não possui um candidato direcional. Aguarde uma leitura CALL/PUT no ranking.")
+    if direction not in {"CALL", "PUT"} or not bool(candidate.get("signal_ready")):
+        raise HTTPException(status_code=409, detail="Este ativo ainda não possui um candidato direcional CALL/PUT.")
+    if automatic:
+        final_status = str((candidate.get("indicators") or {}).get("final_entry_confirmation") or "").upper()
+        final_passed = bool((candidate.get("indicators") or {}).get("final_entry_confirmation_passed"))
+        if not bool(candidate.get("entry_confirmed")) or not final_passed or not _entry_status_approved(final_status):
+            raise HTTPException(status_code=409, detail="No automático, selecione somente um sinal com confirmação técnica final aprovada.")
+        if confidence < float(state.get("min_confidence") or 0):
+            raise HTTPException(status_code=409, detail="A confiança deste sinal está abaixo do mínimo configurado.")
     if not bool(candidate.get("execution_available")) or option_type not in _m1_operable_modes(session, asset):
         reason = str(candidate.get("execution_block_reason") or "Modalidade não confirmada para execução M1.")
         raise HTTPException(status_code=409, detail=f"{asset}: {reason}")
-    # A seleção semiautomática pode abrir a janela com um candidato em formação.
-    # A ordem continua bloqueada até a pré-validação e a confirmação final com confiança mínima.
     if asset not in session.assets or option_type not in session.asset_modes.get(asset, ["binary"]):
         raise HTTPException(status_code=409, detail="Ativo ou modalidade não confirmado pela corretora.")
 
     close_ts = int(candidate.get("candle_close_at") or 0)
     if close_ts <= int(utc_now().timestamp()):
-        raise HTTPException(status_code=409, detail="A janela deste sinal terminou. Aguarde a próxima leitura do ativo.")
+        raise HTTPException(status_code=409, detail="A vela atual já fechou. Aguarde a próxima leitura do ativo.")
 
-    existing = await db.signals.find_one({
+    scope = {
         "user_id": user_id,
         "session_id": state["session_id"],
         "asset": asset,
         "option_type": option_type,
         "candle_ts": int(payload.candle_ts),
-    }, {"_id": 0, "id": 1, "approval_status": 1})
+    }
+    existing = await db.signals.find_one(scope, {"_id": 0, "id": 1, "approval_status": 1})
     if existing:
-        if existing.get("approval_status") == "AGUARDANDO_CONFIRMACAO":
+        if automatic and existing.get("approval_status") == "AGUARDANDO_REAVALIACAO":
+            await db.signals.update_one(scope, {"$set": {
+                "manual_rank_selection": True,
+                "selected_from": "scanner_ranking",
+                "selected_at": iso_now(),
+            }})
+            state["last_signal_candle"][f"{asset}:{option_type}"] = int(payload.candle_ts)
+            return {
+                "ok": True, "signal_id": existing["id"],
+                "message": f"{asset} {direction} selecionado. O envio ficará aguardando o fechamento desta vela.",
+            }
+        if not automatic and existing.get("approval_status") == "AGUARDANDO_CONFIRMACAO":
             return {"ok": True, "signal_id": existing["id"], "message": "Este sinal já está aguardando sua confirmação."}
         raise HTTPException(status_code=409, detail="Este sinal já foi processado ou está registrado.")
+
+    if automatic:
+        active_order = await db.signals.find_one({
+            "user_id": user_id,
+            "broker": session.broker,
+            "account_type": session.account_type,
+            "simulated": bool(session.simulated),
+            "result": "PENDENTE",
+            "$or": [
+                {"approval_status": {"$in": ["EXECUTANDO", "EXECUTANDO_REAVALIACAO"]}},
+                {
+                    "approval_status": {"$in": ["AUTOMATICO_ENVIADO", "CONFIRMADO"]},
+                    "trade.order_id": {"$exists": True, "$nin": [None, ""]},
+                },
+                {"approval_status": "ENVIO_INDETERMINADO"},
+            ],
+        }, {"_id": 0, "id": 1})
+        if active_order:
+            raise HTTPException(status_code=409, detail="Já existe uma ordem em andamento ou aberta. Aguarde a liquidação antes de escolher outra.")
+
+        pending_manual = await db.signals.find_one({
+            "user_id": user_id, "session_id": state["session_id"],
+            "result": "PENDENTE", "approval_status": "AGUARDANDO_REAVALIACAO",
+            "manual_rank_selection": True,
+        }, {"_id": 0, "id": 1})
+        if pending_manual:
+            raise HTTPException(status_code=409, detail="Já existe uma seleção do ranking aguardando o fechamento da vela.")
+
+        # A escolha explícita no ranking substitui somente sinais automáticos
+        # ainda não enviados. Ordens em execução/abertas nunca são canceladas.
+        await db.signals.delete_many({
+            "user_id": user_id,
+            "session_id": state["session_id"],
+            "result": "PENDENTE",
+            "approval_status": "AGUARDANDO_REAVALIACAO",
+            "manual_rank_selection": {"$ne": True},
+            "trade.order_id": {"$in": [None, ""]},
+        })
 
     doc = _signal_doc(user_id, candidate, "M1", session, state)
     doc["manual_rank_selection"] = True
     doc["selected_from"] = "scanner_ranking"
+    doc["selected_at"] = iso_now()
     await db.signals.insert_one(doc)
     state["last_signal_candle"][f"{asset}:{option_type}"] = int(payload.candle_ts)
-    return {
-        "ok": True,
-        "signal_id": doc["id"],
-        "message": f"Sinal {direction} de {asset} selecionado. O sistema está preparando a confirmação para envio à corretora.",
-    }
+    if automatic:
+        state["message"] = f"Seleção do ranking: {asset} {direction}. Aguardando o fechamento da vela para enviar uma única ordem."
+        message = f"{asset} {direction} selecionado. A ordem será enviada automaticamente somente depois que a vela atual fechar."
+    else:
+        message = f"Sinal {direction} de {asset} selecionado. O sistema está preparando a confirmação para envio à corretora."
+    return {"ok": True, "signal_id": doc["id"], "message": message}
 
 
 @api.post("/scan/rescan")
