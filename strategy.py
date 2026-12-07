@@ -165,6 +165,7 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     else:
         first_stage_passed = bool(
             first_stage_count >= 2
+            and atr_high_volatility
             and not volatility_too_low and not volatility_spike
         )
 
