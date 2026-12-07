@@ -4963,7 +4963,7 @@ async def purple_bank_snapshot(
 async def purple_bank_candles(
     account_type: str,
     asset: str = Query(min_length=1, max_length=80),
-    timeframe: str = Query(default="M1", pattern="^(M1|M5|M15)$"),
+    timeframe: str = Query(default="M1", pattern="^M1$"),
     count: int = Query(default=120, ge=10, le=500),
     user=Depends(get_current_user),
 ):
