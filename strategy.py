@@ -1,6 +1,7 @@
-"""Purple Signal — estratégia consolidada v5 (Modificada).
+"""Purple Signal — estratégia consolidada M1.
 
-Base: KDJ 21 com linha rápida direcional e extremos J 118-133/-33 a 3; RSI 14 com extremos 77/23 e direção de momentum. Períodos e demais parâmetros preservados. """
+RSI 14 + KDJ 21: continuidade alinhada acima/abaixo de 50; reversão somente com ambos em extremos 0-10 ou 90-100 e virada confirmada. """
+"""
 from __future__ import annotations
 
 from typing import Literal
@@ -71,27 +72,27 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     kdj_turn_up = bool(j_cross_up or (j_now > j_prev and k_now > k_prev))
     kdj_turn_down = bool(j_cross_down or (j_now < j_prev and k_now < k_prev))
 
-    # Zonas extremas têm prioridade absoluta: bloqueiam continuação na direção
-    # da tendência e colocam o ativo em observação para reversão.
-    rsi_overbought_exhaustion = bool(rsi_now >= 80)
-    rsi_oversold_exhaustion = bool(rsi_now <= 20)
-    kdj_overbought_exhaustion = bool(k_now >= 80 or j_now >= 80)
-    kdj_oversold_exhaustion = bool(k_now <= 20 or j_now <= 20)
+    # Extremos sincronizados: RSI e KDJ precisam estar juntos na mesma zona.
+    # KDJ usa a linha K (0-100); J permanece como confirmação de virada.
+    rsi_overbought_exhaustion = bool(90.0 <= rsi_now <= 100.0)
+    rsi_oversold_exhaustion = bool(0.0 <= rsi_now <= 10.0)
+    kdj_overbought_exhaustion = bool(90.0 <= k_now <= 100.0)
+    kdj_oversold_exhaustion = bool(0.0 <= k_now <= 10.0)
     overbought_context = bool(rsi_overbought_exhaustion or kdj_overbought_exhaustion)
     oversold_context = bool(rsi_oversold_exhaustion or kdj_oversold_exhaustion)
     exhaustion_overbought = bool(rsi_overbought_exhaustion and kdj_overbought_exhaustion)
     exhaustion_oversold = bool(rsi_oversold_exhaustion and kdj_oversold_exhaustion)
 
-    # Fora das zonas extremas, RSI + KDJ confirmam continuidade.
-    # Dentro delas, nenhuma entrada a favor do movimento é permitida.
+    # Se apenas um indicador estiver extremo, não operar continuidade.
+    # Na zona normal, ambos precisam estar do mesmo lado de 50 e apontar juntos.
     extreme_context = bool(overbought_context or oversold_context)
     momentum_call = bool(
-        not extreme_context and rsi_now > 50 and rsi_rising
-        and k_now > 50 and kdj_call_order
+        not extreme_context and rsi_now > 50.0 and k_now > 50.0
+        and rsi_rising and k_now > k_prev
     )
     momentum_put = bool(
-        not extreme_context and rsi_now < 50 and rsi_falling
-        and k_now < 50 and kdj_put_order
+        not extreme_context and rsi_now < 50.0 and k_now < 50.0
+        and rsi_falling and k_now < k_prev
     )
 
     # Confirmações derivadas exclusivamente das velas / OHLCV estimado.
@@ -110,15 +111,15 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         "PUT" if market_pressure <= -0.08 else "NEUTRO"
     )
 
-    # Em exaustão, a confirmação de candle deve mostrar força contrária.
+    # Reversão extrema exige os dois indicadores na faixa e ambos virando.
     exhaustion_call = bool(
-        exhaustion_oversold and rsi_rising and kdj_turn_up
+        exhaustion_oversold and rsi_rising and k_now > k_prev and kdj_turn_up
         and candle_side == "CALL"
         and (diagnostics["buyer_strength_score"] >= 35
              or diagnostics["candle_lower_wick_ratio"] >= 0.25)
     )
     exhaustion_put = bool(
-        exhaustion_overbought and rsi_falling and kdj_turn_down
+        exhaustion_overbought and rsi_falling and k_now < k_prev and kdj_turn_down
         and candle_side == "PUT"
         and (diagnostics["seller_strength_score"] >= 35
              or diagnostics["candle_upper_wick_ratio"] >= 0.25)
@@ -226,7 +227,7 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     pullback_put = bool(ema_side == "PUT" and abs(float(df.tail(5).high.max()) - e20) <= max(atr_value * 0.45, abs(price) * 0.00005) and bearish_candle)
 
     indicators = {
-        "strategy_version": "M1_RSI_KDJ_PRIMARY_FLOW_CANDLE_TREND_MA_STRUCTURE_NO_ADX",
+        "strategy_version": "M1_RSI_KDJ_50_MOMENTUM_0_10_90_100_REVERSAL_NO_ADX",
         "analysis_timeframe": "M1",
         "signal_mode": signal_mode if final_passed else "NONE",
         "candidate_direction": primary_direction,
@@ -265,6 +266,10 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         "rsi_kdj_confirmation_call": bool(momentum_call or exhaustion_call),
         "rsi_kdj_confirmation_put": bool(momentum_put or exhaustion_put),
         "rsi_overbought_exhaustion": rsi_overbought_exhaustion,
+        "rsi_overbought_range": [90, 100],
+        "rsi_oversold_range": [0, 10],
+        "kdj_overbought_range": [90, 100],
+        "kdj_oversold_range": [0, 10],
         "rsi_oversold_exhaustion": rsi_oversold_exhaustion,
         "kdj_overbought_exhaustion": kdj_overbought_exhaustion,
         "kdj_oversold_exhaustion": kdj_oversold_exhaustion,
