@@ -417,7 +417,7 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     return {
         "ready": True,
         "direction": direction,
-        "candidate_direction": primary_direction,
+        "candidate_direction": candidate_direction_for_ranking,
         "confidence": confidence,
         "price": price,
         "indicators": indicators,
