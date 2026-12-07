@@ -613,8 +613,9 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     rsi_rising, rsi_falling = rsi_now > rsi_prev, rsi_now < rsi_prev
     kdj_call_order = j_now > k_now > d_now
     kdj_put_order = d_now > k_now > j_now
-    rsi_kdj_call = bool(rsi_now > 50 and rsi_rising and k_now > 50 and kdj_call_order)
-    rsi_kdj_put = bool(rsi_now < 50 and rsi_falling and k_now < 50 and kdj_put_order)
+    # Bloco unico RSI + KDJ (peso 4): RSI define o lado dos 50; K e J/D confirmam a ordem.
+    rsi_kdj_call = bool(rsi_now > 50 and k_now > 50 and j_now > k_now > d_now)
+    rsi_kdj_put = bool(rsi_now < 50 and k_now < 50 and d_now > k_now > j_now)
 
     market_pressure = float(flow_data["market_flow"])
     market_pressure_call = market_pressure >= 0.08
@@ -811,7 +812,12 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         "kdj_order_call": kdj_call_order, "kdj_order_put": kdj_put_order,
         "flow_call_aligned_with_rsi_kdj": flow_call_aligned,
         "flow_put_aligned_with_rsi_kdj": flow_put_aligned,
-        "score_weights": {"flow_pressure": 3, "candle_strength": 3, "macd_momentum": 1},
+        "score_weights": {
+            "ema_alignment": 2, "macd_momentum": 1, "trend_slope": 2,
+            "flow_pressure": 3, "rsi_kdj_confirmation": 4,
+            "market_structure": 2, "smc_confluence": 2,
+            "candle_strength": 3, "pullback": 2, "fibonacci_rejection": 1,
+        },
         "market_structure_direction": structure["direction"],
         "market_structure": structure["structure"],
         "smc_confluence": advanced["smc_confluence"],
