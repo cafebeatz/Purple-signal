@@ -4563,6 +4563,10 @@ async def signal_operation_analysis(signal_id: str, user=Depends(get_current_use
         "entry_review": analysis.get("entry_review") or doc.get("entry_review") or {},
         "candles_before": analysis.get("candles_before") or [],
         "candles_after": analysis.get("candles_after") or [],
+        "exit_price": doc.get("close_price") or (
+            (analysis.get("candles_after") or [{}])[-1].get("close")
+            if analysis.get("candles_after") else None
+        ),
         "snapshot_available": bool(analysis.get("candles_before")),
         "brain_learning_submitted": bool(doc.get("brain_learning_submitted")),
         "strategy_mode": str(((analysis.get("indicators") or {}).get("strategy_mode")) or "balanced"),
