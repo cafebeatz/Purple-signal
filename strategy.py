@@ -776,7 +776,6 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         return {
             "ready": False,
             "reason": "AGUARDANDO_TENDENCIA_EXAUSTAO_E_REJEICAO",
-            "candidate_direction": "NEUTRO",
             "indicators": {
                 "strategy_version": "V10_EMA_EXHAUSTION_REJECTION_NO_NEUTRAL",
                 "ema_direction": ema_side,
