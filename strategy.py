@@ -54,6 +54,8 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     atr_median = float(atr_reference.median()) if len(atr_reference) else 0.0
     atr_ratio = atr_value / atr_median if atr_median > 0 else 1.0
     volatility_too_low = bool(atr_median > 0 and atr_ratio < 0.35)
+    # Confirmação obrigatória: ATR atual pelo menos 20% acima da mediana recente.
+    atr_high_volatility = bool(atr_median > 0 and atr_ratio >= 1.20)
     volatility_spike = bool(atr_median > 0 and atr_ratio > 2.50)
 
     # Indicadores principais: RSI e KDJ. Eles definem primeiro a direção candidata.
@@ -157,6 +159,7 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     if signal_mode == "EXHAUSTION_REVERSAL":
         first_stage_passed = bool(
             candle_confirms and first_stage_count >= 2
+            and atr_high_volatility
             and not volatility_too_low and not volatility_spike
         )
     else:
@@ -226,7 +229,7 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     pullback_put = bool(ema_side == "PUT" and abs(float(df.tail(5).high.max()) - e20) <= max(atr_value * 0.45, abs(price) * 0.00005) and bearish_candle)
 
     indicators = {
-        "strategy_version": "M1_RSI_KDJ_50_MOMENTUM_0_10_90_100_REVERSAL_NO_ADX",
+        "strategy_version": "M1_RSI_KDJ_50_EXTREME_REVERSAL_ATR_HIGH_1_20_NO_ADX",
         "analysis_timeframe": "M1",
         "signal_mode": signal_mode if final_passed else "NONE",
         "candidate_direction": primary_direction,
@@ -307,7 +310,11 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         "fvg": advanced["fvg"],
         "fibonacci_zone": fib_zone, "fibonacci_direction": fib_direction,
         "pullback_call": pullback_call, "pullback_put": pullback_put,
-        "volatility_too_low": volatility_too_low, "volatility_spike": volatility_spike,
+        "volatility_too_low": volatility_too_low,
+        "atr_high_volatility": atr_high_volatility,
+        "atr_ratio": round(atr_ratio, 3),
+        "atr_high_volatility_threshold": 1.20,
+        "volatility_spike": volatility_spike,
         "atr_value": round(atr_value, 8),
         "candidate_stage": "IDENTIFICADO" if final_passed else "EM_FORMACAO" if primary_direction != "NEUTRO" else "SEM_RSI_KDJ",
         "score_weights": {
