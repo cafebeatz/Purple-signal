@@ -807,7 +807,7 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         "final_entry_confirmation": "APPROVED" if final_passed else "WAIT",
         "final_entry_confirmation_passed": final_passed,
         "final_entry_confirmation_reason": "EMA_EXAUSTAO_REJEICAO_CONFIRMADAS",
-        "opposing_force_detected": opposing_force,
+        "opposing_force_detected": False,
         "ema9": round(e9, 8), "ema20": round(e20, 8),
         "ema50": round(e50, 8),
         "ema_direction": ema_side, "macd_direction": macd_side,
@@ -3807,5 +3807,8 @@ def _consolidated_kdj_rsi_ema_setup(candles: list[dict]) -> dict:
 
 
 def analyze_candles(candles: list[dict]) -> dict:
+    return _analyze_filters_primary(candles)
+
+    # Implementacao legada mantida abaixo apenas para referencia historica.
     """Estratégia principal baseada nos filtros técnicos; RSI/KDJ fora dos sinais."""
     return _analyze_filters_primary(candles)
