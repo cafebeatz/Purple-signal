@@ -1899,9 +1899,8 @@ def _flow_diagnostics(
 
     return {
         "absorption_detected": absorption,
-        "absorption_strength": round(
-            min(100.0, volume_ratio * (1 - last_body) * 35), 1
-        ),
+        "absorption_strength": round(absorption_strength_value, 1),
+        "absorption_source": absorption_source,
         "volume_ratio": round(volume_ratio, 2),
         "candle_body_ratio": round(last_body, 3),
         "candle_upper_wick_ratio": round(last_upper, 3),
