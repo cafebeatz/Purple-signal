@@ -853,7 +853,7 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
 
       <section class="ps-card" id="current-session-history">
         <div class="ps-section-head"><div><span class="ps-kicker">RESULTADOS CONFIRMADOS</span><h2>Histórico da sessão atual</h2></div><span id="history-stats" class="ps-chip">Sem operações registradas</span></div>
-        <div class="table-wrap"><table><thead><tr><th>Horário</th><th>Ativo</th><th>Direção</th><th>Confiança</th><th>Resultado</th><th>Execução / ordem</th><th>Valor da ordem</th><th>Lucro / prejuízo</th><th>Análise</th></tr></thead><tbody id="history-body"><tr><td colspan="7" class="skeleton">Aguardando histórico do servidor…</td></tr></tbody></table></div>
+        <div class="table-wrap"><table><thead><tr><th>Horário</th><th>Ativo</th><th>Direção</th><th>Confiança</th><th>Resultado</th><th>Execução / ordem</th><th>Valor da ordem</th><th>Lucro / prejuízo</th><th>Análise</th></tr></thead><tbody id="history-body"><tr><td colspan="9" class="skeleton">Aguardando histórico do servidor…</td></tr></tbody></table></div>
       </section>
       <section class="ps-card" id="history-panel">
         <div class="ps-section-head"><div><span class="ps-kicker">ARQUIVO · SESSÕES ENCERRADAS</span><h2>Sessões anteriores</h2></div><div class="flex gap-2 flex-wrap"><button id="history-wipe" class="btn btn-danger text-xs" type="button">Apagar histórico de operações</button><button id="brain-wipe" class="btn btn-danger text-xs" type="button">Zerar aprendizagem</button><button id="archive-refresh" class="btn btn-secondary text-xs" type="button">Atualizar arquivo</button></div></div>
@@ -1684,7 +1684,8 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
         '<div class="readout"><span>ENTRADA</span><strong>'+escapeHtml(analysisValue(d.entry_price,5))+'</strong></div>'+
         '<div class="readout"><span>FECHAMENTO</span><strong>'+escapeHtml(analysisValue(d.close_price,5))+'</strong></div>'+
         '<div class="readout"><span>RESULTADO · LUCRO/PREJUÍZO</span><strong class="'+(d.result==='WIN'?'text-emerald-300':d.result==='LOSS'?'text-rose-300':'')+'">'+escapeHtml(d.result||'PENDENTE')+' · '+escapeHtml(analysisValue(d.profit))+'</strong></div></div>'+
-        '<section class="ps-card"><div class="readout"><span>VALOR DA ORDEM</span><strong>'+escapeHtml(analysisValue(trade.amount))+'</strong></div></section>'+\n        '<section class="ps-card"><h3 class="font-bold mb-2">Por que entrou?</h3><p class="text-sm">'+escapeHtml(d.reason||review.final_confirmation_reason||review.reason||'Motivo textual não foi registrado nesta operação.')+'</p><p class="ps-help">Confiança: '+escapeHtml(d.confidence??'—')+'% · Corretora: '+escapeHtml(d.broker||'—')+' · Conta: '+escapeHtml(d.account_type||'—')+' · Ordem: '+escapeHtml(trade.order_id||'—')+'</p></section>'+
+        '<section class="ps-card"><div class="readout"><span>VALOR DA ORDEM</span><strong>'+escapeHtml(analysisValue(trade.amount))+'</strong></div></section>'+
+        '<section class="ps-card"><h3 class="font-bold mb-2">Por que entrou?</h3><p class="text-sm">'+escapeHtml(d.reason||review.final_confirmation_reason||review.reason||'Motivo textual não foi registrado nesta operação.')+'</p><p class="ps-help">Confiança: '+escapeHtml(d.confidence??'—')+'% · Corretora: '+escapeHtml(d.broker||'—')+' · Conta: '+escapeHtml(d.account_type||'—')+' · Ordem: '+escapeHtml(trade.order_id||'—')+'</p></section>'+
         '<section class="ps-card"><h3 class="font-bold mb-2">Indicadores registrados na entrada</h3><div class="grid grid-cols-2 md:grid-cols-4 gap-2">'+(indicators||'<p class="ps-help">Indicadores não disponíveis.</p>')+'</div></section>'+
         operationCandlestickChart(d)+
         strategyBehaviorHtml(d,ind,review)+
