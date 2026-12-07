@@ -1,6 +1,6 @@
 """Purple Signal — estratégia consolidada M1.
 
-RSI 14 + KDJ 21: continuidade alinhada acima/abaixo de 50; reversão somente com ambos em extremos 0-10 ou 90-100 e virada confirmada. """
+RSI 14 + KDJ 21: continuidade e reversões; todas as entradas exigem 3/4 pilares alinhados e ATR entre 0.35 e 2.50 vezes a mediana de 50 candles. """
 from __future__ import annotations
 
 from typing import Literal
@@ -399,7 +399,7 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         "atr_ratio": round(atr_ratio, 3),
         "volatility_spike": volatility_spike,
         "atr_value": round(atr_value, 8),
-        "candidate_stage": "IDENTIFICADO" if final_passed else "EM_FORMACAO" if candidate_direction_for_ranking != "NEUTRO" else "SEM_RSI_KDJ",
+        "candidate_stage": "IDENTIFICADO" if final_passed else "EM_FORMACAO" if candidate_direction_for_ranking != "NEUTRO" else "SEM_CONFLUENCIA",
         "score_weights": {
             "rsi_kdj_primary": 4,
             "estimated_flow": 2,
