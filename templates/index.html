@@ -1632,11 +1632,40 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
     return '<section class="ps-card"><div class="flex flex-wrap items-center justify-between gap-2 mb-2"><h3 class="font-bold">Gráfico da operação</h3><span class="ps-help">'+rows.length+' candles · '+escapeHtml(d.timeframe||'M1')+'</span></div><div class="flex flex-wrap gap-3 ps-help mb-2"><span>🟣 Preço de entrada</span><span>🟢 Candle de alta</span><span>🔴 Candle de baixa</span><span>🟡 Cotação final</span></div><div style="width:100%;overflow-x:auto"><svg viewBox="0 0 '+W+' '+H+'" role="img" aria-label="Gráfico de candles com entrada e encerramento" style="display:block;width:100%;min-width:620px;background:#0b1020;border-radius:12px">'+grid+entryLine+candles+marker(entryIndex,'#c4b5fd','ENTRADA')+marker(exitIndex,'#fbbf24','FIM')+exitLine+labels+'</svg></div><p class="ps-help mt-2">O marcador de entrada usa o horário de aceite da ordem; o marcador final usa a expiração/liquidação mais próxima dos candles armazenados. A linha amarela representa a cotação final disponível, não o preço de pagamento da corretora.</p></section>';
   }
   function strategyBehaviorHtml(d,ind,review){
-    const side=String(d.direction||'').toUpperCase(),conditions=(side==='CALL'?ind.candidate_conditions_call:ind.candidate_conditions_put)||{};
-    const weights=ind.score_weights||{},votes=Object.keys(conditions);
-    const names={ema_alignment:'Alinhamento das médias',macd_momentum:'MACD',trend_slope:'Inclinação da tendência',flow_pressure:'Pressão de fluxo',rsi_kdj_confirmation:'RSI + KDJ (bloco único)',market_structure:'Estrutura de mercado',smc_confluence:'SMC',candle_strength:'Força do candle',pullback:'Pullback',fibonacci_rejection:'Fibonacci'};
-    const checklist=votes.length?votes.map(k=>'<div class="readout"><span>'+escapeHtml(names[k]||k)+' · peso '+escapeHtml(weights[k]??'—')+'</span><strong class="'+(conditions[k]?'text-emerald-300':'text-rose-300')+'">'+(conditions[k]?'CONFIRMOU':'NÃO CONFIRMOU')+'</strong></div>').join(''):'<p class="ps-help">A estratégia não salvou a lista detalhada de votos nesta operação.</p>';
-    const facts=[['RSI',ind.rsi??ind.rsi14],['KDJ K',ind.kdj_k??ind.k],['KDJ D',ind.kdj_d??ind.d],['KDJ J',ind.kdj_j??ind.j],['EMA 9',ind.ema9??ind.ma9],['EMA 20',ind.ema20??ind.ma20],['EMA 50',ind.ema50],['MACD',ind.macd_histogram??ind.macd],['ADX',ind.adx],['Pressão de mercado',ind.market_pressure],['Força compradora',ind.buyer_strength_score],['Força vendedora',ind.seller_strength_score]];
+    const side=String(d.direction||'').toUpperCase();
+    const sequence=Array.isArray(ind.confirmation_order)?ind.confirmation_order:[];
+    const details=ind.confirmation_details||{};
+    const labels={
+      RSI_KDJ_PRIMARY:'1. RSI + KDJ — gatilho principal',
+      ESTIMATED_FLOW_AND_PRESSURE:'2. Fluxo e pressão estimados pelas velas',
+      CANDLE_STRENGTH_AND_ABSORPTION:'3. Força do candle e absorção',
+      TREND:'4. Tendência',
+      EMA_9_20_100:'5. Médias EMA 9 / 20 / 100',
+      MARKET_STRUCTURE:'6. Estrutura de mercado'
+    };
+    const statusFor=key=>{
+      if(key==='RSI_KDJ_PRIMARY')return side==='CALL'?ind.rsi_kdj_confirmation_call:ind.rsi_kdj_confirmation_put;
+      if(key==='ESTIMATED_FLOW_AND_PRESSURE')return Boolean(details.estimated_flow||details.estimated_market_pressure);
+      if(key==='CANDLE_STRENGTH_AND_ABSORPTION')return Boolean(details.candle_strength||details.absorption);
+      if(key==='TREND')return Boolean(details.trend);
+      if(key==='EMA_9_20_100')return Boolean(ind.ema_confirmation);
+      if(key==='MARKET_STRUCTURE')return Boolean(ind.market_structure_confirmation);
+      return false;
+    };
+    const checklist=sequence.length
+      ?sequence.map(key=>{const ok=Boolean(statusFor(key));return '<div class="readout"><span>'+escapeHtml(labels[key]||key)+'</span><strong class="'+(ok?'text-emerald-300':'text-rose-300')+'">'+(ok?'CONFIRMOU':'NÃO CONFIRMOU')+'</strong></div>'}).join('')
+      :'<p class="ps-help">A ordem de confirmação não foi salva nesta operação antiga.</p>';
+    const facts=[
+      ['RSI',ind.rsi??ind.rsi14],['KDJ K',ind.kdj_k??ind.k],
+      ['KDJ D',ind.kdj_d??ind.d],['KDJ J',ind.kdj_j??ind.j],
+      ['EMA 9',ind.ema9??ind.ma9],['EMA 20',ind.ema20??ind.ma20],
+      ['EMA 100',ind.ema100??ind.ma100],
+      ['Fluxo estimado',ind.flow_pressure],['Pressão de mercado',ind.market_pressure],
+      ['Tendência',ind.trend_direction],['Força do candle',ind.candle_strength_direction],
+      ['Absorção',ind.absorption_detected?'SIM':'NÃO'],
+      ['Força da absorção',ind.absorption_strength],
+      ['Estrutura de mercado',ind.market_structure]
+    ];
     const detail=facts.filter(x=>x[1]!==undefined&&x[1]!==null).map(x=>'<div class="readout"><span>'+escapeHtml(x[0])+'</span><strong>'+escapeHtml(analysisValue(x[1],2))+'</strong></div>').join('');
     return '<section class="ps-card"><h3 class="font-bold mb-2">Como a estratégia se comportou</h3><p class="ps-help mb-3">Direção analisada: '+escapeHtml(side||'—')+' · Confiança: '+escapeHtml(d.confidence??'—')+'% · Motivo final: '+escapeHtml(d.reason||review.final_entry_confirmation_reason||review.reason||'Não registrado')+'</p><div class="grid grid-cols-1 md:grid-cols-2 gap-2">'+checklist+'</div><h4 class="font-semibold mt-4 mb-2">Leitura dos indicadores no instante da entrada</h4><div class="grid grid-cols-2 md:grid-cols-4 gap-2">'+(detail||'<p class="ps-help">Indicadores detalhados indisponíveis.</p>')+'</div></section>';
   }
@@ -1647,7 +1676,7 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
     try{
       const d=await api('/signals/'+encodeURIComponent(id)+'/analysis');
       const ind=d.indicators||{},trade=d.trade||{},review=d.entry_review||{};
-      const keys=['rsi','k','d','j','ma9','ma20','ma100','ema9','ema20','ema100','adx'];
+      const keys=['rsi','kdj_k','kdj_d','kdj_j','ema9','ema20','ema100','flow_pressure','market_pressure','absorption_strength'];
       const indicators=keys.filter(k=>ind[k]!==undefined&&ind[k]!==null).map(k=>'<div class="readout"><span>'+escapeHtml(k.toUpperCase())+'</span><strong>'+escapeHtml(analysisValue(ind[k],2))+'</strong></div>').join('');
       content.innerHTML=
         '<div class="grid grid-cols-2 md:grid-cols-4 gap-2">'+
