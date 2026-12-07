@@ -313,9 +313,8 @@ def _flow_diagnostics(
 
     return {
         "absorption_detected": absorption,
-        "absorption_strength": round(
-            min(100.0, volume_ratio * (1 - last_body) * 35), 1
-        ),
+        "absorption_strength": round(absorption_strength_value, 1),
+        "absorption_source": absorption_source,
         "volume_ratio": round(volume_ratio, 2),
         "candle_body_ratio": round(last_body, 3),
         "candle_upper_wick_ratio": round(float(upper_wick_ratio.iloc[-1]), 3) if len(upper_wick_ratio) else 0.0,
@@ -1828,12 +1827,32 @@ def _flow_diagnostics(
     last_vol = float(volume.iloc[-1]) if len(volume) else 0.0
     last_body = float(body_ratio.iloc[-1]) if len(body_ratio) else 0.0
     volume_ratio = last_vol / vol_ref if vol_ref > 0 else 0.0
-    absorption = bool(vol_ref > 0 and volume_ratio >= 1.5 and last_body <= 0.30)
     last_range = (
         float(spread.iloc[-1])
         if len(spread) and pd.notna(spread.iloc[-1])
         else 0.0
     )
+    range_reference = float(spread.dropna().median()) if len(spread.dropna()) else 0.0
+    last_upper_probe = float(upper_wick_ratio.iloc[-1]) if len(upper_wick_ratio) else 0.0
+    last_lower_probe = float(lower_wick_ratio.iloc[-1]) if len(lower_wick_ratio) else 0.0
+    if vol_ref > 0:
+        absorption = bool(volume_ratio >= 1.5 and last_body <= 0.30)
+        absorption_source = "VOLUME_FEED_AND_CANDLE"
+        absorption_strength_value = min(100.0, volume_ratio * (1 - last_body) * 35)
+    else:
+        # Sem volume real no feed de opções: estimativa por amplitude e rejeição
+        # do candle. É uma proxy OHLC, não agressão/volume observado.
+        absorption = bool(
+            range_reference > 0
+            and last_range >= range_reference * 1.10
+            and last_body <= 0.30
+            and max(last_upper_probe, last_lower_probe) >= 0.35
+        )
+        absorption_source = "OHLC_CANDLE_PROXY"
+        range_ratio = last_range / range_reference if range_reference > 0 else 0.0
+        absorption_strength_value = min(
+            100.0, range_ratio * 25 + max(last_upper_probe, last_lower_probe) * 50
+        )
     displacement_atr = last_range / atr_value if atr_value > 0 else 0.0
     impact = (
         (last_range / atr_value) / max(volume_ratio, 0.25)
