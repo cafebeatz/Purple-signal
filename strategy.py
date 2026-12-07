@@ -552,8 +552,8 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     """Estratégia principal sem RSI/KDJ: confluência de tendência, MACD,
     ADX/ATR, fluxo OHLCV, estrutura, SMC, candle e pullback.
     """
-    if not isinstance(candles, (list, tuple)) or len(candles) < 100:
-        return {"ready": False, "reason": "Candles insuficientes para EMA 100"}
+    if not isinstance(candles, (list, tuple)) or len(candles) < 50:
+        return {"ready": False, "reason": "Candles insuficientes para EMA 50"}
 
     df = pd.DataFrame(candles).copy()
     for col in ("open", "high", "low", "close"):
@@ -568,16 +568,16 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         df.low <= df[["open", "close", "high"]].min(axis=1)
     )
     df = df.loc[valid].reset_index(drop=True)
-    if len(df) < 100:
-        return {"ready": False, "reason": "Candles válidos insuficientes para EMA 100"}
+    if len(df) < 50:
+        return {"ready": False, "reason": "Candles válidos insuficientes para EMA 50"}
 
     close, high, low = df.close, df.high, df.low
     i, ip = len(df) - 1, len(df) - 2
     price = float(close.iloc[i])
-    ma9, ma20, ma50, ma100 = (ema(close, p) for p in (9, 20, 50, 100))
-    e9, e20, e50, e100 = (float(x.iloc[i]) for x in (ma9, ma20, ma50, ma100))
-    e9_prev, e20_prev, e50_prev, e100_prev = (
-        float(x.iloc[ip]) for x in (ma9, ma20, ma50, ma100)
+    ma9, ma20, ma50 = (ema(close, p) for p in (9, 20, 50))
+    e9, e20, e50 = (float(x.iloc[i]) for x in (ma9, ma20, ma50))
+    e9_prev, e20_prev, e50_prev = (
+        float(x.iloc[ip]) for x in (ma9, ma20, ma50)
     )
     macd_line, macd_signal, macd_hist = macd_indicator(close, 12, 26, 9)
     ml, ms, mh = float(macd_line.iloc[i]), float(macd_signal.iloc[i]), float(macd_hist.iloc[i])
@@ -596,8 +596,8 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     volatility_spike = bool(atr_median > 0 and atr_ratio > 2.50)
     sideways = adx_value < 16
 
-    ema_call = e9 > e20 and e20 > e50 and price > e100 and e9 > e9_prev and e20 >= e20_prev
-    ema_put = e9 < e20 and e20 < e50 and price < e100 and e9 < e9_prev and e20 <= e20_prev
+    ema_call = e9 > e20 > e50 and e9 > e9_prev and e20 >= e20_prev and e50 >= e50_prev
+    ema_put = e9 < e20 < e50 and e9 < e9_prev and e20 <= e20_prev and e50 <= e50_prev
     ema_side = "CALL" if ema_call else "PUT" if ema_put else "NEUTRO"
 
     flow_data = _flow_components(df)
@@ -719,7 +719,7 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         "final_entry_confirmation_reason": "CANDLE_CONFIRMADO_E_CONFLUENCIA" if final_passed else "AGUARDANDO_CONFLUENCIA_OU_CANDLE",
         "opposing_force_detected": opposing_force,
         "ema9": round(e9, 8), "ema20": round(e20, 8),
-        "ema50": round(e50, 8), "ema100": round(e100, 8),
+        "ema50": round(e50, 8),
         "ema_direction": ema_side, "macd_direction": macd_side,
         "macd": ml, "macd_signal": ms, "macd_histogram": mh,
         "adx": round(adx_value, 2), "adx_status": "FORTE" if adx_value >= 25 else "MODERADO" if adx_value >= 20 else "FRACO",
