@@ -639,8 +639,10 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     movement_side = flow_side if flow_side in ("CALL", "PUT") else ema_side
     rsi_overbought_exhaustion = bool(rsi_now >= 80.0)
     rsi_oversold_exhaustion = bool(rsi_now <= 20.0)
-    kdj_overbought_exhaustion = bool(k_now >= 80.0 or d_now >= 80.0 or j_now >= 80.0)
-    kdj_oversold_exhaustion = bool(k_now <= 20.0 or d_now <= 20.0 or j_now <= 20.0)
+    # A zona é definida especificamente pela linha K do KDJ em conjunto com RSI.
+    # K < 20 + RSI < 20 = exaustão de venda; K > 80 + RSI > 80 = exaustão de compra.
+    kdj_overbought_exhaustion = bool(k_now >= 80.0)
+    kdj_oversold_exhaustion = bool(k_now <= 20.0)
     exhaustion_overbought = bool(rsi_overbought_exhaustion and kdj_overbought_exhaustion)
     exhaustion_oversold = bool(rsi_oversold_exhaustion and kdj_oversold_exhaustion)
     exhaustion_opposite_direction = (
