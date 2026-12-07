@@ -124,6 +124,23 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         "PUT" if market_pressure <= -0.08 else "NEUTRO"
     )
 
+    confluence_candidates = []
+    for side in ("CALL", "PUT"):
+        aligned = sum((
+            flow_side == side,
+            market_pressure_side == side,
+            candle_side == side,
+            trend_side == side,
+        ))
+        volume_expansion = bool(diagnostics.get("volume_ratio", 0.0) >= 1.15)
+        if aligned >= 3 and (not primary_direction in ("CALL", "PUT") or primary_direction != side):
+            confluence_candidates.append((aligned, side, volume_expansion))
+    if confluence_candidates and not (momentum_call or momentum_put or exhaustion_call or exhaustion_put or divergence_call or divergence_put):
+        confluence_candidates.sort(key=lambda item: (item[0], item[2]), reverse=True)
+        _, confluence_side, confluence_volume = confluence_candidates[0]
+        primary_direction = confluence_side
+        signal_mode = "MULTI_INDICATOR_CONFLUENCE"
+
     # Reversão extrema exige os dois indicadores na faixa e ambos virando.
     exhaustion_call = bool(
         exhaustion_oversold and rsi_rising and k_now > k_prev and kdj_turn_up
@@ -150,7 +167,9 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         "NONE"
     )
 
-    # Ordem das confirmações: fluxo/pressão, força do candle, absorção e tendência.
+    # Rota alternativa de confluência: RSI/KDJ não são uma trava exclusiva.
+    # Se fluxo, pressão, candle e tendência apontarem juntos, podem formar
+    # uma direção candidata mesmo sem gatilho principal RSI/KDJ.
     flow_confirms = flow_side == primary_direction and primary_direction in ("CALL", "PUT")
     pressure_confirms = market_pressure_side == primary_direction and primary_direction in ("CALL", "PUT")
     candle_confirms = candle_side == primary_direction and primary_direction in ("CALL", "PUT")
@@ -159,17 +178,29 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         and primary_direction in ("CALL", "PUT")
     )
     trend_confirms = trend_side == primary_direction and primary_direction in ("CALL", "PUT")
+    volume_expansion = bool(diagnostics.get("volume_ratio", 0.0) >= 1.15)
     first_stage_confirmations = {
         "estimated_flow": flow_confirms,
         "estimated_market_pressure": pressure_confirms,
         "candle_strength": candle_confirms,
         "absorption": absorption_confirms,
         "trend": trend_confirms,
+        "volume_expansion": volume_expansion,
     }
     first_stage_count = sum(first_stage_confirmations.values())
 
     # Reversão exige evidência do candle e ao menos mais uma confirmação.
-    if signal_mode in ("EXHAUSTION_REVERSAL", "RSI_KDJ_OPPOSITE_TURN_REVERSAL"):
+    if signal_mode == "MULTI_INDICATOR_CONFLUENCE":
+        directional_confirmations = sum((
+            flow_confirms, pressure_confirms, candle_confirms, trend_confirms
+        ))
+        # A rota alternativa exige 3 confirmações direcionais; expansão de
+        # volume fortalece a leitura, mas não bloqueia feeds sem volume real.
+        first_stage_passed = bool(
+            directional_confirmations >= 3
+            and not volatility_too_low and not volatility_spike
+        )
+    elif signal_mode in ("EXHAUSTION_REVERSAL", "RSI_KDJ_OPPOSITE_TURN_REVERSAL"):
         first_stage_passed = bool(
             candle_confirms and first_stage_count >= 2
             and atr_high_volatility
@@ -253,6 +284,7 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         "final_entry_confirmation_reason": (
             "REVERSAO_RSI_KDJ_OPPOSTOS_CONFIRMADA" if final_passed and signal_mode == "RSI_KDJ_OPPOSITE_TURN_REVERSAL"
             else "REVERSAO_DE_EXAUSTAO_CONFIRMADA" if final_passed and signal_mode == "EXHAUSTION_REVERSAL"
+            else "CONFLUENCIA_MULTIPLOS_INDICADORES_CONFIRMADA" if final_passed and signal_mode == "MULTI_INDICATOR_CONFLUENCE"
             else "RSI_KDJ_E_CONFIRMACOES_CONFIRMADOS" if final_passed
             else "ZONA_EXTREMA_BLOQUEIA_CONTINUIDADE_AGUARDANDO_REVERSAO" if extreme_context
             else "AGUARDANDO_RSI_KDJ_E_CONFIRMADORES"
@@ -261,7 +293,7 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         "candidate_score_put": score if direction == "PUT" else 0,
         "entry_confirmations": first_stage_count,
         "confirmation_order": [
-            "RSI_KDJ_PRIMARY",
+            "RSI_KDJ_PRIMARY_OR_MULTI_INDICATOR_CONFLUENCE",
             "ESTIMATED_FLOW_AND_PRESSURE",
             "CANDLE_STRENGTH_AND_ABSORPTION",
             "TREND",
