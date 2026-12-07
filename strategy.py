@@ -84,6 +84,18 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     exhaustion_overbought = bool(rsi_overbought_exhaustion and kdj_overbought_exhaustion)
     exhaustion_oversold = bool(rsi_oversold_exhaustion and kdj_oversold_exhaustion)
 
+    # Divergência de reversão: RSI extremo, mas KDJ já virou para o lado oposto.
+    # PUT: RSI > 80, K abaixo de 50 e J abaixo de K e D.
+    divergence_put = bool(
+        rsi_now > 80.0 and k_now < 50.0
+        and kdj_turn_down and j_now < k_now and j_now < d_now
+    )
+    # CALL: regra inversa — RSI < 20, K acima de 50 e J acima de K e D.
+    divergence_call = bool(
+        rsi_now < 20.0 and k_now > 50.0
+        and kdj_turn_up and j_now > k_now and j_now > d_now
+    )
+
     # Se apenas um indicador estiver extremo, não operar continuidade.
     # Na zona normal, ambos precisam estar do mesmo lado de 50 e apontar juntos.
     extreme_context = bool(overbought_context or oversold_context)
@@ -127,11 +139,12 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     )
 
     primary_direction = (
-        "CALL" if momentum_call or exhaustion_call else
-        "PUT" if momentum_put or exhaustion_put else
+        "CALL" if momentum_call or exhaustion_call or divergence_call else
+        "PUT" if momentum_put or exhaustion_put or divergence_put else
         "NEUTRO"
     )
     signal_mode = (
+        "RSI_KDJ_OPPOSITE_TURN_REVERSAL" if divergence_call or divergence_put else
         "EXHAUSTION_REVERSAL" if exhaustion_call or exhaustion_put else
         "RSI_KDJ_MOMENTUM" if momentum_call or momentum_put else
         "NONE"
@@ -156,7 +169,7 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     first_stage_count = sum(first_stage_confirmations.values())
 
     # Reversão exige evidência do candle e ao menos mais uma confirmação.
-    if signal_mode == "EXHAUSTION_REVERSAL":
+    if signal_mode in ("EXHAUSTION_REVERSAL", "RSI_KDJ_OPPOSITE_TURN_REVERSAL"):
         first_stage_passed = bool(
             candle_confirms and first_stage_count >= 2
             and atr_high_volatility
@@ -230,7 +243,7 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     pullback_put = bool(ema_side == "PUT" and abs(float(df.tail(5).high.max()) - e20) <= max(atr_value * 0.45, abs(price) * 0.00005) and bearish_candle)
 
     indicators = {
-        "strategy_version": "M1_RSI_KDJ_50_EXTREME_REVERSAL_ATR_HIGH_1_20_NO_ADX",
+        "strategy_version": "M1_RSI_KDJ_50_EXTREME_AND_OPPOSITE_TURN_ATR_HIGH_1_20_NO_ADX",
         "analysis_timeframe": "M1",
         "signal_mode": signal_mode if final_passed else "NONE",
         "candidate_direction": primary_direction,
@@ -266,8 +279,10 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         "rsi_direction": "UP" if rsi_rising else "DOWN" if rsi_falling else "FLAT",
         "kdj_k": round(k_now, 2), "kdj_d": round(d_now, 2), "kdj_j": round(j_now, 2),
         "kdj_order_call": kdj_call_order, "kdj_order_put": kdj_put_order,
-        "rsi_kdj_confirmation_call": bool(momentum_call or exhaustion_call),
-        "rsi_kdj_confirmation_put": bool(momentum_put or exhaustion_put),
+        "rsi_kdj_confirmation_call": bool(momentum_call or exhaustion_call or divergence_call),
+        "rsi_kdj_confirmation_put": bool(momentum_put or exhaustion_put or divergence_put),
+        "rsi_kdj_divergence_call": divergence_call,
+        "rsi_kdj_divergence_put": divergence_put,
         "rsi_overbought_exhaustion": rsi_overbought_exhaustion,
         "rsi_overbought_range": [90, 100],
         "rsi_oversold_range": [0, 10],
@@ -288,6 +303,8 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         "j_cross_down": j_cross_down,
         "exhaustion_call_signal": exhaustion_call,
         "exhaustion_put_signal": exhaustion_put,
+        "opposite_turn_call_signal": divergence_call,
+        "opposite_turn_put_signal": divergence_put,
         "candle_strength_direction": candle_side,
         "absorption_detected": absorption,
         "absorption_strength": diagnostics["absorption_strength"],
