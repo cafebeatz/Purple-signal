@@ -251,7 +251,13 @@ async def _register_account_device(user_id: str, request: Request) -> None:
             if isinstance(item, dict)
             and item.get("device_id")
             and isinstance(item.get("last_seen"), datetime)
-            and item["last_seen"] >= now - _DEVICE_TTL
+            # MongoDB/BSON devolve datetimes sem tzinfo em UTC; normaliza
+            # antes de comparar com utc_now(), que é timezone-aware.
+            and (
+                item["last_seen"].replace(tzinfo=timezone.utc)
+                if item["last_seen"].tzinfo is None
+                else item["last_seen"]
+            ) >= now - _DEVICE_TTL
         ]
         known = next((item for item in active if item.get("device_id") == device_id), None)
         if not known and len(active) >= _DEVICE_LIMIT:
