@@ -78,7 +78,7 @@ DEFAULT_ASSETS = [
 ]
 # Mantido como constante legada para compatibilidade; a descoberta não limita a lista.
 MAX_REAL_ASSETS = None
-TIMEFRAME_SECONDS = {"M1": 60, "M5": 300, "M15": 900}
+TIMEFRAME_SECONDS = {"M1": 60}  # Estratégia e candles operacionais exclusivamente M1
 SIM_PAYOUT = 0.85
 @dataclass
 class BrokerSession:
@@ -353,8 +353,9 @@ async def get_candles_many(
     um ativo por comando, o lock é liberado entre consultas e uma ordem BUY
     aguardando o canal pode ser processada antes do próximo ativo.
     """
-    if timeframe not in TIMEFRAME_SECONDS:
-        raise ValueError(f"Timeframe não suportado: {timeframe!r}.")
+    if str(timeframe).upper() != "M1":
+        raise ValueError("Purple Signal opera exclusivamente em M1 (expiração de 1 minuto).")
+    timeframe = "M1"
 
     result: dict[str, list[dict]] = {}
     diagnostics = {
