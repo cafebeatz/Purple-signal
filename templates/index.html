@@ -991,6 +991,18 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
   'use strict';
   const API='/api';
   const $=id=>document.getElementById(id);
+  // ID persistente por instalação/navegador para controle de até dois aparelhos.
+  const DEVICE_STORAGE_KEY='purple_signal_device_id_v1';
+  let purpleDeviceId='';
+  try{
+    purpleDeviceId=localStorage.getItem(DEVICE_STORAGE_KEY)||'';
+    if(!/^[A-Za-z0-9._:-]{8,128}$/.test(purpleDeviceId)){
+      purpleDeviceId=(window.crypto&&crypto.randomUUID)?crypto.randomUUID().replace(/-/g,''):'ps-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,14);
+      localStorage.setItem(DEVICE_STORAGE_KEY,purpleDeviceId);
+    }
+  }catch(_){
+    purpleDeviceId='ps-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,14);
+  }
   let brokerConnected=false, scanning=false, rescanBusy=false, robotPaused=false, robotActive=false, authMode='login', authenticated=false, selectedAsset='', selectedSignal=null;
   let robotPasswordConfigured=false, chartPayload=null, historyItems=[];
   let activeRobotMode=null, pendingApprovalSignalId=null, approvalActionBusy=false, approvalPrepared=false;
@@ -1007,7 +1019,7 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
   };
   function toast(msg){$('toast').textContent=msg;$('toast').classList.remove('hidden');setTimeout(()=>$('toast').classList.add('hidden'),3500)}
   async function api(path, options={}){
-    const headers={...(options.headers||{})};
+    const headers={...(options.headers||{}),'X-Purple-Device-Id':purpleDeviceId};
     if(options.body!==undefined)headers['Content-Type']='application/json';
     const method=String(options.method||'GET').toUpperCase();
     let res;
@@ -1162,7 +1174,9 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
     try{
       const s=await api('/broker/status');
       const session=s.session||s;
-      brokerConnected=session.connected===true&&!session.simulated;
+      brokerConnected=session.connected===true;
+      if(session.broker==='iqoption'||session.broker==='polarium')$('broker-name').value=session.broker;
+      if(session.account_type==='demo'||session.account_type==='real')$('account-type').value=session.account_type;
       updateBrokerUI(session);
       if(session.connected===true&&session.balance!==undefined)updateBrokerUI(session);
       if(s.connected===false||session.connected===false)brokerConnected=false;
