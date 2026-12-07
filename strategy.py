@@ -754,7 +754,7 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         "ema_alignment": 2, "macd_momentum": 1, "trend_slope": 2,
         "flow_pressure": 3, "rsi_kdj_confirmation": 4,
         "market_structure": 2, "smc_confluence": 2,
-        "candle_strength": 3, "pullback": 2, "fibonacci_rejection": 1,
+        "candle_strength": 4, "pullback": 2, "fibonacci_rejection": 1,
     }
     scores = {
         side: sum(weights[k] for k, active in side_votes.items() if active)
