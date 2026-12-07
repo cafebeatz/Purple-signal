@@ -54,8 +54,6 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     atr_median = float(atr_reference.median()) if len(atr_reference) else 0.0
     atr_ratio = atr_value / atr_median if atr_median > 0 else 1.0
     volatility_too_low = bool(atr_median > 0 and atr_ratio < 0.35)
-    # Confirmação obrigatória: ATR atual pelo menos 20% acima da mediana recente.
-    atr_high_volatility = bool(atr_median > 0 and atr_ratio >= 1.20)
     volatility_spike = bool(atr_median > 0 and atr_ratio > 2.50)
 
     # Indicadores principais: RSI e KDJ. Eles definem primeiro a direção candidata.
@@ -124,23 +122,6 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         "PUT" if market_pressure <= -0.08 else "NEUTRO"
     )
 
-    confluence_candidates = []
-    for side in ("CALL", "PUT"):
-        aligned = sum((
-            flow_side == side,
-            market_pressure_side == side,
-            candle_side == side,
-            trend_side == side,
-        ))
-        volume_expansion = bool(diagnostics.get("volume_ratio", 0.0) >= 1.15)
-        if aligned >= 3 and (not primary_direction in ("CALL", "PUT") or primary_direction != side):
-            confluence_candidates.append((aligned, side, volume_expansion))
-    if confluence_candidates and not (momentum_call or momentum_put or exhaustion_call or exhaustion_put or divergence_call or divergence_put):
-        confluence_candidates.sort(key=lambda item: (item[0], item[2]), reverse=True)
-        _, confluence_side, confluence_volume = confluence_candidates[0]
-        primary_direction = confluence_side
-        signal_mode = "MULTI_INDICATOR_CONFLUENCE"
-
     # Reversão extrema exige os dois indicadores na faixa e ambos virando.
     exhaustion_call = bool(
         exhaustion_oversold and rsi_rising and k_now > k_prev and kdj_turn_up
@@ -155,6 +136,8 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
              or diagnostics["candle_upper_wick_ratio"] >= 0.25)
     )
 
+    # RSI/KDJ identificam a oportunidade; sem gatilho, 3/4 pilares podem
+    # formar uma oportunidade independente de confluência.
     primary_direction = (
         "CALL" if momentum_call or exhaustion_call or divergence_call else
         "PUT" if momentum_put or exhaustion_put or divergence_put else
@@ -167,51 +150,58 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         "NONE"
     )
 
-    # Rota alternativa de confluência: RSI/KDJ não são uma trava exclusiva.
-    # Se fluxo, pressão, candle e tendência apontarem juntos, podem formar
-    # uma direção candidata mesmo sem gatilho principal RSI/KDJ.
+    # Quatro pilares obrigatórios: fluxo estimado, pressão, força do candle
+    # e tendência. Absorção e volume são apenas reforços.
+    pillar_sides = {
+        "estimated_flow": flow_side,
+        "market_pressure": market_pressure_side,
+        "candle_strength": candle_side,
+        "trend": trend_side,
+    }
+    pillar_counts = {
+        side: sum(value == side for value in pillar_sides.values())
+        for side in ("CALL", "PUT")
+    }
+    confluence_candidates = [
+        (count, side) for side, count in pillar_counts.items() if count >= 3
+    ]
+    if primary_direction not in ("CALL", "PUT") and confluence_candidates:
+        confluence_candidates.sort(key=lambda item: item[0], reverse=True)
+        primary_direction = confluence_candidates[0][1]
+        signal_mode = "MULTI_INDICATOR_CONFLUENCE"
+
     flow_confirms = flow_side == primary_direction and primary_direction in ("CALL", "PUT")
     pressure_confirms = market_pressure_side == primary_direction and primary_direction in ("CALL", "PUT")
     candle_confirms = candle_side == primary_direction and primary_direction in ("CALL", "PUT")
+    trend_confirms = trend_side == primary_direction and primary_direction in ("CALL", "PUT")
     absorption_confirms = bool(
         absorption and candle_side == primary_direction
         and primary_direction in ("CALL", "PUT")
     )
-    trend_confirms = trend_side == primary_direction and primary_direction in ("CALL", "PUT")
     volume_expansion = bool(diagnostics.get("volume_ratio", 0.0) >= 1.15)
-    first_stage_confirmations = {
+
+    pillar_confirmations = {
         "estimated_flow": flow_confirms,
-        "estimated_market_pressure": pressure_confirms,
+        "market_pressure": pressure_confirms,
         "candle_strength": candle_confirms,
-        "absorption": absorption_confirms,
         "trend": trend_confirms,
+    }
+    pillar_count = sum(pillar_confirmations.values())
+    first_stage_confirmations = {
+        **pillar_confirmations,
+        "absorption": absorption_confirms,
         "volume_expansion": volume_expansion,
     }
-    first_stage_count = sum(first_stage_confirmations.values())
+    first_stage_count = pillar_count
 
-    # Reversão exige evidência do candle e ao menos mais uma confirmação.
-    if signal_mode == "MULTI_INDICATOR_CONFLUENCE":
-        directional_confirmations = sum((
-            flow_confirms, pressure_confirms, candle_confirms, trend_confirms
-        ))
-        # A rota alternativa exige 3 confirmações direcionais; expansão de
-        # volume fortalece a leitura, mas não bloqueia feeds sem volume real.
-        first_stage_passed = bool(
-            directional_confirmations >= 3
-            and not volatility_too_low and not volatility_spike
-        )
-    elif signal_mode in ("EXHAUSTION_REVERSAL", "RSI_KDJ_OPPOSITE_TURN_REVERSAL"):
-        first_stage_passed = bool(
-            candle_confirms and first_stage_count >= 2
-            and atr_high_volatility
-            and not volatility_too_low and not volatility_spike
-        )
-    else:
-        first_stage_passed = bool(
-            first_stage_count >= 2
-            and atr_high_volatility
-            and not volatility_too_low and not volatility_spike
-        )
+    # Regra universal para todas as entradas: 3/4 pilares alinhados e ATR
+    # entre 0.35 e 2.50 vezes a mediana dos últimos 50 candles (inclusive).
+    atr_in_range = bool(atr_median > 0 and 0.35 <= atr_ratio <= 2.50)
+    first_stage_passed = bool(
+        primary_direction in ("CALL", "PUT")
+        and pillar_count >= 3
+        and atr_in_range
+    )
 
     # Só depois das confirmações anteriores entram médias móveis e estrutura.
     ma9, ma20, ma100 = (ema(close, p) for p in (9, 20, 100))
@@ -308,7 +298,7 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     pullback_put = bool(ema_side == "PUT" and abs(float(df.tail(5).high.max()) - e20) <= max(atr_value * 0.45, abs(price) * 0.00005) and bearish_candle)
 
     indicators = {
-        "strategy_version": "M1_RSI_KDJ_50_EXTREME_AND_OPPOSITE_TURN_ATR_HIGH_1_20_NO_ADX",
+        "strategy_version": "M1_RSI_KDJ_OR_CONFLUENCE_3_OF_4_ATR_0_35_2_50_NO_ADX",
         "analysis_timeframe": "M1",
         "signal_mode": signal_mode if final_passed else "NONE",
         "candidate_direction": candidate_direction_for_ranking,
@@ -320,12 +310,22 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
             else "REVERSAO_DE_EXAUSTAO_CONFIRMADA" if final_passed and signal_mode == "EXHAUSTION_REVERSAL"
             else "CONFLUENCIA_MULTIPLOS_INDICADORES_CONFIRMADA" if final_passed and signal_mode == "MULTI_INDICATOR_CONFLUENCE"
             else "RSI_KDJ_E_CONFIRMACOES_CONFIRMADOS" if final_passed
+            else "ATR_FORA_DA_FAIXA_0_35_2_50" if not atr_in_range
+            else "AGUARDANDO_3_DE_4_PILARES_ALINHADOS" if pillar_count < 3
             else "ZONA_EXTREMA_BLOQUEIA_CONTINUIDADE_AGUARDANDO_REVERSAO" if extreme_context
             else "AGUARDANDO_RSI_KDJ_E_CONFIRMADORES"
         ),
         "candidate_score_call": int(side_evidence["CALL"]),
         "candidate_score_put": int(side_evidence["PUT"]),
         "entry_confirmations": first_stage_count,
+        "entry_pillars_required": 3,
+        "entry_pillars_aligned": pillar_count,
+        "entry_pillar_details": pillar_confirmations,
+        "atr_value": round(atr_value, 8),
+        "atr_median_50": round(atr_median, 8),
+        "atr_ratio": round(atr_ratio, 4),
+        "atr_allowed_range": [0.35, 2.50],
+        "atr_in_allowed_range": atr_in_range,
         "confirmation_order": [
             "RSI_KDJ_PRIMARY_OR_MULTI_INDICATOR_CONFLUENCE",
             "ESTIMATED_FLOW_AND_PRESSURE",
@@ -396,9 +396,7 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         "fibonacci_zone": fib_zone, "fibonacci_direction": fib_direction,
         "pullback_call": pullback_call, "pullback_put": pullback_put,
         "volatility_too_low": volatility_too_low,
-        "atr_high_volatility": atr_high_volatility,
         "atr_ratio": round(atr_ratio, 3),
-        "atr_high_volatility_threshold": 1.20,
         "volatility_spike": volatility_spike,
         "atr_value": round(atr_value, 8),
         "candidate_stage": "IDENTIFICADO" if final_passed else "EM_FORMACAO" if candidate_direction_for_ranking != "NEUTRO" else "SEM_RSI_KDJ",
