@@ -549,8 +549,9 @@ Direction = Literal["CALL", "PUT", "NEUTRO"]
 
 
 def _analyze_filters_primary(candles: list[dict]) -> dict:
-    """Estratégia principal por confluência: fluxo/pressão e candle têm peso
-    3; MACD tem peso 1. RSI(14) e KDJ(21) confirmam o lado do fluxo.
+    """Tendencia EMA 9/20/50 define o movimento; RSI/KDJ em exaustao
+    e rejeicao por pavio longo/corpo pequeno confirmam a reversao.
+    Fluxo e pressao confirmam o movimento anterior; sem setup, nao ha sinal.
     """
     if not isinstance(candles, (list, tuple)) or len(candles) < 50:
         return {"ready": False, "reason": "Candles insuficientes para EMA 50"}
