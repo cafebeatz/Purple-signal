@@ -1163,7 +1163,7 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
   function updateBrokerUI(data={}){
     $('broker-dot').className='dot '+(brokerConnected?'ok':'');
     renderBrokerAssets(data);
-    $('broker-status').textContent=brokerConnected?`${data.broker||$('broker-name').selectedOptions[0].text} conectado`:'Corretora desconectada';
+    $('broker-status').textContent=brokerConnected?`${data.broker||$('broker-name').selectedOptions[0].text} conectado${data.shared_session?' · sessão sincronizada':''}`:'Corretora desconectada';
     $('broker-connect').classList.toggle('hidden',brokerConnected);
     $('broker-disconnect').classList.toggle('hidden',!brokerConnected);
     $('scan-start').disabled=!brokerConnected||scanning;$('refresh-balance').disabled=!brokerConnected;
@@ -1177,8 +1177,9 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
       brokerConnected=session.connected===true;
       if(session.broker==='iqoption'||session.broker==='polarium')$('broker-name').value=session.broker;
       if(session.account_type==='demo'||session.account_type==='real')$('account-type').value=session.account_type;
-      updateBrokerUI(session);
-      if(session.connected===true&&session.balance!==undefined)updateBrokerUI(session);
+      const brokerView={...session,shared_session:s.shared_session===true};
+      updateBrokerUI(brokerView);
+      if(session.connected===true&&session.balance!==undefined)updateBrokerUI(brokerView);
       if(s.connected===false||session.connected===false)brokerConnected=false;
     }catch(err){$('broker-message').textContent='Status da corretora indisponível: '+err.message}
   }
