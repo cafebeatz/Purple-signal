@@ -630,6 +630,43 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     trend_data = _trend_component(close, atr_value)
     trend_side = trend_data["direction"]
     diagnostics = _flow_diagnostics(df, atr_value)
+
+    # Em exaustão, a leitura procura força contrária ao movimento vigente:
+    # movimento comprador + sobrecompra => procurar vendedores;
+    # movimento vendedor + sobrevenda => procurar compradores.
+    # RSI/KDJ apenas identificam a zona; a força oposta precisa aparecer
+    # no candle (corpo/pavio) para ser considerada evidência de reversão.
+    movement_side = flow_side if flow_side in ("CALL", "PUT") else ema_side
+    rsi_overbought_exhaustion = bool(rsi_now >= 80.0)
+    rsi_oversold_exhaustion = bool(rsi_now <= 20.0)
+    kdj_overbought_exhaustion = bool(k_now >= 80.0 or d_now >= 80.0 or j_now >= 80.0)
+    kdj_oversold_exhaustion = bool(k_now <= 20.0 or d_now <= 20.0 or j_now <= 20.0)
+    exhaustion_overbought = bool(rsi_overbought_exhaustion and kdj_overbought_exhaustion)
+    exhaustion_oversold = bool(rsi_oversold_exhaustion and kdj_oversold_exhaustion)
+    exhaustion_opposite_direction = (
+        "PUT" if movement_side == "CALL" and exhaustion_overbought else
+        "CALL" if movement_side == "PUT" and exhaustion_oversold else
+        "NEUTRO"
+    )
+    exhaustion_opposite_force_detected = bool(
+        exhaustion_opposite_direction == "PUT"
+        and diagnostics["candle_strength_direction"] == "PUT"
+        and (
+            diagnostics["seller_strength_score"] >= 35
+            or diagnostics["candle_upper_wick_ratio"] >= 0.25
+        )
+        or exhaustion_opposite_direction == "CALL"
+        and diagnostics["candle_strength_direction"] == "CALL"
+        and (
+            diagnostics["buyer_strength_score"] >= 35
+            or diagnostics["candle_lower_wick_ratio"] >= 0.25
+        )
+    )
+    exhaustion_zone = (
+        "SOBRECOMPRA" if exhaustion_overbought else
+        "SOBREVENDA" if exhaustion_oversold else "NORMAL"
+    )
+
     structure = _market_structure_analysis(df, atr_value)
     advanced = _advanced_structure_v5(df, atr_value)
 
@@ -756,6 +793,14 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         "rsi_direction": "UP" if rsi_rising else "DOWN" if rsi_falling else "FLAT",
         "rsi_kdj_confirmation_call": rsi_kdj_call,
         "rsi_kdj_confirmation_put": rsi_kdj_put,
+        "rsi_overbought_exhaustion": rsi_overbought_exhaustion,
+        "rsi_oversold_exhaustion": rsi_oversold_exhaustion,
+        "kdj_overbought_exhaustion": kdj_overbought_exhaustion,
+        "kdj_oversold_exhaustion": kdj_oversold_exhaustion,
+        "exhaustion_zone": exhaustion_zone,
+        "movement_direction_for_exhaustion": movement_side,
+        "exhaustion_opposite_direction": exhaustion_opposite_direction,
+        "exhaustion_opposite_force_detected": exhaustion_opposite_force_detected,
         "kdj_k": round(k_now, 2), "kdj_d": round(d_now, 2),
         "kdj_j": round(j_now, 2),
         "kdj_order_call": kdj_call_order, "kdj_order_put": kdj_put_order,
