@@ -28,23 +28,34 @@ def sample_candles(count: int = 120) -> list[dict]:
 
 def test_strategy_smoke_with_valid_ohlcv():
     result = analyze_candles(sample_candles())
-    assert isinstance(result["ready"], bool)
-    if result["ready"]:
-        assert result["direction"] in {"CALL", "PUT"}
-        assert result["candidate_direction"] in {"CALL", "PUT"}
-        assert isinstance(result["confidence"], int)
-        assert result["indicators"]["strategy_version"] == (
-            "V10_EMA_EXHAUSTION_REJECTION_NO_NEUTRAL"
-        )
-    else:
-        assert result["reason"] == "AGUARDANDO_TENDENCIA_EXAUSTAO_E_REJEICAO"
-        assert "direction" not in result
+    assert result["ready"] is True
+    assert result["direction"] in {"CALL", "PUT", "NEUTRO"}
+    assert result["candidate_direction"] in {"CALL", "PUT", "NEUTRO"}
+    assert isinstance(result["confidence"], int)
+    indicators = result["indicators"]
+    assert indicators["strategy_version"] == "PURPLE_ANALYST_BOLLINGER_RSI_KDJ_EXTREME_REVERSAL_V2"
+    assert indicators["bollinger_period"] == 20
+    assert indicators["bollinger_deviation"] == 2.0
+    assert indicators["rsi_buy_zone_min"] == 10
+    assert indicators["rsi_buy_zone_max"] == 22
+    assert indicators["rsi_sell_zone_min"] == 73
+    assert indicators["rsi_sell_zone_max"] == 90
+    assert indicators["moving_average_filter_applied"] is False
+    assert indicators["trend_filter_applied"] is False
+    assert indicators["entry_requires_volume_confirmation"] is False
+    assert indicators["rsi_period"] == 14
+    assert indicators["confirmation_wait_candles"] == 0
+    assert "kdj_j_cross_up" in indicators
+    assert "kdj_j_cross_down" in indicators
+    assert "candle_force_direction" in indicators
+    assert indicators["volatility_filter_applied"] is False
 
 
-def test_strategy_rejects_history_below_50_closed_candles():
-    result = analyze_candles(sample_candles(49))
+def test_strategy_rejects_history_below_55_closed_candles():
+    result = analyze_candles(sample_candles(54))
     assert result["ready"] is False
-    assert result["reason"] == "Candles insuficientes para EMA 50"
+    assert result["direction"] == "NEUTRO"
+    assert result["reason"] == "HISTORICO_INSUFICIENTE_55_CANDLES"
 
 
 def test_missing_volume_does_not_break_indicator_calculation():
@@ -53,11 +64,8 @@ def test_missing_volume_does_not_break_indicator_calculation():
         candle.pop("volume", None)
 
     result = analyze_candles(candles)
-    assert isinstance(result["ready"], bool)
-    if result["ready"]:
-        assert result["direction"] in {"CALL", "PUT"}
-    else:
-        assert result["reason"] == "AGUARDANDO_TENDENCIA_EXAUSTAO_E_REJEICAO"
+    assert result["ready"] is True
+    assert result["indicators"]["strategy_version"] == "PURPLE_ANALYST_BOLLINGER_RSI_KDJ_EXTREME_REVERSAL_V2"
 
 
 def test_invalid_ohlc_rows_are_not_used_as_valid_history():
@@ -67,7 +75,9 @@ def test_invalid_ohlc_rows_are_not_used_as_valid_history():
 
     result = analyze_candles(candles)
     assert result["ready"] is False
-    assert result["reason"] == "Candles válidos insuficientes para EMA 50"
+    assert result["direction"] == "NEUTRO"
+    assert result["reason"] == "HISTORICO_VALIDO_INSUFICIENTE_55_CANDLES"
+
 
 
 def test_rsi_handles_one_directional_series_extremes():
