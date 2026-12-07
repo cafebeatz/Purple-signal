@@ -549,8 +549,8 @@ Direction = Literal["CALL", "PUT", "NEUTRO"]
 
 
 def _analyze_filters_primary(candles: list[dict]) -> dict:
-    """Estratégia principal sem RSI/KDJ: confluência de tendência, MACD,
-    ADX/ATR, fluxo OHLCV, estrutura, SMC, candle e pullback.
+    """Estratégia principal por confluência: fluxo/pressão e candle têm peso
+    3; MACD tem peso 1. RSI(14) e KDJ(21) confirmam o lado do fluxo.
     """
     if not isinstance(candles, (list, tuple)) or len(candles) < 50:
         return {"ready": False, "reason": "Candles insuficientes para EMA 50"}
@@ -603,6 +603,30 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     flow_data = _flow_components(df)
     flow_side = flow_data["direction"]
     flow_pressure = float(flow_data["pressure"])
+
+    # RSI e KDJ atuam como confirmação conjunta do fluxo, não como gatilho isolado.
+    rsi_series = rsi(close, 14)
+    kdj_k, kdj_d, kdj_j = kdj_custom(high, low, close, period=21)
+    rsi_now, rsi_prev = float(rsi_series.iloc[i]), float(rsi_series.iloc[ip])
+    k_now, k_prev = float(kdj_k.iloc[i]), float(kdj_k.iloc[ip])
+    d_now, j_now = float(kdj_d.iloc[i]), float(kdj_j.iloc[i])
+    rsi_rising, rsi_falling = rsi_now > rsi_prev, rsi_now < rsi_prev
+    kdj_call_order = j_now > k_now > d_now
+    kdj_put_order = d_now > k_now > j_now
+    rsi_kdj_call = bool(rsi_now > 50 and rsi_rising and k_now > 50 and kdj_call_order)
+    rsi_kdj_put = bool(rsi_now < 50 and rsi_falling and k_now < 50 and kdj_put_order)
+
+    market_pressure = float(flow_data["market_flow"])
+    market_pressure_call = market_pressure >= 0.08
+    market_pressure_put = market_pressure <= -0.08
+    flow_call_aligned = bool(
+        rsi_kdj_call and market_pressure_call
+        and (flow_side == "CALL" or flow_pressure >= 0.08)
+    )
+    flow_put_aligned = bool(
+        rsi_kdj_put and market_pressure_put
+        and (flow_side == "PUT" or flow_pressure <= -0.08)
+    )
     trend_data = _trend_component(close, atr_value)
     trend_side = trend_data["direction"]
     diagnostics = _flow_diagnostics(df, atr_value)
@@ -651,7 +675,7 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
             "ema_alignment": ema_side == "CALL",
             "macd_momentum": macd_side == "CALL",
             "trend_slope": trend_side == "CALL",
-            "flow_pressure": flow_side == "CALL" or flow_pressure >= 0.08,
+            "flow_pressure": flow_call_aligned,
             "market_structure": structure["direction"] == "CALL",
             "smc_confluence": advanced["smc_confluence"] == "CALL",
             "candle_strength": diagnostics["candle_strength_direction"] == "CALL",
@@ -662,7 +686,7 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
             "ema_alignment": ema_side == "PUT",
             "macd_momentum": macd_side == "PUT",
             "trend_slope": trend_side == "PUT",
-            "flow_pressure": flow_side == "PUT" or flow_pressure <= -0.08,
+            "flow_pressure": flow_put_aligned,
             "market_structure": structure["direction"] == "PUT",
             "smc_confluence": advanced["smc_confluence"] == "PUT",
             "candle_strength": diagnostics["candle_strength_direction"] == "PUT",
@@ -671,9 +695,9 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         },
     }
     weights = {
-        "ema_alignment": 2, "macd_momentum": 2, "trend_slope": 2,
-        "flow_pressure": 2, "market_structure": 2, "smc_confluence": 2,
-        "candle_strength": 1, "pullback": 2, "fibonacci_rejection": 1,
+        "ema_alignment": 2, "macd_momentum": 1, "trend_slope": 2,
+        "flow_pressure": 3, "market_structure": 2, "smc_confluence": 2,
+        "candle_strength": 3, "pullback": 2, "fibonacci_rejection": 1,
     }
     scores = {
         side: sum(weights[k] for k, active in side_votes.items() if active)
@@ -705,7 +729,7 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     score = scores["CALL"] if direction == "CALL" else scores["PUT"] if direction == "PUT" else 0
     confidence = min(97, 35 + score * 5 + (5 if adx_value >= 25 else 0)) if direction != "NEUTRO" else 0
     indicators = {
-        "strategy_version": "V6_FILTERS_PRIMARY_NO_RSI_KDJ",
+        "strategy_version": "V7_FLOW_CANDLE_WEIGHT3_MACD1_RSI_KDJ_CONFIRM",
         "signal_mode": "FILTERS_CONFLUENCE" if direction != "NEUTRO" else "NONE",
         "candidate_direction": direction,
         "candidate_score_call": scores["CALL"],
@@ -726,6 +750,18 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         "trend_direction": trend_side, "trend_strength": trend_data["strength"],
         "flow_direction": flow_side, "flow_pressure": round(flow_pressure, 3),
         "flow_strength": flow_data["strength"], "flow_source": "ESTIMADO_OHLCV",
+        "market_pressure": round(market_pressure, 3),
+        "market_pressure_direction": "CALL" if market_pressure_call else "PUT" if market_pressure_put else "NEUTRO",
+        "rsi": round(rsi_now, 2), "rsi_previous": round(rsi_prev, 2),
+        "rsi_direction": "UP" if rsi_rising else "DOWN" if rsi_falling else "FLAT",
+        "rsi_kdj_confirmation_call": rsi_kdj_call,
+        "rsi_kdj_confirmation_put": rsi_kdj_put,
+        "kdj_k": round(k_now, 2), "kdj_d": round(d_now, 2),
+        "kdj_j": round(j_now, 2),
+        "kdj_order_call": kdj_call_order, "kdj_order_put": kdj_put_order,
+        "flow_call_aligned_with_rsi_kdj": flow_call_aligned,
+        "flow_put_aligned_with_rsi_kdj": flow_put_aligned,
+        "score_weights": {"flow_pressure": 3, "candle_strength": 3, "macd_momentum": 1},
         "market_structure_direction": structure["direction"],
         "market_structure": structure["structure"],
         "smc_confluence": advanced["smc_confluence"],
