@@ -1,7 +1,6 @@
 """Purple Signal — estratégia consolidada M1.
 
 RSI 14 + KDJ 21: continuidade alinhada acima/abaixo de 50; reversão somente com ambos em extremos 0-10 ou 90-100 e virada confirmada. """
-"""
 from __future__ import annotations
 
 from typing import Literal
