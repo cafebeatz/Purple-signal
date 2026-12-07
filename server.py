@@ -3677,6 +3677,7 @@ async def broker_status(
     return {
         **output,
         "session": output,
+        "shared_session": True,
         "balance_refreshed": bool(refresh),
         "balance_updated_at": iso_now() if refresh else None,
     }
@@ -3746,6 +3747,13 @@ async def scan_config(payload: ScanConfigIn, user=Depends(get_current_user)):
     await db.user_strategy_settings.update_one(
         {"user_id": user["id"]},
         {"$set": {
+            "timeframe": "M1",
+            "min_confidence": payload.min_confidence,
+            "amount": payload.amount,
+            "target_gain": payload.target_gain,
+            "max_loss": payload.max_loss,
+            "progression_mode": payload.progression_mode,
+            "soros_steps": payload.soros_steps,
             "strategy_mode": "balanced",
             "combo_indicators": [],
             "combo_min_confirmations": 0,
@@ -3989,6 +3997,11 @@ async def scan_state(user=Depends(get_current_user)):
     state = await _refresh_risk_state(user_id)
     saved_strategy = await db.user_strategy_settings.find_one({"user_id": user_id}, {"_id": 0})
     if saved_strategy:
+        # Preferências operacionais persistidas são reaplicadas ao abrir outro
+        # aparelho ou após recriação do estado em memória.
+        for key in ("min_confidence", "amount", "target_gain", "max_loss", "progression_mode", "soros_steps"):
+            if saved_strategy.get(key) is not None:
+                state[key] = saved_strategy[key]
         state.update({
             "strategy_mode": "balanced",
             "combo_indicators": [],
@@ -4092,6 +4105,20 @@ async def robot_start(
     session = _BROKER_SESSIONS.get(user_id)
     if not session or not session.connected:
         raise HTTPException(status_code=400, detail="A sessão da corretora não está conectada. Reconecte antes de ativar o automático.")
+    await db.user_strategy_settings.update_one(
+        {"user_id": user_id},
+        {"$set": {
+            "timeframe": "M1",
+            "min_confidence": state.get("min_confidence", 60),
+            "amount": payload.amount,
+            "target_gain": payload.target_gain,
+            "max_loss": payload.max_loss,
+            "progression_mode": payload.progression_mode,
+            "soros_steps": payload.soros_steps,
+            "updated_at": iso_now(),
+        }},
+        upsert=True,
+    )
 
     # Atualiza a lista diretamente na corretora antes de validar o Auto-trade.
     # A lista recebida durante a conexão pode vir vazia ou ficar desatualizada.
