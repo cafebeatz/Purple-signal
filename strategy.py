@@ -3793,5 +3793,11 @@ def _consolidated_kdj_rsi_ema_setup(candles: list[dict]) -> dict:
 
 
 def analyze_candles(candles: list[dict]) -> dict:
-    """Estratégia principal baseada nos filtros técnicos; RSI/KDJ fora dos sinais."""
-    return _analyze_filters_primary(candles)
+    """Executa toda a leitura técnica exclusivamente sobre candles M1."""
+    result = _analyze_filters_primary(candles)
+    result["analysis_timeframe"] = "M1"
+    indicators = result.setdefault("indicators", {})
+    if isinstance(indicators, dict):
+        indicators["analysis_timeframe"] = "M1"
+        indicators["analysis_interval_seconds"] = 60
+    return result
