@@ -1607,12 +1607,38 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
     if(opened)playOrderOpenedAlert();
   }
   function analysisValue(value,digits=2){const n=Number(value);return Number.isFinite(n)?n.toFixed(digits):'—'}
-  function candleRows(candles){
-    const rows=Array.isArray(candles)?candles:[];
-    if(!rows.length)return '<p class="ps-help">Snapshot de velas não disponível para este registro.</p>';
-    return '<div class="table-wrap"><table><thead><tr><th>Momento</th><th>Abertura</th><th>Máxima</th><th>Mínima</th><th>Fechamento</th><th>Direção</th></tr></thead><tbody>'+
-      rows.map(c=>{const up=Number(c.close)>=Number(c.open);const d=new Date(Number(c.ts||0)*1000);return '<tr><td>'+escapeHtml(Number.isNaN(d.getTime())?'—':d.toLocaleString('pt-BR'))+'</td><td>'+analysisValue(c.open,5)+'</td><td>'+analysisValue(c.high,5)+'</td><td>'+analysisValue(c.low,5)+'</td><td>'+analysisValue(c.close,5)+'</td><td class="'+(up?'text-emerald-300':'text-rose-300')+'">'+(up?'ALTA':'BAIXA')+'</td></tr>'}).join('')+
-      '</tbody></table></div>';
+  function operationCandlestickChart(d){
+    const byTs=new Map();
+    [...(d.candles_before||[]),...(d.candles_after||[])].forEach(c=>{
+      const ts=Number(c.ts||0),o=Number(c.open),h=Number(c.high),l=Number(c.low),cl=Number(c.close);
+      if(ts>0&&[o,h,l,cl].every(Number.isFinite))byTs.set(ts,{ts,open:o,high:h,low:l,close:cl});
+    });
+    const rows=[...byTs.values()].sort((a,b)=>a.ts-b.ts);
+    if(!rows.length)return '<div class="ps-card"><p class="ps-help">Não há candles salvos para desenhar o gráfico desta operação. Operações antigas podem não possuir esse snapshot.</p></div>';
+    const W=960,H=340,L=58,R=24,T=24,B=48,plotW=W-L-R,plotH=H-T-B;
+    const min=Math.min(...rows.map(x=>x.low)),max=Math.max(...rows.map(x=>x.high));
+    const pad=(max-min)*.10||Math.abs(max||1)*.001||.00001,lo=min-pad,hi=max+pad;
+    const y=v=>T+(hi-v)/(hi-lo)*plotH,step=plotW/rows.length,cw=Math.max(3,Math.min(14,step*.58));
+    const x=i=>L+step*(i+.5);
+    const nearest=iso=>{const target=Date.parse(iso||'');if(!Number.isFinite(target))return -1;let best=0,dist=Infinity;rows.forEach((r,i)=>{const z=Math.abs(r.ts*1000-target);if(z<dist){dist=z;best=i}});return dist<=180000?best:-1};
+    const entryIndex=nearest(d.entry_at),exitIndex=nearest(d.expires_at||d.settled_at);
+    const grid=[0,.25,.5,.75,1].map(p=>{const yy=T+plotH*p,val=hi-(hi-lo)*p;return '<line x1="'+L+'" y1="'+yy+'" x2="'+(W-R)+'" y2="'+yy+'" stroke="#64748b" opacity=".22"/><text x="'+(L-8)+'" y="'+(yy+4)+'" text-anchor="end" fill="#aeb8d0" font-size="11">'+escapeHtml(analysisValue(val,5))+'</text>'}).join('');
+    const candles=rows.map((r,i)=>{const up=r.close>=r.open,xx=x(i),top=Math.min(y(r.open),y(r.close)),body=Math.max(2,Math.abs(y(r.open)-y(r.close)));return '<line x1="'+xx+'" y1="'+y(r.high)+'" x2="'+xx+'" y2="'+y(r.low)+'" stroke="'+(up?'#34d399':'#fb7185')+'" stroke-width="1.5"/><rect x="'+(xx-cw/2)+'" y="'+top+'" width="'+cw+'" height="'+body+'" rx="1" fill="'+(up?'#34d399':'#fb7185')+'" opacity=".95"/>'}).join('');
+    const marker=(idx,color,label)=>idx<0?'':'<line x1="'+x(idx)+'" y1="'+T+'" x2="'+x(idx)+'" y2="'+(T+plotH)+'" stroke="'+color+'" stroke-width="2" stroke-dasharray="6 5"/><text x="'+Math.min(W-110,Math.max(L+4,x(idx)+5))+'" y="'+(T+15)+'" fill="'+color+'" font-size="12" font-weight="700">'+label+'</text>';
+    const entryPrice=Number(d.entry_price),exitPrice=Number(d.exit_price);
+    const entryLine=Number.isFinite(entryPrice)&&entryPrice>0?'<line x1="'+L+'" y1="'+y(entryPrice)+'" x2="'+(W-R)+'" y2="'+y(entryPrice)+'" stroke="#c4b5fd" stroke-width="1.5" stroke-dasharray="4 4"/><text x="'+(W-R-4)+'" y="'+(y(entryPrice)-6)+'" text-anchor="end" fill="#ddd6fe" font-size="11">ENTRADA '+escapeHtml(analysisValue(entryPrice,5))+'</text>':'';
+    const exitLine=Number.isFinite(exitPrice)&&exitPrice>0?'<circle cx="'+x(exitIndex>=0?exitIndex:rows.length-1)+'" cy="'+y(exitPrice)+'" r="5" fill="#fbbf24" stroke="#fff" stroke-width="1.5"/>':'';
+    const labels=[0,Math.floor((rows.length-1)/2),rows.length-1].filter((v,i,a)=>a.indexOf(v)===i).map(i=>'<text x="'+x(i)+'" y="'+(H-15)+'" text-anchor="middle" fill="#aeb8d0" font-size="11">'+escapeHtml(new Date(rows[i].ts*1000).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit',second:'2-digit'}))+'</text>').join('');
+    return '<section class="ps-card"><div class="flex flex-wrap items-center justify-between gap-2 mb-2"><h3 class="font-bold">Gráfico da operação</h3><span class="ps-help">'+rows.length+' candles · '+escapeHtml(d.timeframe||'M1')+'</span></div><div class="flex flex-wrap gap-3 ps-help mb-2"><span>🟣 Preço de entrada</span><span>🟢 Candle de alta</span><span>🔴 Candle de baixa</span><span>🟡 Cotação final</span></div><div style="width:100%;overflow-x:auto"><svg viewBox="0 0 '+W+' '+H+'" role="img" aria-label="Gráfico de candles com entrada e encerramento" style="display:block;width:100%;min-width:620px;background:#0b1020;border-radius:12px">'+grid+entryLine+candles+marker(entryIndex,'#c4b5fd','ENTRADA')+marker(exitIndex,'#fbbf24','FIM')+exitLine+labels+'</svg></div><p class="ps-help mt-2">O marcador de entrada usa o horário de aceite da ordem; o marcador final usa a expiração/liquidação mais próxima dos candles armazenados. A linha amarela representa a cotação final disponível, não o preço de pagamento da corretora.</p></section>';
+  }
+  function strategyBehaviorHtml(d,ind,review){
+    const side=String(d.direction||'').toUpperCase(),conditions=(side==='CALL'?ind.candidate_conditions_call:ind.candidate_conditions_put)||{};
+    const weights=ind.score_weights||{},votes=Object.keys(conditions);
+    const names={ema_alignment:'Alinhamento das médias',macd_momentum:'MACD',trend_slope:'Inclinação da tendência',flow_pressure:'Pressão de fluxo',rsi_kdj_confirmation:'RSI + KDJ (bloco único)',market_structure:'Estrutura de mercado',smc_confluence:'SMC',candle_strength:'Força do candle',pullback:'Pullback',fibonacci_rejection:'Fibonacci'};
+    const checklist=votes.length?votes.map(k=>'<div class="readout"><span>'+escapeHtml(names[k]||k)+' · peso '+escapeHtml(weights[k]??'—')+'</span><strong class="'+(conditions[k]?'text-emerald-300':'text-rose-300')+'">'+(conditions[k]?'CONFIRMOU':'NÃO CONFIRMOU')+'</strong></div>').join(''):'<p class="ps-help">A estratégia não salvou a lista detalhada de votos nesta operação.</p>';
+    const facts=[['RSI',ind.rsi??ind.rsi14],['KDJ K',ind.kdj_k??ind.k],['KDJ D',ind.kdj_d??ind.d],['KDJ J',ind.kdj_j??ind.j],['EMA 9',ind.ema9??ind.ma9],['EMA 20',ind.ema20??ind.ma20],['EMA 50',ind.ema50],['MACD',ind.macd_histogram??ind.macd],['ADX',ind.adx],['Pressão de mercado',ind.market_pressure],['Força compradora',ind.buyer_strength_score],['Força vendedora',ind.seller_strength_score]];
+    const detail=facts.filter(x=>x[1]!==undefined&&x[1]!==null).map(x=>'<div class="readout"><span>'+escapeHtml(x[0])+'</span><strong>'+escapeHtml(analysisValue(x[1],2))+'</strong></div>').join('');
+    return '<section class="ps-card"><h3 class="font-bold mb-2">Como a estratégia se comportou</h3><p class="ps-help mb-3">Direção analisada: '+escapeHtml(side||'—')+' · Confiança: '+escapeHtml(d.confidence??'—')+'% · Motivo final: '+escapeHtml(d.reason||review.final_entry_confirmation_reason||review.reason||'Não registrado')+'</p><div class="grid grid-cols-1 md:grid-cols-2 gap-2">'+checklist+'</div><h4 class="font-semibold mt-4 mb-2">Leitura dos indicadores no instante da entrada</h4><div class="grid grid-cols-2 md:grid-cols-4 gap-2">'+(detail||'<p class="ps-help">Indicadores detalhados indisponíveis.</p>')+'</div></section>';
   }
   async function openOperationAnalysis(id){
     if(!id)return;
@@ -1631,8 +1657,8 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
         '<div class="readout"><span>RESULTADO</span><strong class="'+(d.result==='WIN'?'text-emerald-300':d.result==='LOSS'?'text-rose-300':'')+'">'+escapeHtml(d.result||'PENDENTE')+' · '+escapeHtml(analysisValue(d.profit))+'</strong></div></div>'+
         '<section class="ps-card"><h3 class="font-bold mb-2">Por que entrou?</h3><p class="text-sm">'+escapeHtml(d.reason||review.final_confirmation_reason||review.reason||'Motivo textual não foi registrado nesta operação.')+'</p><p class="ps-help">Confiança: '+escapeHtml(d.confidence??'—')+'% · Corretora: '+escapeHtml(d.broker||'—')+' · Conta: '+escapeHtml(d.account_type||'—')+' · Ordem: '+escapeHtml(trade.order_id||'—')+'</p></section>'+
         '<section class="ps-card"><h3 class="font-bold mb-2">Indicadores registrados na entrada</h3><div class="grid grid-cols-2 md:grid-cols-4 gap-2">'+(indicators||'<p class="ps-help">Indicadores não disponíveis.</p>')+'</div></section>'+
-        '<section class="ps-card"><h3 class="font-bold mb-2">Velas anteriores e contexto da entrada</h3>'+candleRows(d.candles_before)+'</section>'+
-        '<section class="ps-card"><h3 class="font-bold mb-2">Velas após a entrada / encerramento</h3>'+candleRows(d.candles_after)+'</section>'+
+        operationCandlestickChart(d)+
+        strategyBehaviorHtml(d,ind,review)+
         '<p class="ps-help">Entrada: '+escapeHtml(dateFmt(d.entry_at))+' · Expiração: '+escapeHtml(dateFmt(d.expires_at))+' · Liquidação: '+escapeHtml(dateFmt(d.settled_at))+'</p>'+
         '<div class="ps-card"><p class="ps-help mb-2">Estratégia utilizada: '+escapeHtml(d.strategy_mode||ind.strategy_mode||'balanced')+'</p>'+
         (['WIN','LOSS','EMPATE'].includes(String(d.result||'').toUpperCase())
