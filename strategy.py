@@ -236,15 +236,49 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     final_passed = bool(first_stage_passed and primary_direction in ("CALL", "PUT"))
     direction = primary_direction if final_passed else "NEUTRO"
 
-    score = (
-        4
-        + first_stage_count * 2
-        + (2 if ema_confirms else 0)
-        + (2 if structure_confirms else 0)
-    ) if final_passed else 0
-    confidence = min(97, 45 + first_stage_count * 7
-                     + (5 if ema_confirms else 0)
-                     + (5 if structure_confirms else 0)) if final_passed else 0
+    # Pontuação do ranking é independente da autorização de entrada.
+    # Assim, ativos em formação não aparecem artificialmente com 0%:
+    # continuam sem autorização de ordem até final_passed ser verdadeiro.
+    side_evidence = {}
+    for side in ("CALL", "PUT"):
+        confirmations_for_side = sum((
+            flow_side == side,
+            market_pressure_side == side,
+            candle_side == side,
+            trend_side == side,
+            bool(ema_side == side),
+            bool(structure["direction"] == side or advanced["smc_confluence"] == side),
+        ))
+        indicator_alignment = sum((
+            bool(side == "CALL" and rsi_now > 50 and k_now > 50),
+            bool(side == "PUT" and rsi_now < 50 and k_now < 50),
+            bool(side == "CALL" and divergence_call),
+            bool(side == "PUT" and divergence_put),
+            bool(side == "CALL" and exhaustion_call),
+            bool(side == "PUT" and exhaustion_put),
+        ))
+        side_evidence[side] = confirmations_for_side * 2 + indicator_alignment * 2
+
+    candidate_direction_for_ranking = primary_direction
+    if candidate_direction_for_ranking not in ("CALL", "PUT"):
+        call_points, put_points = side_evidence["CALL"], side_evidence["PUT"]
+        if max(call_points, put_points) >= 4 and abs(call_points - put_points) >= 2:
+            candidate_direction_for_ranking = "CALL" if call_points > put_points else "PUT"
+
+    candidate_points = (
+        side_evidence[candidate_direction_for_ranking]
+        if candidate_direction_for_ranking in ("CALL", "PUT") else 0
+    )
+    score = min(20, 4 + first_stage_count * 2
+                + (2 if ema_confirms else 0)
+                + (2 if structure_confirms else 0)) if final_passed else candidate_points
+    confidence = (
+        min(97, 45 + first_stage_count * 7
+            + (5 if ema_confirms else 0)
+            + (5 if structure_confirms else 0))
+        if final_passed else
+        min(79, 20 + candidate_points * 4) if candidate_direction_for_ranking in ("CALL", "PUT") else 0
+    )
 
     last = df.iloc[i]
     previous_close = float(close.iloc[ip])
@@ -277,7 +311,7 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         "strategy_version": "M1_RSI_KDJ_50_EXTREME_AND_OPPOSITE_TURN_ATR_HIGH_1_20_NO_ADX",
         "analysis_timeframe": "M1",
         "signal_mode": signal_mode if final_passed else "NONE",
-        "candidate_direction": primary_direction,
+        "candidate_direction": candidate_direction_for_ranking,
         "entry_filter_passed": final_passed,
         "final_entry_confirmation": "APPROVED" if final_passed else "WAIT",
         "final_entry_confirmation_passed": final_passed,
@@ -289,8 +323,8 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
             else "ZONA_EXTREMA_BLOQUEIA_CONTINUIDADE_AGUARDANDO_REVERSAO" if extreme_context
             else "AGUARDANDO_RSI_KDJ_E_CONFIRMADORES"
         ),
-        "candidate_score_call": score if direction == "CALL" else 0,
-        "candidate_score_put": score if direction == "PUT" else 0,
+        "candidate_score_call": int(side_evidence["CALL"]),
+        "candidate_score_put": int(side_evidence["PUT"]),
         "entry_confirmations": first_stage_count,
         "confirmation_order": [
             "RSI_KDJ_PRIMARY_OR_MULTI_INDICATOR_CONFLUENCE",
@@ -367,7 +401,7 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         "atr_high_volatility_threshold": 1.20,
         "volatility_spike": volatility_spike,
         "atr_value": round(atr_value, 8),
-        "candidate_stage": "IDENTIFICADO" if final_passed else "EM_FORMACAO" if primary_direction != "NEUTRO" else "SEM_RSI_KDJ",
+        "candidate_stage": "IDENTIFICADO" if final_passed else "EM_FORMACAO" if candidate_direction_for_ranking != "NEUTRO" else "SEM_RSI_KDJ",
         "score_weights": {
             "rsi_kdj_primary": 4,
             "estimated_flow": 2,
