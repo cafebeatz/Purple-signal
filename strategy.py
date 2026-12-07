@@ -715,6 +715,7 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
             "macd_momentum": macd_side == "CALL",
             "trend_slope": trend_side == "CALL",
             "flow_pressure": flow_call_aligned,
+            "rsi_kdj_confirmation": rsi_kdj_call,
             "market_structure": structure["direction"] == "CALL",
             "smc_confluence": advanced["smc_confluence"] == "CALL",
             "candle_strength": diagnostics["candle_strength_direction"] == "CALL",
@@ -726,6 +727,7 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
             "macd_momentum": macd_side == "PUT",
             "trend_slope": trend_side == "PUT",
             "flow_pressure": flow_put_aligned,
+            "rsi_kdj_confirmation": rsi_kdj_put,
             "market_structure": structure["direction"] == "PUT",
             "smc_confluence": advanced["smc_confluence"] == "PUT",
             "candle_strength": diagnostics["candle_strength_direction"] == "PUT",
@@ -735,7 +737,8 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     }
     weights = {
         "ema_alignment": 2, "macd_momentum": 1, "trend_slope": 2,
-        "flow_pressure": 3, "market_structure": 2, "smc_confluence": 2,
+        "flow_pressure": 3, "rsi_kdj_confirmation": 4,
+        "market_structure": 2, "smc_confluence": 2,
         "candle_strength": 3, "pullback": 2, "fibonacci_rejection": 1,
     }
     scores = {
@@ -768,7 +771,7 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     score = scores["CALL"] if direction == "CALL" else scores["PUT"] if direction == "PUT" else 0
     confidence = min(97, 35 + score * 5 + (5 if adx_value >= 25 else 0)) if direction != "NEUTRO" else 0
     indicators = {
-        "strategy_version": "V7_FLOW_CANDLE_WEIGHT3_MACD1_RSI_KDJ_CONFIRM",
+        "strategy_version": "V8_RSI_KDJ_CONFIRM_WEIGHT4_FLOW_CANDLE_WEIGHT3",
         "signal_mode": "FILTERS_CONFLUENCE" if direction != "NEUTRO" else "NONE",
         "candidate_direction": direction,
         "candidate_score_call": scores["CALL"],
