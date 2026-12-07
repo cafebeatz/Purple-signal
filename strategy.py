@@ -669,6 +669,20 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         "SOBRECOMPRA" if exhaustion_overbought else
         "SOBREVENDA" if exhaustion_oversold else "NORMAL"
     )
+    # Exaustão habilita reversão somente quando surge força contrária no candle.
+    # A confirmação usa o mesmo bloco RSI+KDJ (peso 4), sem criar peso extra.
+    exhaustion_call_signal = bool(
+        exhaustion_opposite_direction == "CALL"
+        and exhaustion_oversold
+        and exhaustion_opposite_force_detected
+    )
+    exhaustion_put_signal = bool(
+        exhaustion_opposite_direction == "PUT"
+        and exhaustion_overbought
+        and exhaustion_opposite_force_detected
+    )
+    rsi_kdj_call = bool(rsi_kdj_call or exhaustion_call_signal)
+    rsi_kdj_put = bool(rsi_kdj_put or exhaustion_put_signal)
 
     structure = _market_structure_analysis(df, atr_value)
     advanced = _advanced_structure_v5(df, atr_value)
@@ -772,7 +786,7 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     score = scores["CALL"] if direction == "CALL" else scores["PUT"] if direction == "PUT" else 0
     confidence = min(97, 35 + score * 5 + (5 if adx_value >= 25 else 0)) if direction != "NEUTRO" else 0
     indicators = {
-        "strategy_version": "V8_RSI_KDJ_CONFIRM_WEIGHT4_FLOW_CANDLE_WEIGHT3",
+        "strategy_version": "V9_EXHAUSTION_REVERSAL_SIGNALS_RSI_KDJ_WEIGHT4",
         "signal_mode": "FILTERS_CONFLUENCE" if direction != "NEUTRO" else "NONE",
         "candidate_direction": direction,
         "candidate_score_call": scores["CALL"],
@@ -806,6 +820,9 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         "exhaustion_zone": exhaustion_zone,
         "movement_direction_for_exhaustion": movement_side,
         "exhaustion_opposite_direction": exhaustion_opposite_direction,
+        "exhaustion_opposite_force_detected": exhaustion_opposite_force_detected,
+        "exhaustion_call_signal": exhaustion_call_signal,
+        "exhaustion_put_signal": exhaustion_put_signal,
         "exhaustion_opposite_force_detected": exhaustion_opposite_force_detected,
         "kdj_k": round(k_now, 2), "kdj_d": round(d_now, 2),
         "kdj_j": round(j_now, 2),
