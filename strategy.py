@@ -153,11 +153,11 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     # Exaustão M1: RSI extremo + cruzamento K/D + J; ADX/DI e estrutura
     # substituem a confirmação que antes era feita pelas médias móveis.
     exhaustion_call = bool(
-        rsi_oversold_exhaustion and kdj_cross_kd_up
+        (rsi_oversold_exhaustion or kdj_oversold_exhaustion) and kdj_cross_kd_up
         and j_confirms_call and adx_call and structure_side == "CALL"
     )
     exhaustion_put = bool(
-        rsi_overbought_exhaustion and kdj_cross_kd_down
+        (rsi_overbought_exhaustion or kdj_overbought_exhaustion) and kdj_cross_kd_down
         and j_confirms_put and adx_put and structure_side == "PUT"
     )
 
@@ -225,6 +225,8 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     first_stage_passed = bool(
         primary_direction in ("CALL", "PUT")
         and pillar_count >= 3
+        and adx_confirms
+        and structure_confirms
         and atr_in_range
     )
 
@@ -232,9 +234,13 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     adx_confirms = bool(adx_side == primary_direction and primary_direction in ("CALL", "PUT"))
     structure_confirms = bool(structure_side == primary_direction and primary_direction in ("CALL", "PUT"))
 
-    # São confirmações técnicas adicionais; a autorização final continua
-    # dependendo dos pilares obrigatórios e do filtro de volatilidade.
-    final_passed = bool(first_stage_passed and primary_direction in ("CALL", "PUT"))
+    # ADX e estrutura são confirmações obrigatórias para liberar qualquer ordem.
+    final_passed = bool(
+        first_stage_passed
+        and adx_confirms
+        and structure_confirms
+        and primary_direction in ("CALL", "PUT")
+    )
     direction = primary_direction if final_passed else "NEUTRO"
 
     # Pontuação do ranking é independente da autorização de entrada.
