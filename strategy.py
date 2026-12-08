@@ -122,16 +122,23 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         and kdj_turn_up and j_now > k_now and j_now > d_now
     )
 
-    # Se apenas um indicador estiver extremo, não operar continuidade.
-    # Na zona normal, ambos precisam estar do mesmo lado de 50 e apontar juntos.
+    # Confirmação de reversão M1: RSI precisa cruzar 50, K/D cruzar
+    # na mesma direção e o fechamento romper o último pivô local de preço.
+    # A resistência/suporte usa somente os 20 candles anteriores (sem o atual).
     extreme_context = bool(overbought_context or oversold_context)
+    local_resistance = float(high.iloc[max(0, i - 20):i].max())
+    local_support = float(low.iloc[max(0, i - 20):i].min())
+    price_breakout_call = bool(price > local_resistance)
+    price_breakout_put = bool(price < local_support)
+    rsi_crossed_50_up = bool(rsi_prev <= 50.0 and rsi_now > 50.0 and rsi_rising)
+    rsi_crossed_50_down = bool(rsi_prev >= 50.0 and rsi_now < 50.0 and rsi_falling)
     momentum_call = bool(
-        not extreme_context and rsi_now > 50.0 and k_now > 50.0
-        and rsi_rising and k_now > k_prev
+        rsi_crossed_50_up and kdj_cross_kd_up and j_confirms_call
+        and price_breakout_call and not overbought_context
     )
     momentum_put = bool(
-        not extreme_context and rsi_now < 50.0 and k_now < 50.0
-        and rsi_falling and k_now < k_prev
+        rsi_crossed_50_down and kdj_cross_kd_down and j_confirms_put
+        and price_breakout_put and not oversold_context
     )
 
     # Confirmações derivadas exclusivamente das velas / OHLCV estimado.
@@ -150,28 +157,21 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         "PUT" if market_pressure <= -0.08 else "NEUTRO"
     )
 
-    # Exaustão M1: RSI extremo + cruzamento K/D + J; ADX/DI e estrutura
-    # substituem a confirmação que antes era feita pelas médias móveis.
-    exhaustion_call = bool(
-        (rsi_oversold_exhaustion or kdj_oversold_exhaustion) and kdj_cross_kd_up
-        and j_confirms_call and adx_call and structure_side == "CALL"
-    )
-    exhaustion_put = bool(
-        (rsi_overbought_exhaustion or kdj_overbought_exhaustion) and kdj_cross_kd_down
-        and j_confirms_put and adx_put and structure_side == "PUT"
-    )
+    # Todas as reversões, inclusive as originadas em exaustão, passam
+    # pelo mesmo gatilho objetivo RSI 50 + cruzamento K/D + rompimento do preço.
+    exhaustion_call = bool(momentum_call and (oversold_context or rsi_oversold_exhaustion or kdj_oversold_exhaustion))
+    exhaustion_put = bool(momentum_put and (overbought_context or rsi_overbought_exhaustion or kdj_overbought_exhaustion))
+    divergence_call = False
+    divergence_put = False
 
-    # RSI/KDJ identificam a oportunidade; sem gatilho, 3/4 pilares podem
-    # formar uma oportunidade independente de confluência.
     primary_direction = (
-        "CALL" if momentum_call or exhaustion_call or divergence_call else
-        "PUT" if momentum_put or exhaustion_put or divergence_put else
+        "CALL" if momentum_call else
+        "PUT" if momentum_put else
         "NEUTRO"
     )
     signal_mode = (
-        "RSI_KDJ_OPPOSITE_TURN_REVERSAL" if divergence_call or divergence_put else
         "EXHAUSTION_REVERSAL" if exhaustion_call or exhaustion_put else
-        "RSI_KDJ_MOMENTUM" if momentum_call or momentum_put else
+        "RSI_KDJ_PRICE_ACTION_REVERSAL" if momentum_call or momentum_put else
         "NONE"
     )
 
@@ -190,10 +190,8 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     confluence_candidates = [
         (count, side) for side, count in pillar_counts.items() if count >= 3
     ]
-    if primary_direction not in ("CALL", "PUT") and confluence_candidates and not extreme_context:
-        confluence_candidates.sort(key=lambda item: item[0], reverse=True)
-        primary_direction = confluence_candidates[0][1]
-        signal_mode = "MULTI_INDICATOR_CONFLUENCE"
+    # Confluência auxiliar nunca cria entrada sozinha: o gatilho RSI/KDJ
+    # e a confirmação de preço são obrigatórios para evitar sinais sem reversão.
 
     flow_confirms = flow_side == primary_direction and primary_direction in ("CALL", "PUT")
     pressure_confirms = market_pressure_side == primary_direction and primary_direction in ("CALL", "PUT")
@@ -322,7 +320,7 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     )
 
     indicators = {
-        "strategy_version": "M1_RSI14_KDJ9_3_3_J_EXTREMES_ADX14_MARKET_STRUCTURE_ATR_0_35_2_50",
+        "strategy_version": "M1_RSI14_CROSS50_KDJ_CROSS_PRICE_PIVOT_BREAKOUT_ADX_STRUCTURE",
         "kdj_period": 9,
         "kdj_smoothing": [3, 3],
         "kdj_j_overbought_level": 100,
@@ -355,7 +353,8 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         "atr_allowed_range": [0.35, 2.50],
         "atr_in_allowed_range": atr_in_range,
         "confirmation_order": [
-            "RSI_KDJ_PRIMARY_OR_MULTI_INDICATOR_CONFLUENCE",
+            "RSI14_CROSS_50_AND_KDJ_CROSS",
+            "M1_PRICE_CLOSE_BREAKS_20_CANDLE_LOCAL_PIVOT",
             "ESTIMATED_FLOW_AND_PRESSURE",
             "CANDLE_STRENGTH_AND_ABSORPTION",
             "TREND",
@@ -380,8 +379,15 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         "rsi_direction": "UP" if rsi_rising else "DOWN" if rsi_falling else "FLAT",
         "kdj_k": round(k_now, 2), "kdj_d": round(d_now, 2), "kdj_j": round(j_now, 2),
         "kdj_order_call": kdj_call_order, "kdj_order_put": kdj_put_order,
-        "rsi_kdj_confirmation_call": bool(momentum_call or exhaustion_call or divergence_call),
-        "rsi_kdj_confirmation_put": bool(momentum_put or exhaustion_put or divergence_put),
+        "rsi_kdj_confirmation_call": bool(momentum_call),
+        "rsi_crossed_50_up": rsi_crossed_50_up,
+        "rsi_crossed_50_down": rsi_crossed_50_down,
+        "local_resistance_20": round(local_resistance, 8),
+        "local_support_20": round(local_support, 8),
+        "price_breakout_call": price_breakout_call,
+        "price_breakout_put": price_breakout_put,
+        "price_action_reversal_confirmation": bool(price_breakout_call if momentum_call else price_breakout_put if momentum_put else False),
+        "rsi_kdj_confirmation_put": bool(momentum_put),
         "rsi_kdj_divergence_call": divergence_call,
         "rsi_kdj_divergence_put": divergence_put,
         "rsi_overbought_exhaustion": rsi_overbought_exhaustion,
