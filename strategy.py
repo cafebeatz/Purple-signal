@@ -1,6 +1,6 @@
 """Purple Signal — estratégia consolidada M1.
 
-RSI 14 + KDJ 21: continuidade e reversões; todas as entradas exigem 3/4 pilares alinhados e ATR entre 0.35 e 2.50 vezes a mediana de 50 candles. """
+RSI 14 + KDJ 21: exaustão prioritária (RSI >70 com K<65/J<60 em queda; inverso para compra), continuidade e reversões; entradas exigem 3/4 pilares e ATR 0.35–2.50. """
 from __future__ import annotations
 
 from typing import Literal
@@ -71,14 +71,15 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     kdj_turn_up = bool(j_cross_up or (j_now > j_prev and k_now > k_prev))
     kdj_turn_down = bool(j_cross_down or (j_now < j_prev and k_now < k_prev))
 
-    # Extremos sincronizados: RSI e KDJ precisam estar juntos na mesma zona.
-    # KDJ usa a linha K (0-100); J permanece como confirmação de virada.
-    rsi_overbought_exhaustion = bool(90.0 <= rsi_now <= 100.0)
-    rsi_oversold_exhaustion = bool(0.0 <= rsi_now <= 10.0)
-    kdj_overbought_exhaustion = bool(90.0 <= k_now <= 100.0)
-    kdj_oversold_exhaustion = bool(0.0 <= k_now <= 10.0)
-    overbought_context = bool(rsi_overbought_exhaustion or kdj_overbought_exhaustion)
-    oversold_context = bool(rsi_oversold_exhaustion or kdj_oversold_exhaustion)
+    # Exaustão prioritária: RSI extremo + K e J apontando para a reversão.
+    # Sobrecompra: RSI > 70, K < 65, J < 60 e K/J em queda (rumo a 50 ou menos).
+    # Sobrevenda: regra inversa, RSI < 30, K > 35, J > 40 e K/J em alta.
+    rsi_overbought_exhaustion = bool(rsi_now > 70.0)
+    rsi_oversold_exhaustion = bool(rsi_now < 30.0)
+    kdj_overbought_exhaustion = bool(k_now < 65.0 and j_now < 60.0)
+    kdj_oversold_exhaustion = bool(k_now > 35.0 and j_now > 40.0)
+    overbought_context = bool(rsi_overbought_exhaustion or (k_now >= 65.0 and j_now >= 60.0))
+    oversold_context = bool(rsi_oversold_exhaustion or (k_now <= 35.0 and j_now <= 40.0))
     exhaustion_overbought = bool(rsi_overbought_exhaustion and kdj_overbought_exhaustion)
     exhaustion_oversold = bool(rsi_oversold_exhaustion and kdj_oversold_exhaustion)
 
@@ -122,18 +123,15 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         "PUT" if market_pressure <= -0.08 else "NEUTRO"
     )
 
-    # Reversão extrema exige os dois indicadores na faixa e ambos virando.
+    # Gatilho prioritário de exaustão M1. Não exige cruzamento K/D/J nem
+    # direção do RSI: a virada é identificada pela inclinação conjunta de K e J.
     exhaustion_call = bool(
-        exhaustion_oversold and rsi_rising and k_now > k_prev and kdj_turn_up
-        and candle_side == "CALL"
-        and (diagnostics["buyer_strength_score"] >= 35
-             or diagnostics["candle_lower_wick_ratio"] >= 0.25)
+        rsi_oversold_exhaustion and kdj_oversold_exhaustion
+        and k_now > k_prev and j_now > j_prev
     )
     exhaustion_put = bool(
-        exhaustion_overbought and rsi_falling and k_now < k_prev and kdj_turn_down
-        and candle_side == "PUT"
-        and (diagnostics["seller_strength_score"] >= 35
-             or diagnostics["candle_upper_wick_ratio"] >= 0.25)
+        rsi_overbought_exhaustion and kdj_overbought_exhaustion
+        and k_now < k_prev and j_now < j_prev
     )
 
     # RSI/KDJ identificam a oportunidade; sem gatilho, 3/4 pilares podem
@@ -298,7 +296,7 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     pullback_put = bool(ema_side == "PUT" and abs(float(df.tail(5).high.max()) - e20) <= max(atr_value * 0.45, abs(price) * 0.00005) and bearish_candle)
 
     indicators = {
-        "strategy_version": "M1_RSI_KDJ_OR_CONFLUENCE_3_OF_4_ATR_0_35_2_50_NO_ADX",
+        "strategy_version": "M1_RSI_KDJ_EXHAUSTION_70_30_K65_J60_PRIORITY_3_OF_4_ATR_0_35_2_50_NO_ADX",
         "analysis_timeframe": "M1",
         "signal_mode": signal_mode if final_passed else "NONE",
         "candidate_direction": candidate_direction_for_ranking,
