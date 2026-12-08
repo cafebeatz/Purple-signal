@@ -66,10 +66,20 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     rsi_rising, rsi_falling = rsi_now > rsi_prev, rsi_now < rsi_prev
     kdj_call_order = j_now > k_now > d_now
     kdj_put_order = d_now > k_now > j_now
+    # Gatilho K/D: cruzamento confirmado no candle M1 atual.
+    kdj_cross_kd_up = bool(k_prev <= d_prev and k_now > d_now)
+    kdj_cross_kd_down = bool(k_prev >= d_prev and k_now < d_now)
+    # J confirma a direção pela inclinação, sem exigir um segundo cruzamento.
+    j_confirms_call = bool(j_now > j_prev)
+    j_confirms_put = bool(j_now < j_prev)
     j_cross_up = bool(j_prev <= k_prev and j_now > k_now)
     j_cross_down = bool(j_prev >= k_prev and j_now < k_now)
-    kdj_turn_up = bool(j_cross_up or (j_now > j_prev and k_now > k_prev))
-    kdj_turn_down = bool(j_cross_down or (j_now < j_prev and k_now < k_prev))
+    kdj_turn_up = bool(kdj_cross_kd_up and j_confirms_call)
+    kdj_turn_down = bool(kdj_cross_kd_down and j_confirms_put)
+    ema20_series = ema(close, 20)
+    ema20_now = float(ema20_series.iloc[i])
+    price_above_ema20 = bool(price > ema20_now)
+    price_below_ema20 = bool(price < ema20_now)
 
     # Exaustão prioritária: RSI extremo + K e J apontando para a reversão.
     # Sobrecompra: RSI > 70, K < 65, J < 60 e K/J em queda (rumo a 50 ou menos).
@@ -123,15 +133,16 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         "PUT" if market_pressure <= -0.08 else "NEUTRO"
     )
 
-    # Gatilho prioritário de exaustão M1. Não exige cruzamento K/D/J nem
-    # direção do RSI: a virada é identificada pela inclinação conjunta de K e J.
+    # Gatilho prioritário de reversão M1:
+    # CALL: RSI14 em sobrevenda, K cruza acima de D, J sobe e preço > EMA20.
+    # PUT: RSI14 em sobrecompra, K cruza abaixo de D, J cai e preço < EMA20.
     exhaustion_call = bool(
-        rsi_oversold_exhaustion and kdj_oversold_exhaustion
-        and k_now > k_prev and j_now > j_prev
+        rsi_oversold_exhaustion and kdj_cross_kd_up
+        and j_confirms_call and price_above_ema20
     )
     exhaustion_put = bool(
-        rsi_overbought_exhaustion and kdj_overbought_exhaustion
-        and k_now < k_prev and j_now < j_prev
+        rsi_overbought_exhaustion and kdj_cross_kd_down
+        and j_confirms_put and price_below_ema20
     )
 
     # RSI/KDJ identificam a oportunidade; sem gatilho, 3/4 pilares podem
@@ -202,7 +213,7 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     )
 
     # Só depois das confirmações anteriores entram médias móveis e estrutura.
-    ma9, ma20, ma100 = (ema(close, p) for p in (9, 20, 100))
+    ma9, ma20, ma100 = ema(close, 9), ema20_series, ema(close, 100)
     e9, e20, e100 = (float(x.iloc[i]) for x in (ma9, ma20, ma100))
     e9_prev, e20_prev, e100_prev = (
         float(x.iloc[ip]) for x in (ma9, ma20, ma100)
@@ -296,7 +307,7 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     pullback_put = bool(ema_side == "PUT" and abs(float(df.tail(5).high.max()) - e20) <= max(atr_value * 0.45, abs(price) * 0.00005) and bearish_candle)
 
     indicators = {
-        "strategy_version": "M1_RSI_KDJ_EXHAUSTION_70_30_K65_J60_PRIORITY_3_OF_4_ATR_0_35_2_50_NO_ADX",
+        "strategy_version": "M1_RSI14_ZONE_KD_CROSS_J_CONFIRM_EMA20_ATR_0_35_2_50_3_OF_4_NO_ADX",
         "analysis_timeframe": "M1",
         "signal_mode": signal_mode if final_passed else "NONE",
         "candidate_direction": candidate_direction_for_ranking,
@@ -367,6 +378,12 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         "j_cross_up": j_cross_up,
         "j_cross_down": j_cross_down,
         "exhaustion_call_signal": exhaustion_call,
+        "kdj_cross_kd_up": kdj_cross_kd_up,
+        "kdj_cross_kd_down": kdj_cross_kd_down,
+        "kdj_j_confirms_call": j_confirms_call,
+        "kdj_j_confirms_put": j_confirms_put,
+        "price_above_ema20": price_above_ema20,
+        "price_below_ema20": price_below_ema20,
         "exhaustion_put_signal": exhaustion_put,
         "opposite_turn_call_signal": divergence_call,
         "opposite_turn_put_signal": divergence_put,
