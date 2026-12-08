@@ -541,27 +541,104 @@ def worker_main(conn, broker: str, email: str, password: str, account_type: str)
                         })
                         continue
 
+                    # O valor enviado no BUY é a referência principal da stake.
+                    # Os campos "sum"/"amount" do evento de liquidação variam entre
+                    # versões da API e não devem substituir o valor efetivamente enviado.
                     try:
-                        stake = float(m.get("sum") or m.get("amount") or 0)
+                        requested_stake = float(cmd.get("amount") or 0)
                     except (TypeError, ValueError):
-                        stake = 0.0
+                        requested_stake = 0.0
+                    try:
+                        broker_stake = float(m.get("sum") or m.get("amount") or 0)
+                    except (TypeError, ValueError):
+                        broker_stake = 0.0
+                    stake = requested_stake if requested_stake > 0 else broker_stake
+
+                    raw_profit = m.get("profit")
+                    if raw_profit is None:
+                        raw_profit = m.get("net_profit")
+                    raw_gross_payout = next((
+                        m.get(key) for key in ("win_amount", "winAmount")
+                        if m.get(key) not in (None, "")
+                    ), None)
+                    profit_source = None
+
+                    if not math.isfinite(stake) or stake <= 0:
+                        logger.warning(
+                            "Liquidação sem stake confiável order_id=%s requested=%r broker_sum=%r",
+                            cmd.get("order_id"), cmd.get("amount"), m.get("sum"),
+                        )
+                        conn.send({"ok": True, "done": False, "result_unknown": True,
+                                   "raw_win": raw_outcome, "reason": "STAKE_NAO_CONFIRMADA"})
+                        continue
+
                     if normalized_outcome == "EMPATE":
                         profit = 0.0
+                        profit_source = "empate_confirmado"
                     elif normalized_outcome == "LOSS":
-                        profit = -abs(stake)
+                        profit = -round(abs(stake), 2)
+                        profit_source = "stake_enviada"
                     else:
-                        direct_profit = m.get("profit", m.get("net_profit"))
-                        if direct_profit is not None:
-                            profit = float(direct_profit)
+                        # "profit"/"net_profit" só é aceito como lucro líquido
+                        # quando está dentro do limite plausível de uma opção binária.
+                        try:
+                            direct_value = float(raw_profit)
+                        except (TypeError, ValueError):
+                            direct_value = float("nan")
+                        if math.isfinite(direct_value) and 0 <= direct_value <= stake:
+                            profit = direct_value
+                            profit_source = "profit_liquido_corretora"
+                        elif raw_gross_payout is not None:
+                            try:
+                                gross_value = float(raw_gross_payout)
+                            except (TypeError, ValueError):
+                                gross_value = float("nan")
+                            net_value = gross_value - stake
+                            if (math.isfinite(gross_value) and
+                                    stake <= gross_value <= (2 * stake)):
+                                profit = net_value
+                                profit_source = "win_amount_menos_stake"
+                            else:
+                                logger.warning(
+                                    "WIN com payout fora da faixa plausível; não liquidado order_id=%s "
+                                    "stake=%.2f profit_raw=%r gross_raw=%r campos=%s",
+                                    cmd.get("order_id"), stake, raw_profit,
+                                    raw_gross_payout, list(m.keys())[:25],
+                                )
+                                conn.send({"ok": True, "done": False, "result_unknown": True,
+                                           "raw_win": raw_outcome, "reason": "LUCRO_AMBIGUO",
+                                           "raw_profit": raw_profit,
+                                           "raw_gross_payout": raw_gross_payout})
+                                continue
                         else:
-                            gross_payout = m.get("win_amount", m.get("winAmount", m.get("payout", 0)))
-                            profit = float(gross_payout or 0) - stake
+                            logger.warning(
+                                "WIN sem lucro líquido validável order_id=%s stake=%.2f "
+                                "profit_raw=%r campos=%s",
+                                cmd.get("order_id"), stake, raw_profit, list(m.keys())[:25],
+                            )
+                            conn.send({"ok": True, "done": False, "result_unknown": True,
+                                       "raw_win": raw_outcome, "reason": "LUCRO_NAO_VALIDADO",
+                                       "raw_profit": raw_profit})
+                            continue
 
+                    profit = round(float(profit), 2)
+                    logger.info(
+                        "Liquidação conciliada order_id=%s resultado=%s stake_solicitada=%.2f "
+                        "stake_corretora=%.2f lucro_liquido=%.2f fonte=%s raw_profit=%r "
+                        "raw_gross_payout=%r",
+                        cmd.get("order_id"), normalized_outcome, requested_stake,
+                        broker_stake, profit, profit_source, raw_profit, raw_gross_payout,
+                    )
                     conn.send({
                         "ok": True, "done": True,
                         "result": normalized_outcome,
                         "win": raw_outcome,
-                        "profit": round(profit, 2),
+                        "profit": profit,
+                        "stake": round(stake, 2),
+                        "broker_stake": round(broker_stake, 2),
+                        "profit_source": profit_source,
+                        "raw_profit": raw_profit,
+                        "raw_gross_payout": raw_gross_payout,
                     })
             else:
                 conn.send({"ok": False, "error": f"op desconhecida {op}"})
