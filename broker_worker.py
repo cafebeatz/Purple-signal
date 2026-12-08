@@ -19,6 +19,67 @@ logger = logging.getLogger("broker_worker")
 _ACTIVE_IDS_BY_MODE: dict[str, dict[str, int]] = {}
 
 
+def _closed_trade_values(message: dict, outcome: str, expected_stake: float = 0.0) -> dict:
+    """Converte o payload de fechamento em valores monetários sem confundir payout % com dinheiro.
+
+    Na mensagem socket-option-closed da IQ Option, 'profit'/'profit_percent'
+    podem representar percentual; 'win_amount' representa retorno bruto e
+    'sum' representa a entrada. O campo 'amount' pode vir escalado em micros.
+    """
+    def number(*keys):
+        for key in keys:
+            value = message.get(key)
+            if value not in (None, ""):
+                try:
+                    parsed = float(value)
+                    if math.isfinite(parsed):
+                        return parsed
+                except (TypeError, ValueError):
+                    continue
+        return None
+
+    stake = number("sum", "enrolled_amount", "amount")
+    if stake is not None and "sum" not in message and "enrolled_amount" not in message:
+        # Alguns payloads enviam amount em micros (ex.: 1_000_000 = 1.00).
+        if abs(stake) >= 100_000:
+            stake /= 1_000_000
+    if stake is None or stake <= 0:
+        stake = float(expected_stake or 0)
+    stake = round(abs(stake), 2)
+
+    if outcome == "LOSS":
+        net_profit = -stake
+        gross_return = 0.0
+    elif outcome == "EMPATE":
+        net_profit = 0.0
+        gross_return = stake
+    else:
+        # win_amount é retorno bruto (entrada + lucro), não lucro líquido.
+        gross = number("win_amount", "winAmount", "return_amount", "total_return")
+        if gross is None:
+            # profit_amount, quando fornecido sem win_amount, é o valor bruto
+            # de liquidação em payloads compatíveis com check_win_v3.
+            gross = number("profit_amount")
+        if gross is not None:
+            gross_return = round(max(0.0, gross), 2)
+            net_profit = round(gross_return - stake, 2)
+        else:
+            # 'profit' no socket pode ser payout percentual (88 = 88%).
+            payout_percent = number("profit_percent", "payout_percent", "profit")
+            if payout_percent is None or stake <= 0:
+                raise ValueError("Payload de WIN sem retorno bruto ou percentual de payout.")
+            net_profit = round(stake * payout_percent / 100.0, 2)
+            gross_return = round(stake + net_profit, 2)
+
+    payout_percent = round((net_profit / stake) * 100.0, 2) if stake > 0 and outcome == "WIN" else 0.0
+    return {
+        "amount": stake,
+        "gross_return": gross_return,
+        "profit": round(net_profit, 2),
+        "payout_percent": payout_percent,
+    }
+
+
 def _log_stage(message: str, started: float | None = None) -> None:
     if started is None:
         logger.info("%s", message)
@@ -542,26 +603,25 @@ def worker_main(conn, broker: str, email: str, password: str, account_type: str)
                         continue
 
                     try:
-                        stake = float(m.get("sum") or m.get("amount") or 0)
-                    except (TypeError, ValueError):
-                        stake = 0.0
-                    if normalized_outcome == "EMPATE":
-                        profit = 0.0
-                    elif normalized_outcome == "LOSS":
-                        profit = -abs(stake)
-                    else:
-                        direct_profit = m.get("profit", m.get("net_profit"))
-                        if direct_profit is not None:
-                            profit = float(direct_profit)
-                        else:
-                            gross_payout = m.get("win_amount", m.get("winAmount", m.get("payout", 0)))
-                            profit = float(gross_payout or 0) - stake
+                        values = _closed_trade_values(
+                            m, normalized_outcome, float(cmd.get("expected_amount") or 0)
+                        )
+                    except (TypeError, ValueError) as exc:
+                        logger.warning(
+                            "Liquidação sem valores monetários confiáveis order_id=%s broker=%s: %s campos=%s",
+                            cmd.get("order_id"), broker, exc, list(m.keys())[:30],
+                        )
+                        conn.send({
+                            "ok": True, "done": False, "result_unknown": True,
+                            "raw_win": raw_outcome, "money_fields_missing": True,
+                        })
+                        continue
 
                     conn.send({
                         "ok": True, "done": True,
                         "result": normalized_outcome,
                         "win": raw_outcome,
-                        "profit": round(profit, 2),
+                        **values,
                     })
             else:
                 conn.send({"ok": False, "error": f"op desconhecida {op}"})
