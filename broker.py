@@ -582,11 +582,16 @@ async def place_trade(
         )
     logger.info("Ordem confirmada pela corretora broker=%s ativo=%s order_id=%s", session.broker, asset, order_id)
     return str(order_id)
-async def check_trade(session: BrokerSession, order_id: str, option_type: str = "binary") -> dict:
+async def check_trade(
+    session: BrokerSession, order_id: str, option_type: str = "binary",
+    expected_amount: float = 0.0,
+) -> dict:
     if session.simulated or str(order_id).startswith("SIM-"):
         return {"ok": True, "done": False}
     res = await _call(session, {
-        "op": "check", "order_id": int(order_id), "option_type": str(option_type or "binary").lower()
+        "op": "check", "order_id": int(order_id),
+        "option_type": str(option_type or "binary").lower(),
+        "expected_amount": float(expected_amount or 0),
     }, timeout=10.0)
     return res if res.get("ok") else {"done": False}
 async def refresh_balance(session: BrokerSession) -> None:
