@@ -212,8 +212,8 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         # do fluxo, pressão, absorção ou estrutura já virando.
         reversal_support = bool(
             flow_confirms or pressure_confirms or absorption_confirms
-            or structure["direction"] == primary_direction
-            or advanced["smc_confluence"] == primary_direction
+            or (primary_direction == "CALL" and diagnostics["buyer_strength_score"] >= 50)
+            or (primary_direction == "PUT" and diagnostics["seller_strength_score"] >= 50)
         )
         first_stage_passed = bool(
             candle_confirms and reversal_support
