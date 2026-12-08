@@ -225,8 +225,6 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     first_stage_passed = bool(
         primary_direction in ("CALL", "PUT")
         and pillar_count >= 3
-        and adx_confirms
-        and structure_confirms
         and atr_in_range
     )
 
