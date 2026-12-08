@@ -1997,6 +1997,7 @@ async def _settle_pending(user_id: str, session: BrokerSession) -> None:
             result_data = await check_trade(
                 session, trade["order_id"],
                 trade.get("option_type") or sig.get("option_type") or "binary",
+                expected_amount=trade.get("amount"),
             )
             if not result_data.get("done"):
                 if safe_release_at is None or now < safe_release_at:
@@ -2047,6 +2048,11 @@ async def _settle_pending(user_id: str, session: BrokerSession) -> None:
                 "trade.status": "FECHADA",
                 "trade.profit": profit,
                 "profit": profit,
+                "trade.settlement_stake": result_data.get("stake", trade.get("amount")),
+                "trade.settlement_broker_stake": result_data.get("broker_stake"),
+                "trade.settlement_profit_source": result_data.get("profit_source"),
+                "trade.settlement_raw_profit": result_data.get("raw_profit"),
+                "trade.settlement_raw_gross_payout": result_data.get("raw_gross_payout"),
                 "settled_at": now.isoformat(),
             }
             balance_changed = True
