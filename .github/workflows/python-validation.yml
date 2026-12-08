@@ -23,6 +23,6 @@ jobs:
           MONGO_URL: mongodb://127.0.0.1:27017
           DB_NAME: purple_signal_ci
           JWT_SECRET: ci-only-placeholder
-        run: python -c "import server; assert server.app.title == 'Purple Analyst'"
+        run: python -c "import server; assert server.app.title == 'Purple Signal Analyst'"
       - name: Run strategy smoke tests
         run: python -m pytest -q tests
