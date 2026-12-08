@@ -1,6 +1,6 @@
 """Purple Signal — estratégia consolidada M1.
 
-RSI 14 + KDJ 21: exaustão prioritária (RSI >70 com K<65/J<60 em queda; inverso para compra), continuidade e reversões; entradas exigem 3/4 pilares e ATR 0.35–2.50. """
+RSI 14 + KDJ 21, ADX 14 e estrutura de mercado; entradas exigem 3/4 pilares e ATR 0.35–2.50. """
 from __future__ import annotations
 
 from typing import Literal
@@ -16,11 +16,10 @@ Direction = Literal["CALL", "PUT", "NEUTRO"]
 
 def _analyze_filters_primary(candles: list[dict]) -> dict:
     """Motor M1: RSI + KDJ definem o sinal; fluxo, pressão, candle,
-    absorção e tendência confirmam; médias e estrutura vêm depois.
-    ADX e MACD não participam desta estratégia.
+    absorção, ADX e estrutura de mercado confirmam. Médias móveis não são usadas.
     """
     if not isinstance(candles, (list, tuple)) or len(candles) < 100:
-        return {"ready": False, "reason": "Candles M1 insuficientes para EMA 100"}
+        return {"ready": False, "reason": "Candles M1 insuficientes para análise ADX e estrutura"}
 
     df = pd.DataFrame(candles).copy()
     for col in ("open", "high", "low", "close"):
@@ -36,7 +35,7 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     )
     df = df.loc[valid].reset_index(drop=True)
     if len(df) < 100:
-        return {"ready": False, "reason": "Candles M1 válidos insuficientes para EMA 100"}
+        return {"ready": False, "reason": "Candles M1 válidos insuficientes para ADX e estrutura"}
 
     close, high, low = df.close, df.high, df.low
     i, ip = len(df) - 1, len(df) - 2
@@ -76,10 +75,27 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     j_cross_down = bool(j_prev >= k_prev and j_now < k_now)
     kdj_turn_up = bool(kdj_cross_kd_up and j_confirms_call)
     kdj_turn_down = bool(kdj_cross_kd_down and j_confirms_put)
-    ema20_series = ema(close, 20)
-    ema20_now = float(ema20_series.iloc[i])
-    price_above_ema20 = bool(price > ema20_now)
-    price_below_ema20 = bool(price < ema20_now)
+    # ADX mede força; +DI/-DI indicam o lado dominante.
+    adx_series, _ = _adx(high, low, close, period=14)
+    up_move, down_move = high.diff(), -low.diff()
+    plus_dm = up_move.where((up_move > down_move) & (up_move > 0), 0.0)
+    minus_dm = down_move.where((down_move > up_move) & (down_move > 0), 0.0)
+    di_atr = atr_series.replace(0, np.nan)
+    plus_di_series = (100 * plus_dm.ewm(alpha=1 / 14, adjust=False, min_periods=14).mean() / di_atr).fillna(0)
+    minus_di_series = (100 * minus_dm.ewm(alpha=1 / 14, adjust=False, min_periods=14).mean() / di_atr).fillna(0)
+    adx_now = float(adx_series.iloc[i])
+    plus_di_now, minus_di_now = float(plus_di_series.iloc[i]), float(minus_di_series.iloc[i])
+    adx_strong = bool(adx_now >= 20.0)
+    adx_call = bool(adx_strong and plus_di_now > minus_di_now)
+    adx_put = bool(adx_strong and minus_di_now > plus_di_now)
+    adx_side = "CALL" if adx_call else "PUT" if adx_put else "NEUTRO"
+    structure = _market_structure_analysis(df, atr_value)
+    advanced = _advanced_structure_v5(df, atr_value)
+    structure_side = (
+        structure["direction"] if structure["direction"] in ("CALL", "PUT")
+        else advanced["smc_confluence"] if advanced["smc_confluence"] in ("CALL", "PUT")
+        else "NEUTRO"
+    )
 
     # Exaustão prioritária: RSI extremo + K e J apontando para a reversão.
     # Sobrecompra: RSI > 70, K < 65, J < 60 e K/J em queda (rumo a 50 ou menos).
@@ -133,16 +149,15 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         "PUT" if market_pressure <= -0.08 else "NEUTRO"
     )
 
-    # Gatilho prioritário de reversão M1:
-    # CALL: RSI14 em sobrevenda, K cruza acima de D, J sobe e preço > EMA20.
-    # PUT: RSI14 em sobrecompra, K cruza abaixo de D, J cai e preço < EMA20.
+    # Exaustão M1: RSI extremo + cruzamento K/D + J; ADX/DI e estrutura
+    # substituem a confirmação que antes era feita pelas médias móveis.
     exhaustion_call = bool(
         rsi_oversold_exhaustion and kdj_cross_kd_up
-        and j_confirms_call and price_above_ema20
+        and j_confirms_call and adx_call and structure_side == "CALL"
     )
     exhaustion_put = bool(
         rsi_overbought_exhaustion and kdj_cross_kd_down
-        and j_confirms_put and price_below_ema20
+        and j_confirms_put and adx_put and structure_side == "PUT"
     )
 
     # RSI/KDJ identificam a oportunidade; sem gatilho, 3/4 pilares podem
@@ -212,26 +227,12 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         and atr_in_range
     )
 
-    # Só depois das confirmações anteriores entram médias móveis e estrutura.
-    ma9, ma20, ma100 = ema(close, 9), ema20_series, ema(close, 100)
-    e9, e20, e100 = (float(x.iloc[i]) for x in (ma9, ma20, ma100))
-    e9_prev, e20_prev, e100_prev = (
-        float(x.iloc[ip]) for x in (ma9, ma20, ma100)
-    )
-    ema_call = bool(e9 > e20 > e100 and e9 >= e9_prev and e20 >= e20_prev)
-    ema_put = bool(e9 < e20 < e100 and e9 <= e9_prev and e20 <= e20_prev)
-    ema_side = "CALL" if ema_call else "PUT" if ema_put else "NEUTRO"
-    ema_confirms = bool(ema_side == primary_direction and primary_direction in ("CALL", "PUT"))
+    # ADX e estrutura de mercado ocupam o lugar das médias móveis.
+    adx_confirms = bool(adx_side == primary_direction and primary_direction in ("CALL", "PUT"))
+    structure_confirms = bool(structure_side == primary_direction and primary_direction in ("CALL", "PUT"))
 
-    structure = _market_structure_analysis(df, atr_value)
-    advanced = _advanced_structure_v5(df, atr_value)
-    structure_confirms = bool(
-        structure["direction"] == primary_direction
-        or advanced["smc_confluence"] == primary_direction
-    ) and primary_direction in ("CALL", "PUT")
-
-    # Médias e estrutura refinam a qualidade, mas não substituem nem anulam
-    # o sinal principal já confirmado por RSI/KDJ + bloco de confirmações.
+    # São confirmações técnicas adicionais; a autorização final continua
+    # dependendo dos pilares obrigatórios e do filtro de volatilidade.
     final_passed = bool(first_stage_passed and primary_direction in ("CALL", "PUT"))
     direction = primary_direction if final_passed else "NEUTRO"
 
@@ -245,8 +246,8 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
             market_pressure_side == side,
             candle_side == side,
             trend_side == side,
-            bool(ema_side == side),
-            bool(structure["direction"] == side or advanced["smc_confluence"] == side),
+            bool(adx_side == side),
+            bool(structure_side == side),
         ))
         indicator_alignment = sum((
             bool(side == "CALL" and rsi_now > 50 and k_now > 50),
@@ -269,11 +270,11 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         if candidate_direction_for_ranking in ("CALL", "PUT") else 0
     )
     score = min(20, 4 + first_stage_count * 2
-                + (2 if ema_confirms else 0)
+                + (2 if adx_confirms else 0)
                 + (2 if structure_confirms else 0)) if final_passed else candidate_points
     confidence = (
         min(97, 45 + first_stage_count * 7
-            + (5 if ema_confirms else 0)
+            + (5 if adx_confirms else 0)
             + (5 if structure_confirms else 0))
         if final_passed else
         min(79, 20 + candidate_points * 4) if candidate_direction_for_ranking in ("CALL", "PUT") else 0
@@ -303,11 +304,20 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
             fib_zone = nearest
             fib_direction = "CALL" if bullish_candle else "PUT" if bearish_candle else "NEUTRO"
 
-    pullback_call = bool(ema_side == "CALL" and abs(float(df.tail(5).low.min()) - e20) <= max(atr_value * 0.45, abs(price) * 0.00005) and bullish_candle)
-    pullback_put = bool(ema_side == "PUT" and abs(float(df.tail(5).high.max()) - e20) <= max(atr_value * 0.45, abs(price) * 0.00005) and bearish_candle)
+    structure_tolerance = max(atr_value * 0.45, abs(price) * 0.00005)
+    pullback_call = bool(
+        structure_side == "CALL" and structure["last_swing_low"] > 0
+        and abs(float(df.tail(5).low.min()) - structure["last_swing_low"]) <= structure_tolerance
+        and bullish_candle
+    )
+    pullback_put = bool(
+        structure_side == "PUT" and structure["last_swing_high"] > 0
+        and abs(float(df.tail(5).high.max()) - structure["last_swing_high"]) <= structure_tolerance
+        and bearish_candle
+    )
 
     indicators = {
-        "strategy_version": "M1_RSI14_ZONE_KD_CROSS_J_CONFIRM_EMA20_ATR_0_35_2_50_3_OF_4_NO_ADX",
+        "strategy_version": "M1_RSI14_KDJ21_ADX14_MARKET_STRUCTURE_ATR_0_35_2_50_3_OF_4",
         "analysis_timeframe": "M1",
         "signal_mode": signal_mode if final_passed else "NONE",
         "candidate_direction": candidate_direction_for_ranking,
@@ -340,12 +350,18 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
             "ESTIMATED_FLOW_AND_PRESSURE",
             "CANDLE_STRENGTH_AND_ABSORPTION",
             "TREND",
-            "EMA_9_20_100",
-            "MARKET_STRUCTURE",
+            "ADX14_DIRECTIONAL_STRENGTH",
+            "MARKET_STRUCTURE_BOS_SWINGS_SMC",
         ],
         "confirmation_details": first_stage_confirmations,
-        "ema9": round(e9, 8), "ema20": round(e20, 8), "ema100": round(e100, 8),
-        "ema_direction": ema_side, "ema_confirmation": ema_confirms,
+        "adx": round(adx_now, 2),
+        "adx_threshold": 20.0,
+        "adx_status": "FORTE" if adx_now >= 25 else "MODERADO" if adx_now >= 20 else "FRACO",
+        "plus_di": round(plus_di_now, 2),
+        "minus_di": round(minus_di_now, 2),
+        "adx_direction": adx_side,
+        "adx_confirmation": adx_confirms,
+        "market_structure_side": structure_side,
         "trend_direction": trend_side, "trend_strength": trend_data["strength"],
         "flow_direction": flow_side, "flow_pressure": round(flow_pressure, 3),
         "flow_strength": flow_data["strength"], "flow_source": "ESTIMADO_PELAS_VELAS_OHLCV",
@@ -382,8 +398,8 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         "kdj_cross_kd_down": kdj_cross_kd_down,
         "kdj_j_confirms_call": j_confirms_call,
         "kdj_j_confirms_put": j_confirms_put,
-        "price_above_ema20": price_above_ema20,
-        "price_below_ema20": price_below_ema20,
+        "adx_call": adx_call,
+        "adx_put": adx_put,
         "exhaustion_put_signal": exhaustion_put,
         "opposite_turn_call_signal": divergence_call,
         "opposite_turn_put_signal": divergence_put,
@@ -395,7 +411,7 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         "candle_body_ratio": diagnostics["candle_body_ratio"],
         "candle_upper_wick_ratio": diagnostics["candle_upper_wick_ratio"],
         "candle_lower_wick_ratio": diagnostics["candle_lower_wick_ratio"],
-        "ema_confirmation": ema_confirms,
+        "adx_confirmation": adx_confirms,
         "market_structure_direction": structure["direction"],
         "market_structure": structure["structure"],
         "market_structure_confirmation": structure_confirms,
@@ -422,7 +438,7 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
             "candle_strength": 2,
             "absorption": 1,
             "trend": 2,
-            "ema_confirmation": 1,
+            "adx_confirmation": 1,
             "market_structure": 1,
         },
         **diagnostics,
