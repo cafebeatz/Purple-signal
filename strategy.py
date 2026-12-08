@@ -1,6 +1,6 @@
 """Purple Signal — estratégia consolidada M1.
 
-RSI 14 + KDJ 21, ADX 14 e estrutura de mercado; entradas exigem 3/4 pilares e ATR 0.35–2.50. """
+RSI 14 + KDJ 9,3,3, ADX 14 e estrutura de mercado; entradas exigem 3/4 pilares e ATR 0.35–2.50. """
 from __future__ import annotations
 
 from typing import Literal
@@ -57,7 +57,7 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
 
     # Indicadores principais: RSI e KDJ. Eles definem primeiro a direção candidata.
     rsi_series = rsi(close, 14)
-    kdj_k, kdj_d, kdj_j = kdj_custom(high, low, close, period=21)
+    kdj_k, kdj_d, kdj_j = kdj_custom(high, low, close, period=9)
     rsi_now, rsi_prev = float(rsi_series.iloc[i]), float(rsi_series.iloc[ip])
     k_now, k_prev = float(kdj_k.iloc[i]), float(kdj_k.iloc[ip])
     d_now, j_now = float(kdj_d.iloc[i]), float(kdj_j.iloc[i])
@@ -97,15 +97,15 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         else "NEUTRO"
     )
 
-    # Exaustão prioritária: RSI extremo + K e J apontando para a reversão.
-    # Sobrecompra: RSI > 70, K < 65, J < 60 e K/J em queda (rumo a 50 ou menos).
-    # Sobrevenda: regra inversa, RSI < 30, K > 35, J > 40 e K/J em alta.
+    # Exaustão prioritária: RSI extremo + KDJ 9,3,3 nas zonas tradicionais.
+    # K e D acima de 80 indicam sobrecompra; abaixo de 20 indicam sobrevenda.
+    # A linha J confirma a virada, sem limites personalizados adicionais.
     rsi_overbought_exhaustion = bool(rsi_now > 70.0)
     rsi_oversold_exhaustion = bool(rsi_now < 30.0)
-    kdj_overbought_exhaustion = bool(k_now < 65.0 and j_now < 60.0)
-    kdj_oversold_exhaustion = bool(k_now > 35.0 and j_now > 40.0)
-    overbought_context = bool(rsi_overbought_exhaustion or (k_now >= 65.0 and j_now >= 60.0))
-    oversold_context = bool(rsi_oversold_exhaustion or (k_now <= 35.0 and j_now <= 40.0))
+    kdj_overbought_exhaustion = bool(k_now >= 80.0 and d_now >= 80.0)
+    kdj_oversold_exhaustion = bool(k_now <= 20.0 and d_now <= 20.0)
+    overbought_context = bool(rsi_overbought_exhaustion or kdj_overbought_exhaustion)
+    oversold_context = bool(rsi_oversold_exhaustion or kdj_oversold_exhaustion)
     exhaustion_overbought = bool(rsi_overbought_exhaustion and kdj_overbought_exhaustion)
     exhaustion_oversold = bool(rsi_oversold_exhaustion and kdj_oversold_exhaustion)
 
@@ -317,7 +317,11 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     )
 
     indicators = {
-        "strategy_version": "M1_RSI14_KDJ21_ADX14_MARKET_STRUCTURE_ATR_0_35_2_50_3_OF_4",
+        "strategy_version": "M1_RSI14_KDJ9_3_3_ADX14_MARKET_STRUCTURE_ATR_0_35_2_50_3_OF_4",
+        "kdj_period": 9,
+        "kdj_smoothing": [3, 3],
+        "kdj_overbought_level": 80,
+        "kdj_oversold_level": 20,
         "analysis_timeframe": "M1",
         "signal_mode": signal_mode if final_passed else "NONE",
         "candidate_direction": candidate_direction_for_ranking,
@@ -378,8 +382,8 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         "rsi_overbought_exhaustion": rsi_overbought_exhaustion,
         "rsi_overbought_range": [90, 100],
         "rsi_oversold_range": [0, 10],
-        "kdj_overbought_range": [90, 100],
-        "kdj_oversold_range": [0, 10],
+        "kdj_overbought_range": [80, 100],
+        "kdj_oversold_range": [0, 20],
         "rsi_oversold_exhaustion": rsi_oversold_exhaustion,
         "kdj_overbought_exhaustion": kdj_overbought_exhaustion,
         "kdj_oversold_exhaustion": kdj_oversold_exhaustion,
