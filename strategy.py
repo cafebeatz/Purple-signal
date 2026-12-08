@@ -97,15 +97,16 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         else "NEUTRO"
     )
 
-    # Exaustão prioritária: RSI extremo + KDJ 9,3,3 nas zonas tradicionais.
-    # K e D acima de 80 indicam sobrecompra; abaixo de 20 indicam sobrevenda.
-    # A linha J confirma a virada, sem limites personalizados adicionais.
+    # Exaustao do KDJ 9,3,3: a linha J caracteriza os extremos proprios.
+    # J acima de 100 = sobrecompra; J abaixo de 0 = sobrevenda.
+    # Qualquer extremo do RSI ou KDJ bloqueia a continuidade.
     rsi_overbought_exhaustion = bool(rsi_now > 70.0)
     rsi_oversold_exhaustion = bool(rsi_now < 30.0)
-    kdj_overbought_exhaustion = bool(k_now >= 80.0 and d_now >= 80.0)
-    kdj_oversold_exhaustion = bool(k_now <= 20.0 and d_now <= 20.0)
+    kdj_overbought_exhaustion = bool(j_now >= 100.0)
+    kdj_oversold_exhaustion = bool(j_now <= 0.0)
     overbought_context = bool(rsi_overbought_exhaustion or kdj_overbought_exhaustion)
     oversold_context = bool(rsi_oversold_exhaustion or kdj_oversold_exhaustion)
+
     exhaustion_overbought = bool(rsi_overbought_exhaustion and kdj_overbought_exhaustion)
     exhaustion_oversold = bool(rsi_oversold_exhaustion and kdj_oversold_exhaustion)
 
@@ -189,7 +190,7 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     confluence_candidates = [
         (count, side) for side, count in pillar_counts.items() if count >= 3
     ]
-    if primary_direction not in ("CALL", "PUT") and confluence_candidates:
+    if primary_direction not in ("CALL", "PUT") and confluence_candidates and not extreme_context:
         confluence_candidates.sort(key=lambda item: item[0], reverse=True)
         primary_direction = confluence_candidates[0][1]
         signal_mode = "MULTI_INDICATOR_CONFLUENCE"
@@ -317,11 +318,11 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     )
 
     indicators = {
-        "strategy_version": "M1_RSI14_KDJ9_3_3_ADX14_MARKET_STRUCTURE_ATR_0_35_2_50_3_OF_4",
+        "strategy_version": "M1_RSI14_KDJ9_3_3_J_EXTREMES_ADX14_MARKET_STRUCTURE_ATR_0_35_2_50",
         "kdj_period": 9,
         "kdj_smoothing": [3, 3],
-        "kdj_overbought_level": 80,
-        "kdj_oversold_level": 20,
+        "kdj_j_overbought_level": 100,
+        "kdj_j_oversold_level": 0,
         "analysis_timeframe": "M1",
         "signal_mode": signal_mode if final_passed else "NONE",
         "candidate_direction": candidate_direction_for_ranking,
@@ -334,8 +335,8 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
             else "CONFLUENCIA_MULTIPLOS_INDICADORES_CONFIRMADA" if final_passed and signal_mode == "MULTI_INDICATOR_CONFLUENCE"
             else "RSI_KDJ_E_CONFIRMACOES_CONFIRMADOS" if final_passed
             else "ATR_FORA_DA_FAIXA_0_35_2_50" if not atr_in_range
-            else "AGUARDANDO_3_DE_4_PILARES_ALINHADOS" if pillar_count < 3
             else "ZONA_EXTREMA_BLOQUEIA_CONTINUIDADE_AGUARDANDO_REVERSAO" if extreme_context
+            else "AGUARDANDO_3_DE_4_PILARES_ALINHADOS" if pillar_count < 3
             else "AGUARDANDO_RSI_KDJ_E_CONFIRMADORES"
         ),
         "candidate_score_call": int(side_evidence["CALL"]),
@@ -380,10 +381,10 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         "rsi_kdj_divergence_call": divergence_call,
         "rsi_kdj_divergence_put": divergence_put,
         "rsi_overbought_exhaustion": rsi_overbought_exhaustion,
-        "rsi_overbought_range": [90, 100],
-        "rsi_oversold_range": [0, 10],
-        "kdj_overbought_range": [80, 100],
-        "kdj_oversold_range": [0, 20],
+        "rsi_overbought_range": [70, 100],
+        "rsi_oversold_range": [0, 30],
+        "kdj_j_overbought_level": 100,
+        "kdj_j_oversold_level": 0,
         "rsi_oversold_exhaustion": rsi_oversold_exhaustion,
         "kdj_overbought_exhaustion": kdj_overbought_exhaustion,
         "kdj_oversold_exhaustion": kdj_oversold_exhaustion,
