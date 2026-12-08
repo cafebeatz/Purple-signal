@@ -74,16 +74,29 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     kdj_turn_up = bool(j_cross_up or (j_now > j_prev and k_now > k_prev))
     kdj_turn_down = bool(j_cross_down or (j_now < j_prev and k_now < k_prev))
 
-    # Exaustão M1: RSI e K precisam estar na mesma região extrema.
-    # A mudança de direção é confirmada pela inclinação/cruzamento do KDJ.
+    # Sincronização temporal da exaustão M1:
+    # RSI e KDJ podem atingir o extremo em candles adjacentes, não necessariamente
+    # no mesmo candle. Considera-se uma janela curta de 3 candles para reconhecer
+    # que ambos participaram do mesmo fim de movimento, sem aceitar sinais antigos.
+    exhaustion_sync_window = 3
+    recent_rsi = rsi_series.iloc[max(0, i - exhaustion_sync_window + 1):i + 1]
+    recent_k = kdj_k.iloc[max(0, i - exhaustion_sync_window + 1):i + 1]
     rsi_overbought_exhaustion = bool(rsi_now >= 77.0)
     rsi_oversold_exhaustion = bool(rsi_now <= 23.0)
     kdj_overbought_exhaustion = bool(k_now >= 80.0)
     kdj_oversold_exhaustion = bool(k_now <= 20.0)
-    overbought_context = bool(rsi_overbought_exhaustion or kdj_overbought_exhaustion)
-    oversold_context = bool(rsi_oversold_exhaustion or kdj_oversold_exhaustion)
-    exhaustion_overbought = bool(rsi_overbought_exhaustion and kdj_overbought_exhaustion)
-    exhaustion_oversold = bool(rsi_oversold_exhaustion and kdj_oversold_exhaustion)
+    rsi_recent_overbought = bool(float(recent_rsi.max()) >= 77.0)
+    rsi_recent_oversold = bool(float(recent_rsi.min()) <= 23.0)
+    kdj_recent_overbought = bool(float(recent_k.max()) >= 80.0)
+    kdj_recent_oversold = bool(float(recent_k.min()) <= 20.0)
+    exhaustion_overbought = bool(rsi_recent_overbought and kdj_recent_overbought)
+    exhaustion_oversold = bool(rsi_recent_oversold and kdj_recent_oversold)
+    overbought_context = bool(
+        rsi_overbought_exhaustion or kdj_overbought_exhaustion or exhaustion_overbought
+    )
+    oversold_context = bool(
+        rsi_oversold_exhaustion or kdj_oversold_exhaustion or exhaustion_oversold
+    )
 
     # Divergência de reversão: RSI extremo, mas KDJ já virou para o lado oposto.
     # PUT: RSI > 80, K abaixo de 50 e J abaixo de K e D.
@@ -127,15 +140,23 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
 
     # Primeiro conclui todos os gatilhos RSI/KDJ. Nenhuma variável de direção
     # ou exaustão é consultada antes de ser calculada.
+    # A virada precisa acontecer em sincronia: os dois indicadores devem
+    # ter alcançado a mesma zona nos últimos 3 candles e ambos precisam apontar
+    # agora para fora dela. A faixa de saída evita exigir que continuem no extremo
+    # exato no candle da confirmação, mas também evita entradas atrasadas.
     exhaustion_call = bool(
-        exhaustion_oversold and rsi_rising and k_now > k_prev
+        exhaustion_oversold
+        and rsi_rising and rsi_now <= 35.0
+        and k_now > k_prev and k_now >= 25.0
         and kdj_turn_up and (j_cross_up or kdj_call_order)
         and candle_side == "CALL"
         and (diagnostics["buyer_strength_score"] >= 35
              or diagnostics["candle_lower_wick_ratio"] >= 0.25)
     )
     exhaustion_put = bool(
-        exhaustion_overbought and rsi_falling and k_now < k_prev
+        exhaustion_overbought
+        and rsi_falling and rsi_now >= 65.0
+        and k_now < k_prev and k_now <= 75.0
         and kdj_turn_down and (j_cross_down or kdj_put_order)
         and candle_side == "PUT"
         and (diagnostics["seller_strength_score"] >= 35
@@ -365,6 +386,13 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         "rsi_kdj_divergence_call": divergence_call,
         "rsi_kdj_divergence_put": divergence_put,
         "rsi_overbought_exhaustion": rsi_overbought_exhaustion,
+        "rsi_recent_overbought": rsi_recent_overbought,
+        "rsi_recent_oversold": rsi_recent_oversold,
+        "kdj_recent_overbought": kdj_recent_overbought,
+        "kdj_recent_oversold": kdj_recent_oversold,
+        "exhaustion_sync_window_candles": exhaustion_sync_window,
+        "exhaustion_overbought_synchronized": exhaustion_overbought,
+        "exhaustion_oversold_synchronized": exhaustion_oversold,
         "rsi_overbought_range": [77, 100],
         "rsi_oversold_range": [0, 23],
         "kdj_overbought_range": [80, 100],
