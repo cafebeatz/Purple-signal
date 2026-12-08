@@ -124,24 +124,8 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         "PUT" if market_pressure <= -0.08 else "NEUTRO"
     )
 
-    confluence_candidates = []
-    for side in ("CALL", "PUT"):
-        aligned = sum((
-            flow_side == side,
-            market_pressure_side == side,
-            candle_side == side,
-            trend_side == side,
-        ))
-        volume_expansion = bool(diagnostics.get("volume_ratio", 0.0) >= 1.15)
-        if aligned >= 3 and (not primary_direction in ("CALL", "PUT") or primary_direction != side):
-            confluence_candidates.append((aligned, side, volume_expansion))
-    if confluence_candidates and not (momentum_call or momentum_put or exhaustion_call or exhaustion_put or divergence_call or divergence_put):
-        confluence_candidates.sort(key=lambda item: (item[0], item[2]), reverse=True)
-        _, confluence_side, confluence_volume = confluence_candidates[0]
-        primary_direction = confluence_side
-        signal_mode = "MULTI_INDICATOR_CONFLUENCE"
-
-    # Reversão extrema exige os dois indicadores na faixa e ambos virando.
+    # Primeiro conclui todos os gatilhos RSI/KDJ. Nenhuma variável de direção
+    # ou exaustão é consultada antes de ser calculada.
     exhaustion_call = bool(
         exhaustion_oversold and rsi_rising and k_now > k_prev and kdj_turn_up
         and candle_side == "CALL"
@@ -166,6 +150,26 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         "RSI_KDJ_MOMENTUM" if momentum_call or momentum_put else
         "NONE"
     )
+
+    # Rota alternativa: somente entra quando RSI/KDJ ainda não definiu lado.
+    # Nunca substitui um gatilho RSI/KDJ válido por uma direção de confluência.
+    confluence_candidates = []
+    if primary_direction == "NEUTRO":
+        for side in ("CALL", "PUT"):
+            aligned = sum((
+                flow_side == side,
+                market_pressure_side == side,
+                candle_side == side,
+                trend_side == side,
+            ))
+            volume_expansion = bool(diagnostics.get("volume_ratio", 0.0) >= 1.15)
+            if aligned >= 3:
+                confluence_candidates.append((aligned, side, volume_expansion))
+        if confluence_candidates:
+            confluence_candidates.sort(key=lambda item: (item[0], item[2]), reverse=True)
+            _, confluence_side, _ = confluence_candidates[0]
+            primary_direction = confluence_side
+            signal_mode = "MULTI_INDICATOR_CONFLUENCE"
 
     # Rota alternativa de confluência: RSI/KDJ não são uma trava exclusiva.
     # Se fluxo, pressão, candle e tendência apontarem juntos, podem formar
@@ -458,8 +462,14 @@ def rsi(series: pd.Series, period: int = 14) -> pd.Series:
     avg_loss = loss.ewm(
         alpha=1 / period, adjust=False, min_periods=period
     ).mean()
+    # Trata corretamente séries monotônicas: sem perdas => RSI 100;
+    # sem ganhos => RSI 0; sem movimento => RSI neutro (50).
     rs = avg_gain / avg_loss.replace(0, np.nan)
-    return (100 - 100 / (1 + rs)).fillna(50)
+    result = 100 - 100 / (1 + rs)
+    result = result.mask((avg_loss == 0) & (avg_gain > 0), 100.0)
+    result = result.mask((avg_gain == 0) & (avg_loss > 0), 0.0)
+    result = result.mask((avg_gain == 0) & (avg_loss == 0), 50.0)
+    return result.replace([np.inf, -np.inf], np.nan).fillna(50.0).clip(0.0, 100.0)
 
 
 def kdj_custom(
