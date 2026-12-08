@@ -78,8 +78,22 @@ logger = logging.getLogger("purple_signal")
 mongo_url = os.environ.get("MONGO_URL") or os.environ.get("mongo_url")
 if not mongo_url:
     raise RuntimeError("Variável MONGO_URL não configurada (também aceita o nome legado mongo_url).")
-client = AsyncIOMotorClient(mongo_url)
-db = client[os.environ["DB_NAME"]]
+mongo_db_name = (os.environ.get("DB_NAME") or "").strip()
+if not mongo_db_name:
+    raise RuntimeError("Variável DB_NAME não configurada.")
+
+# Timeouts curtos evitam que uma indisponibilidade do MongoDB impeça o
+# Uvicorn de abrir a porta HTTP durante a inicialização do serviço.
+client = AsyncIOMotorClient(
+    mongo_url,
+    serverSelectionTimeoutMS=5000,
+    connectTimeoutMS=5000,
+    socketTimeoutMS=10000,
+    appname="PurpleSignal",
+)
+db = client[mongo_db_name]
+MONGO_READY = False
+_DB_INIT_TASK: asyncio.Task | None = None
 
 
 async def _robot_maintenance_enabled() -> bool:
@@ -5131,20 +5145,85 @@ async def clear_legacy_signals_once() -> None:
     logger.info("Migração de histórico ignorada: sinais existentes foram preservados.")
 
 
+async def _initialize_database_with_retry() -> None:
+    """Inicializa índices/admin em segundo plano, sem bloquear a porta HTTP."""
+    global MONGO_READY
+    retry_delay = 2
+
+    while True:
+        try:
+            await client.admin.command("ping")
+            logger.info("MongoDB respondeu ao ping; iniciando índices e administrador.")
+
+            index_errors = []
+            for collection, models in INDEXES.items():
+                for model in models:
+                    try:
+                        await asyncio.wait_for(
+                            db[collection].create_indexes([model]),
+                            timeout=15,
+                        )
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as exc:
+                        index_errors.append(f"{collection}/{model.document.get('name', 'index')}: {exc}")
+                        logger.exception(
+                            "Falha ao criar índice MongoDB collection=%s index=%s",
+                            collection, model.document.get("name", "index"),
+                        )
+
+            # Esta rotina é intencionalmente não destrutiva e preserva signals.
+            await clear_legacy_signals_once()
+            await seed_admin()
+            MONGO_READY = True
+            logger.info("Inicialização do MongoDB concluída; banco disponível.")
+            if index_errors:
+                logger.warning(
+                    "MongoDB disponível, mas %d índice(s) não foram criados; verifique os logs.",
+                    len(index_errors),
+                )
+            return
+
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            MONGO_READY = False
+            logger.exception(
+                "MongoDB ainda indisponível na inicialização; API HTTP continuará ativa. "
+                "Nova tentativa em %s segundos.",
+                retry_delay,
+            )
+            await asyncio.sleep(retry_delay)
+            retry_delay = min(retry_delay * 2, 30)
+
+
+@app.get("/health", include_in_schema=False)
+async def health():
+    return {
+        "status": "ok" if MONGO_READY else "degraded",
+        "mongo_ready": MONGO_READY,
+    }
+
+
 @app.on_event("startup")
 async def startup() -> None:
-    for collection, models in INDEXES.items():
-        for model in models:
-            with suppress(Exception):
-                await db[collection].create_indexes([model])
-
-    # Mantém compatibilidade com a inicialização sem apagar o histórico.
-    await clear_legacy_signals_once()
-    await seed_admin()
+    global _DB_INIT_TASK
+    logger.info("Iniciando Purple Signal; inicialização do MongoDB será executada em segundo plano.")
+    _DB_INIT_TASK = asyncio.create_task(
+        _initialize_database_with_retry(),
+        name="purple-signal-mongodb-initialization",
+    )
 
 
 @app.on_event("shutdown")
 async def shutdown() -> None:
+    global _DB_INIT_TASK
+    if _DB_INIT_TASK is not None and not _DB_INIT_TASK.done():
+        _DB_INIT_TASK.cancel()
+        with suppress(asyncio.CancelledError):
+            await _DB_INIT_TASK
+    _DB_INIT_TASK = None
+
     for task in list(_SCAN_TASKS.values()):
         task.cancel()
     _SCAN_TASKS.clear()
