@@ -217,24 +217,24 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     }
     first_stage_count = pillar_count
 
-    # Regra universal para todas as entradas: 3/4 pilares alinhados e ATR
-    # entre 0.35 e 2.50 vezes a mediana dos últimos 50 candles (inclusive).
+    # Filtros finais de entrada: somente ATR dentro da faixa configurada
+    # e ADX confirmando a direção do gatilho RSI/KDJ.
+    # Fluxo, pressão, força do candle, tendência e estrutura permanecem
+    # como dados informativos, sem bloquear a entrada.
     atr_in_range = bool(atr_median > 0 and 0.35 <= atr_ratio <= 2.50)
     first_stage_passed = bool(
         primary_direction in ("CALL", "PUT")
-        and pillar_count >= 3
         and atr_in_range
     )
 
-    # ADX e estrutura de mercado ocupam o lugar das médias móveis.
     adx_confirms = bool(adx_side == primary_direction and primary_direction in ("CALL", "PUT"))
     structure_confirms = bool(structure_side == primary_direction and primary_direction in ("CALL", "PUT"))
 
-    # ADX e estrutura são confirmações obrigatórias para liberar qualquer ordem.
+    # A entrada exige o gatilho RSI/KDJ, ATR válido e ADX na mesma direção.
+    # Estrutura e os quatro pilares não são filtros de autorização.
     final_passed = bool(
         first_stage_passed
         and adx_confirms
-        and structure_confirms
         and primary_direction in ("CALL", "PUT")
     )
     direction = primary_direction if final_passed else "NEUTRO"
@@ -272,13 +272,11 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         side_evidence[candidate_direction_for_ranking]
         if candidate_direction_for_ranking in ("CALL", "PUT") else 0
     )
-    score = min(20, 4 + first_stage_count * 2
-                + (2 if adx_confirms else 0)
-                + (2 if structure_confirms else 0)) if final_passed else candidate_points
+    score = min(20, 10 + (5 if adx_confirms else 0)
+                + (2 if atr_in_range else 0)) if final_passed else candidate_points
     confidence = (
-        min(97, 45 + first_stage_count * 7
-            + (5 if adx_confirms else 0)
-            + (5 if structure_confirms else 0))
+        min(97, 80 + (5 if adx_confirms else 0)
+            + (2 if atr_in_range else 0))
         if final_passed else
         min(79, 20 + candidate_points * 4) if candidate_direction_for_ranking in ("CALL", "PUT") else 0
     )
@@ -320,7 +318,7 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     )
 
     indicators = {
-        "strategy_version": "M1_RSI14_CROSS50_KDJ_CROSS_PRICE_PIVOT_BREAKOUT_ADX_STRUCTURE",
+        "strategy_version": "M1_RSI14_KDJ_PRICE_PIVOT_ATR_ADX_ONLY",
         "kdj_period": 9,
         "kdj_smoothing": [3, 3],
         "kdj_j_overbought_level": 100,
@@ -338,13 +336,13 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
             else "RSI_KDJ_E_CONFIRMACOES_CONFIRMADOS" if final_passed
             else "ATR_FORA_DA_FAIXA_0_35_2_50" if not atr_in_range
             else "ZONA_EXTREMA_BLOQUEIA_CONTINUIDADE_AGUARDANDO_REVERSAO" if extreme_context
-            else "AGUARDANDO_3_DE_4_PILARES_ALINHADOS" if pillar_count < 3
+            else "ADX_NAO_CONFIRMA_DIRECAO" if not adx_confirms
             else "AGUARDANDO_RSI_KDJ_E_CONFIRMADORES"
         ),
         "candidate_score_call": int(side_evidence["CALL"]),
         "candidate_score_put": int(side_evidence["PUT"]),
         "entry_confirmations": first_stage_count,
-        "entry_pillars_required": 3,
+        "entry_pillars_required": 0,
         "entry_pillars_aligned": pillar_count,
         "entry_pillar_details": pillar_confirmations,
         "atr_value": round(atr_value, 8),
@@ -359,7 +357,7 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
             "CANDLE_STRENGTH_AND_ABSORPTION",
             "TREND",
             "ADX14_DIRECTIONAL_STRENGTH",
-            "MARKET_STRUCTURE_BOS_SWINGS_SMC",
+            "MARKET_STRUCTURE_INFORMATIONAL_ONLY",
         ],
         "confirmation_details": first_stage_confirmations,
         "adx": round(adx_now, 2),
