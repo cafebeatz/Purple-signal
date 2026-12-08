@@ -384,7 +384,6 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         "candle_body_ratio": diagnostics["candle_body_ratio"],
         "candle_upper_wick_ratio": diagnostics["candle_upper_wick_ratio"],
         "candle_lower_wick_ratio": diagnostics["candle_lower_wick_ratio"],
-        "ema_confirmation": ema_confirms,
         "market_structure_direction": structure["direction"],
         "market_structure": structure["structure"],
         "market_structure_confirmation": structure_confirms,
