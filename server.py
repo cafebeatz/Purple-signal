@@ -75,7 +75,9 @@ logging.basicConfig(
 )
 logger = logging.getLogger("purple_signal")
 
-mongo_url = os.environ["MONGO_URL"]
+mongo_url = os.environ.get("MONGO_URL") or os.environ.get("mongo_url")
+if not mongo_url:
+    raise RuntimeError("Variável MONGO_URL não configurada (também aceita o nome legado mongo_url).")
 client = AsyncIOMotorClient(mongo_url)
 db = client[os.environ["DB_NAME"]]
 
@@ -85,7 +87,9 @@ async def _robot_maintenance_enabled() -> bool:
     return bool((setting or {}).get("maintenance", False))
 
 
-JWT_SECRET = os.environ["JWT_SECRET"]
+JWT_SECRET = os.environ.get("JWT_SECRET") or os.environ.get("Jtw_secrets")
+if not JWT_SECRET:
+    raise RuntimeError("Variável JWT_SECRET não configurada (também aceita o nome legado Jtw_secrets).")
 JWT_ALG = "HS256"
 ACCESS_MIN = 60 * 24
 
@@ -5102,8 +5106,8 @@ INDEXES: dict[str, list[IndexModel]] = {
 
 
 async def seed_admin() -> None:
-    email = os.environ.get("ADMIN_EMAIL", "admin@sinais.com").lower()
-    password = os.environ.get("ADMIN_PASSWORD", "admin123")
+    email = (os.environ.get("ADMIN_EMAIL") or os.environ.get("AdminEmail") or "admin@sinais.com").lower()
+    password = os.environ.get("ADMIN_PASSWORD") or os.environ.get("AdminPassoWord") or "admin123"
 
     existing = await db.users.find_one({"email": email})
     if existing:
