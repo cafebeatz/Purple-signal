@@ -1,6 +1,7 @@
 """Purple Signal — estratégia consolidada M1.
 
-RSI 14 + KDJ 21: continuidade alinhada acima/abaixo de 50; reversão somente com ambos em extremos 0-10 ou 90-100 e virada confirmada. """
+RSI 14 + KDJ 21 identificam continuidade e reversões por exaustão; preço,
+fluxo, pressão e força dos candles confirmam a movimentação. """
 from __future__ import annotations
 
 from typing import Literal
@@ -340,12 +341,12 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         "candidate_score_put": int(side_evidence["PUT"]),
         "entry_confirmations": first_stage_count,
         "confirmation_order": [
-            "RSI_KDJ_PRIMARY_OR_MULTI_INDICATOR_CONFLUENCE",
-            "ESTIMATED_FLOW_AND_PRESSURE",
-            "CANDLE_STRENGTH_AND_ABSORPTION",
-            "TREND",
-            "EMA_9_20_100",
-            "MARKET_STRUCTURE",
+            "M1_MARKET_AND_PRICE_DATA_COLLECTION",
+            "RSI_KDJ_CONTINUITY_EXHAUSTION_AND_DIRECTION_CHANGE",
+            "PRICE_ACTION_AND_CANDLE_REVERSAL_CONFIRMATION",
+            "FLOW_PRESSURE_STRENGTH_AND_ABSORPTION_CONFIRMATION",
+            "TREND_EMA_AND_MARKET_STRUCTURE_CONTEXT",
+            "VOLATILITY_CHECK_AND_FINAL_ENTRY_VALIDATION",
         ],
         "confirmation_details": first_stage_confirmations,
         "ema9": round(e9, 8), "ema20": round(e20, 8), "ema100": round(e100, 8),
@@ -375,6 +376,11 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         "extreme_context": extreme_context,
         "extreme_context_blocks_trend_following": extreme_context,
         "extreme_reversal_waiting": bool(extreme_context and not (exhaustion_call or exhaustion_put or divergence_call or divergence_put)),
+        "countertrend_reversal_confirmed": bool(
+            final_passed
+            and signal_mode in ("EXHAUSTION_REVERSAL", "RSI_KDJ_OPPOSITE_TURN_REVERSAL")
+            and trend_side != primary_direction
+        ),
         "overbought_context": overbought_context,
         "oversold_context": oversold_context,
         "kdj_turn_up": kdj_turn_up,
