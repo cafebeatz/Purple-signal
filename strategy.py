@@ -73,12 +73,12 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     kdj_turn_up = bool(j_cross_up or (j_now > j_prev and k_now > k_prev))
     kdj_turn_down = bool(j_cross_down or (j_now < j_prev and k_now < k_prev))
 
-    # Extremos sincronizados: RSI e KDJ precisam estar juntos na mesma zona.
-    # KDJ usa a linha K (0-100); J permanece como confirmação de virada.
-    rsi_overbought_exhaustion = bool(90.0 <= rsi_now <= 100.0)
-    rsi_oversold_exhaustion = bool(0.0 <= rsi_now <= 10.0)
-    kdj_overbought_exhaustion = bool(90.0 <= k_now <= 100.0)
-    kdj_oversold_exhaustion = bool(0.0 <= k_now <= 10.0)
+    # Exaustão M1: RSI e K precisam estar na mesma região extrema.
+    # A mudança de direção é confirmada pela inclinação/cruzamento do KDJ.
+    rsi_overbought_exhaustion = bool(rsi_now >= 77.0)
+    rsi_oversold_exhaustion = bool(rsi_now <= 23.0)
+    kdj_overbought_exhaustion = bool(k_now >= 80.0)
+    kdj_oversold_exhaustion = bool(k_now <= 20.0)
     overbought_context = bool(rsi_overbought_exhaustion or kdj_overbought_exhaustion)
     oversold_context = bool(rsi_oversold_exhaustion or kdj_oversold_exhaustion)
     exhaustion_overbought = bool(rsi_overbought_exhaustion and kdj_overbought_exhaustion)
@@ -127,13 +127,15 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     # Primeiro conclui todos os gatilhos RSI/KDJ. Nenhuma variável de direção
     # ou exaustão é consultada antes de ser calculada.
     exhaustion_call = bool(
-        exhaustion_oversold and rsi_rising and k_now > k_prev and kdj_turn_up
+        exhaustion_oversold and rsi_rising and k_now > k_prev
+        and kdj_turn_up and (j_cross_up or kdj_call_order)
         and candle_side == "CALL"
         and (diagnostics["buyer_strength_score"] >= 35
              or diagnostics["candle_lower_wick_ratio"] >= 0.25)
     )
     exhaustion_put = bool(
-        exhaustion_overbought and rsi_falling and k_now < k_prev and kdj_turn_down
+        exhaustion_overbought and rsi_falling and k_now < k_prev
+        and kdj_turn_down and (j_cross_down or kdj_put_order)
         and candle_side == "PUT"
         and (diagnostics["seller_strength_score"] >= 35
              or diagnostics["candle_upper_wick_ratio"] >= 0.25)
@@ -154,7 +156,7 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     # Rota alternativa: somente entra quando RSI/KDJ ainda não definiu lado.
     # Nunca substitui um gatilho RSI/KDJ válido por uma direção de confluência.
     confluence_candidates = []
-    if primary_direction == "NEUTRO":
+    if primary_direction == "NEUTRO" and not extreme_context:
         for side in ("CALL", "PUT"):
             aligned = sum((
                 flow_side == side,
@@ -205,9 +207,16 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
             and not volatility_too_low and not volatility_spike
         )
     elif signal_mode in ("EXHAUSTION_REVERSAL", "RSI_KDJ_OPPOSITE_TURN_REVERSAL"):
+        # Reversão contra a tendência é permitida: a tendência anterior é
+        # contexto, não veto. Exige candle de reversão e evidência adicional
+        # do fluxo, pressão, absorção ou estrutura já virando.
+        reversal_support = bool(
+            flow_confirms or pressure_confirms or absorption_confirms
+            or structure["direction"] == primary_direction
+            or advanced["smc_confluence"] == primary_direction
+        )
         first_stage_passed = bool(
-            candle_confirms and first_stage_count >= 2
-            and atr_high_volatility
+            candle_confirms and reversal_support
             and not volatility_too_low and not volatility_spike
         )
     else:
@@ -312,7 +321,7 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     pullback_put = bool(ema_side == "PUT" and abs(float(df.tail(5).high.max()) - e20) <= max(atr_value * 0.45, abs(price) * 0.00005) and bearish_candle)
 
     indicators = {
-        "strategy_version": "M1_RSI_KDJ_50_EXTREME_AND_OPPOSITE_TURN_ATR_HIGH_1_20_NO_ADX",
+        "strategy_version": "M1_RSI_KDJ_CONTINUITY_AND_COUNTERTREND_EXHAUSTION_REVERSAL_NO_ADX",
         "analysis_timeframe": "M1",
         "signal_mode": signal_mode if final_passed else "NONE",
         "candidate_direction": candidate_direction_for_ranking,
@@ -355,10 +364,10 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         "rsi_kdj_divergence_call": divergence_call,
         "rsi_kdj_divergence_put": divergence_put,
         "rsi_overbought_exhaustion": rsi_overbought_exhaustion,
-        "rsi_overbought_range": [90, 100],
-        "rsi_oversold_range": [0, 10],
-        "kdj_overbought_range": [90, 100],
-        "kdj_oversold_range": [0, 10],
+        "rsi_overbought_range": [77, 100],
+        "rsi_oversold_range": [0, 23],
+        "kdj_overbought_range": [80, 100],
+        "kdj_oversold_range": [0, 20],
         "rsi_oversold_exhaustion": rsi_oversold_exhaustion,
         "kdj_overbought_exhaustion": kdj_overbought_exhaustion,
         "kdj_oversold_exhaustion": kdj_oversold_exhaustion,
