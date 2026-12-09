@@ -580,17 +580,22 @@ def worker_main(conn, broker: str, email: str, password: str, account_type: str)
                             "win", "result", "outcome", "status", "profit_status"
                         ) if m.get(key) not in (None, "")
                     ), None)
-                    outcome_text = str(raw_outcome).strip().lower()
-                    outcome_aliases = {
-                        "win": "WIN", "won": "WIN", "winner": "WIN",
-                        "success": "WIN", "profitable": "WIN", "1": "WIN",
-                        "loose": "LOSS", "loss": "LOSS", "lost": "LOSS",
-                        "lose": "LOSS", "defeat": "LOSS", "-1": "LOSS",
-                        "equal": "EMPATE", "draw": "EMPATE", "tie": "EMPATE",
-                        "refund": "EMPATE", "refunded": "EMPATE",
-                        "empate": "EMPATE", "0": "EMPATE",
-                    }
-                    normalized_outcome = outcome_aliases.get(outcome_text)
+                    # Algumas versões da API enviam win como booleano,
+                    # outras enviam texto ("win"/"loose") ou número.
+                    if isinstance(raw_outcome, bool):
+                        normalized_outcome = "WIN" if raw_outcome else "LOSS"
+                    else:
+                        outcome_text = str(raw_outcome).strip().lower()
+                        outcome_aliases = {
+                            "win": "WIN", "won": "WIN", "winner": "WIN",
+                            "success": "WIN", "profitable": "WIN", "true": "WIN", "1": "WIN",
+                            "loose": "LOSS", "loss": "LOSS", "lost": "LOSS",
+                            "lose": "LOSS", "defeat": "LOSS", "false": "LOSS", "-1": "LOSS",
+                            "equal": "EMPATE", "draw": "EMPATE", "tie": "EMPATE",
+                            "refund": "EMPATE", "refunded": "EMPATE",
+                            "empate": "EMPATE", "0": "EMPATE",
+                        }
+                        normalized_outcome = outcome_aliases.get(outcome_text)
                     if normalized_outcome is None:
                         logger.warning(
                             "Liquidação ainda não reconhecida order_id=%s broker=%s outcome=%r campos=%s",
