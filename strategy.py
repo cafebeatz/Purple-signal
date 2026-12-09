@@ -235,10 +235,8 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         "final_entry_confirmation": "APPROVED" if final_passed else "WAIT",
         "final_entry_confirmation_passed": final_passed,
         "final_entry_confirmation_reason": (
-            "EXAUSTAO_CRUZAMENTO_KD_COM_FLUXO_E_CANDLE" if final_passed and signal_mode == "EXHAUSTION_KD_CROSS"
-            else "AGUARDANDO_CRUZAMENTO_KD_FLUXO_E_CANDLE" if not final_passed
-            else "ZONA_EXTREMA_BLOQUEIA_CONTINUIDADE_AGUARDANDO_REVERSAO" if extreme_context
-            else "AGUARDANDO_RSI_KDJ_E_CONFIRMADORES"
+            "KDJ_DIRECAO_RSI_EXAUSTAO_COM_FLUXO_E_CANDLE" if final_passed
+            else "AGUARDANDO_DIRECAO_KDJ_E_GATILHO_RSI_COM_FLUXO_E_CANDLE"
         ),
         "candidate_score_call": int(side_evidence["CALL"]),
         "candidate_score_put": int(side_evidence["PUT"]),
