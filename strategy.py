@@ -259,13 +259,6 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     ema_side = "CALL" if ema_call else "PUT" if ema_put else "NEUTRO"
     ema_confirms = bool(ema_side == primary_direction and primary_direction in ("CALL", "PUT"))
 
-    structure = _market_structure_analysis(df, atr_value)
-    advanced = _advanced_structure_v5(df, atr_value)
-    structure_confirms = bool(
-        structure["direction"] == primary_direction
-        or advanced["smc_confluence"] == primary_direction
-    ) and primary_direction in ("CALL", "PUT")
-
     # Médias e estrutura refinam a qualidade, mas não substituem nem anulam
     # o sinal principal já confirmado por RSI/KDJ + bloco de confirmações.
     final_passed = bool(first_stage_passed and primary_direction in ("CALL", "PUT"))
@@ -342,6 +335,14 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     pullback_call = bool(ema_side == "CALL" and abs(float(df.tail(5).low.min()) - e20) <= max(atr_value * 0.45, abs(price) * 0.00005) and bullish_candle)
     pullback_put = bool(ema_side == "PUT" and abs(float(df.tail(5).high.max()) - e20) <= max(atr_value * 0.45, abs(price) * 0.00005) and bearish_candle)
 
+    # Estrutura de mercado é avaliada por último, depois do pullback e Fibonacci.
+    structure = _market_structure_analysis(df, atr_value)
+    advanced = _advanced_structure_v5(df, atr_value)
+    structure_confirms = bool(
+        structure["direction"] == primary_direction
+        or advanced["smc_confluence"] == primary_direction
+    ) and primary_direction in ("CALL", "PUT")
+
     indicators = {
         "strategy_version": "M1_RSI_KDJ_CONTINUITY_AND_COUNTERTREND_EXHAUSTION_REVERSAL_NO_ADX",
         "analysis_timeframe": "M1",
@@ -366,7 +367,9 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
             "RSI_KDJ_CONTINUITY_EXHAUSTION_AND_DIRECTION_CHANGE",
             "PRICE_ACTION_AND_CANDLE_REVERSAL_CONFIRMATION",
             "FLOW_PRESSURE_STRENGTH_AND_ABSORPTION_CONFIRMATION",
-            "TREND_EMA_AND_MARKET_STRUCTURE_CONTEXT",
+            "TREND_AND_EMA_CONTEXT",
+            "FIBONACCI_LEVELS_AND_PULLBACK_VALIDATION",
+            "MARKET_STRUCTURE_AND_SMC_FINAL_CONTEXT",
             "VOLATILITY_CHECK_AND_FINAL_ENTRY_VALIDATION",
         ],
         "confirmation_details": first_stage_confirmations,
