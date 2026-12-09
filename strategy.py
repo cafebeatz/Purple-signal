@@ -259,9 +259,6 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     ema_side = "CALL" if ema_call else "PUT" if ema_put else "NEUTRO"
     ema_confirms = bool(ema_side == primary_direction and primary_direction in ("CALL", "PUT"))
 
-    # Estrutura de mercado é avaliada por último, depois do pullback e Fibonacci.
-    # Médias e estrutura refinam a qualidade, mas não substituem nem anulam
-    # o sinal principal já confirmado por RSI/KDJ + bloco de confirmações.
     final_passed = bool(first_stage_passed and primary_direction in ("CALL", "PUT"))
     direction = primary_direction if final_passed else "NEUTRO"
 
