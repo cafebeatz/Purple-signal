@@ -1,7 +1,7 @@
 """Purple Signal — estratégia consolidada M1.
 
-RSI 14 + KDJ 21 identificam continuidade e reversões por exaustão; candles,
-tendência e estrutura de mercado confirmam a movimentação. """
+RSI 14 + KDJ 21 identificam continuidade e reversões por exaustão; fluxo,
+candles, tendência e estrutura de mercado confirmam a movimentação. """
 from __future__ import annotations
 
 from typing import Literal
@@ -16,8 +16,8 @@ Direction = Literal["CALL", "PUT", "NEUTRO"]
 
 
 def _analyze_filters_primary(candles: list[dict]) -> dict:
-    """Motor M1: RSI + KDJ definem o sinal; candle, absorção, tendência
-    e estrutura de mercado confirmam; médias vêm depois.
+    """Motor M1: RSI + KDJ definem o sinal; fluxo, candle, absorção,
+    tendência e estrutura de mercado confirmam; médias são apenas contexto.
     ADX e MACD não participam desta estratégia.
     """
     if not isinstance(candles, (list, tuple)) or len(candles) < 100:
@@ -122,9 +122,17 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         and rsi_falling and k_now < k_prev
     )
 
-    # Confirmações por candle, tendência e estrutura; sem fluxo estimado.
+    # Fluxo estimado pelas velas, força do candle, tendência e estrutura.
+    flow_data = _flow_components(df)
     diagnostics = _flow_diagnostics(df, atr_value)
     trend_data = _trend_component(close, atr_value)
+    flow_side = flow_data["direction"]
+    flow_pressure = float(flow_data["pressure"])
+    market_pressure = float(flow_data["market_flow"])
+    market_pressure_side = (
+        "CALL" if market_pressure >= 0.08 else
+        "PUT" if market_pressure <= -0.08 else "NEUTRO"
+    )
     trend_side = trend_data["direction"]
     candle_side = diagnostics["candle_strength_direction"]
     absorption = bool(diagnostics["absorption_detected"])
@@ -174,12 +182,14 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     if primary_direction == "NEUTRO" and not extreme_context:
         for side in ("CALL", "PUT"):
             aligned = sum((
+                flow_side == side,
+                market_pressure_side == side,
                 candle_side == side,
                 trend_side == side,
                 structure_side == side,
             ))
             volume_expansion = bool(diagnostics.get("volume_ratio", 0.0) >= 1.15)
-            if aligned >= 2:
+            if aligned >= 3:
                 confluence_candidates.append((aligned, side, volume_expansion))
         if confluence_candidates:
             confluence_candidates.sort(key=lambda item: (item[0], item[2]), reverse=True)
@@ -187,7 +197,9 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
             primary_direction = confluence_side
             signal_mode = "MULTI_INDICATOR_CONFLUENCE"
 
-    # RSI/KDJ mantém o gatilho; candle, tendência e estrutura confirmam.
+    # RSI/KDJ define a direção; fluxo e demais leituras confirmam a entrada.
+    flow_confirms = flow_side == primary_direction and primary_direction in ("CALL", "PUT")
+    pressure_confirms = market_pressure_side == primary_direction and primary_direction in ("CALL", "PUT")
     candle_confirms = candle_side == primary_direction and primary_direction in ("CALL", "PUT")
     absorption_confirms = bool(
         absorption and candle_side == primary_direction
@@ -197,6 +209,8 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     structure_confirms = structure_side == primary_direction and primary_direction in ("CALL", "PUT")
     volume_expansion = bool(diagnostics.get("volume_ratio", 0.0) >= 1.15)
     first_stage_confirmations = {
+        "estimated_flow": flow_confirms,
+        "estimated_market_pressure": pressure_confirms,
         "candle_strength": candle_confirms,
         "absorption": absorption_confirms,
         "trend": trend_confirms,
@@ -208,9 +222,10 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     # Reversão exige evidência do candle e ao menos mais uma confirmação.
     if signal_mode == "MULTI_INDICATOR_CONFLUENCE":
         directional_confirmations = sum((
-            candle_confirms, trend_confirms, structure_confirms
+            flow_confirms, pressure_confirms, candle_confirms,
+            trend_confirms, structure_confirms
         ))
-        # Exige duas confirmações direcionais entre candle, tendência e estrutura.
+        # Exige três confirmações direcionais; médias móveis não entram no gatilho.
         first_stage_passed = bool(
             directional_confirmations >= 2
             and not volatility_too_low and not volatility_spike
@@ -219,7 +234,7 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         # Reversão contra a tendência é permitida: exige candle de reversão
         # e evidência adicional de absorção, estrutura ou força do candle.
         reversal_support = bool(
-            absorption_confirms or structure_confirms
+            flow_confirms or pressure_confirms or absorption_confirms or structure_confirms
             or (primary_direction == "CALL" and diagnostics["buyer_strength_score"] >= 50)
             or (primary_direction == "PUT" and diagnostics["seller_strength_score"] >= 50)
         )
@@ -254,10 +269,11 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     side_evidence = {}
     for side in ("CALL", "PUT"):
         confirmations_for_side = sum((
+            flow_side == side,
+            market_pressure_side == side,
             candle_side == side,
             trend_side == side,
             structure_side == side,
-            bool(ema_side == side),
         ))
         indicator_alignment = sum((
             bool(side == "CALL" and rsi_now > 50 and k_now > 50),
@@ -281,12 +297,10 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     )
     score = min(20, 4 + first_stage_count * 2
                 + (2 if structure_confirms else 0)
-                + (2 if ema_confirms else 0)
                 ) if final_passed else candidate_points
     confidence = (
         min(97, 45 + first_stage_count * 7
             + (5 if structure_confirms else 0)
-            + (5 if ema_confirms else 0)
             )
         if final_passed else
         min(79, 20 + candidate_points * 4) if candidate_direction_for_ranking in ("CALL", "PUT") else 0
@@ -320,7 +334,7 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     pullback_put = bool(ema_side == "PUT" and abs(float(df.tail(5).high.max()) - e20) <= max(atr_value * 0.45, abs(price) * 0.00005) and bearish_candle)
 
     indicators = {
-        "strategy_version": "M1_RSI_KDJ_MARKET_STRUCTURE_WITHOUT_FLOW_NO_ADX",
+        "strategy_version": "M1_RSI_KDJ_FLOW_MARKET_STRUCTURE_NO_EMA_TRIGGER_NO_ADX",
         "analysis_timeframe": "M1",
         "signal_mode": signal_mode if final_passed else "NONE",
         "candidate_direction": candidate_direction_for_ranking,
@@ -341,14 +355,16 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         "confirmation_order": [
             "M1_MARKET_AND_PRICE_DATA_COLLECTION",
             "RSI_KDJ_CONTINUITY_EXHAUSTION_AND_DIRECTION_CHANGE",
+            "FLOW_AND_MARKET_PRESSURE_CONFIRMATION",
             "PRICE_ACTION_AND_CANDLE_REVERSAL_CONFIRMATION",
             "MARKET_STRUCTURE_CONFIRMATION",
-            "TREND_EMA_CONTEXT",
+            "TREND_CONTEXT_ONLY",
             "VOLATILITY_CHECK_AND_FINAL_ENTRY_VALIDATION",
         ],
         "confirmation_details": first_stage_confirmations,
         "ema9": round(e9, 8), "ema20": round(e20, 8), "ema100": round(e100, 8),
         "ema_direction": ema_side, "ema_confirmation": ema_confirms,
+        "ema_role": "CONTEXTO_E_PULLBACK_NAO_GATILHO_PRINCIPAL",
         "trend_direction": trend_side, "trend_strength": trend_data["strength"],
         "market_structure_direction": structure_side,
         "market_structure": structure_data["structure"],
@@ -360,6 +376,12 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         "market_structure_last_swing_high": structure_data["last_swing_high"],
         "market_structure_last_swing_low": structure_data["last_swing_low"],
         "market_structure_confirmation": structure_confirms,
+        "flow_direction": flow_side,
+        "flow_pressure": round(flow_pressure, 3),
+        "flow_strength": flow_data["strength"],
+        "flow_source": "ESTIMADO_PELAS_VELAS_OHLCV",
+        "market_pressure": round(market_pressure, 3),
+        "market_pressure_direction": market_pressure_side,
         "rsi": round(rsi_now, 2), "rsi_previous": round(rsi_prev, 2),
         "rsi_direction": "UP" if rsi_rising else "DOWN" if rsi_falling else "FLAT",
         "kdj_k": round(k_now, 2), "kdj_d": round(d_now, 2), "kdj_j": round(j_now, 2),
@@ -421,11 +443,13 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         "candidate_stage": "IDENTIFICADO" if final_passed else "EM_FORMACAO" if candidate_direction_for_ranking != "NEUTRO" else "SEM_RSI_KDJ",
         "score_weights": {
             "rsi_kdj_primary": 4,
+            "estimated_flow": 2,
+            "estimated_market_pressure": 2,
             "candle_strength": 2,
             "absorption": 1,
             "trend": 2,
             "market_structure": 2,
-            "ema_confirmation": 1,
+
         },
         **diagnostics,
     }
