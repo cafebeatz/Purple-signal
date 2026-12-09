@@ -63,6 +63,12 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     d_now, j_now = float(kdj_d.iloc[i]), float(kdj_j.iloc[i])
     d_prev, j_prev = float(kdj_d.iloc[ip]), float(kdj_j.iloc[ip])
     rsi_rising, rsi_falling = rsi_now > rsi_prev, rsi_now < rsi_prev
+    rsi_overbought_exhaustion = bool(rsi_now >= 77.0)
+    rsi_oversold_exhaustion = bool(rsi_now <= 23.0)
+    kdj_overbought_exhaustion = bool(k_now >= 80.0)
+    kdj_oversold_exhaustion = bool(k_now <= 20.0)
+    kdj_call_order = bool(j_now > k_now > d_now)
+    kdj_put_order = bool(d_now > k_now > j_now)
 
     exhaustion_sync_window = 3
     recent_rsi = rsi_series.iloc[max(0, i - exhaustion_sync_window + 1):i + 1]
@@ -227,10 +233,8 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         "final_entry_confirmation": "APPROVED" if final_passed else "WAIT",
         "final_entry_confirmation_passed": final_passed,
         "final_entry_confirmation_reason": (
-            "REVERSAO_RSI_KDJ_OPPOSTOS_CONFIRMADA" if final_passed and signal_mode == "RSI_KDJ_OPPOSITE_TURN_REVERSAL"
-            else "REVERSAO_DE_EXAUSTAO_CONFIRMADA" if final_passed and signal_mode == "EXHAUSTION_REVERSAL"
-            else "CONFLUENCIA_MULTIPLOS_INDICADORES_CONFIRMADA" if final_passed and signal_mode == "MULTI_INDICATOR_CONFLUENCE"
-            else "RSI_KDJ_E_CONFIRMACOES_CONFIRMADOS" if final_passed
+            "EXAUSTAO_CRUZAMENTO_KD_COM_FLUXO_E_CANDLE" if final_passed and signal_mode == "EXHAUSTION_KD_CROSS"
+            else "AGUARDANDO_CRUZAMENTO_KD_FLUXO_E_CANDLE" if not final_passed
             else "ZONA_EXTREMA_BLOQUEIA_CONTINUIDADE_AGUARDANDO_REVERSAO" if extreme_context
             else "AGUARDANDO_RSI_KDJ_E_CONFIRMADORES"
         ),
@@ -294,12 +298,8 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         "exhaustion_zone": "SOBRECOMPRA" if overbought_context else "SOBREVENDA" if oversold_context else "NORMAL",
         "extreme_context": extreme_context,
         "extreme_context_blocks_trend_following": extreme_context,
-        "extreme_reversal_waiting": bool(extreme_context and not (exhaustion_call or exhaustion_put or divergence_call or divergence_put)),
-        "countertrend_reversal_confirmed": bool(
-            final_passed
-            and signal_mode in ("EXHAUSTION_REVERSAL", "RSI_KDJ_OPPOSITE_TURN_REVERSAL")
-            and trend_side != primary_direction
-        ),
+        "extreme_reversal_waiting": bool(extreme_context and not (exhaustion_call or exhaustion_put)),
+        "countertrend_reversal_confirmed": bool(final_passed),
         "overbought_context": overbought_context,
         "oversold_context": oversold_context,
         "kdj_turn_up": kdj_turn_up,
