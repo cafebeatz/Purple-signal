@@ -5,9 +5,6 @@ Modo simulado: mercado sintético persistente por ativo/timeframe.
 """
 from __future__ import annotations
 import asyncio
-import contextlib
-import heapq
-import itertools
 import logging
 import multiprocessing as mp
 import random
@@ -24,52 +21,6 @@ class OrderSubmissionUnknown(TimeoutError):
     """Timeout após envio: a corretora pode ter aceitado a ordem sem resposta."""
 
 
-class PriorityLock:
-    """Exclusão mútua com prioridade: BUY > consultas auxiliares > candles.
-
-    Uma operação já enviada ao worker nunca é interrompida. A prioridade vale
-    para a próxima operação do Pipe, evitando corromper a sequência request/response.
-    """
-    def __init__(self) -> None:
-        self._condition = asyncio.Condition()
-        self._waiters: list[tuple[int, int, asyncio.Future]] = []
-        self._sequence = itertools.count()
-        self._locked = False
-
-    @contextlib.asynccontextmanager
-    async def hold(self, priority: int = 10):
-        loop = asyncio.get_running_loop()
-        waiter = loop.create_future()
-        ticket = (int(priority), next(self._sequence), waiter)
-        queued_at = time.monotonic()
-        async with self._condition:
-            heapq.heappush(self._waiters, ticket)
-            try:
-                while True:
-                    while self._waiters and self._waiters[0][2].done():
-                        heapq.heappop(self._waiters)
-                    if not self._locked and self._waiters and self._waiters[0][2] is waiter:
-                        heapq.heappop(self._waiters)
-                        self._locked = True
-                        break
-                    await self._condition.wait()
-            except BaseException:
-                waiter.cancel()
-                self._condition.notify_all()
-                raise
-        try:
-            waited = time.monotonic() - queued_at
-            if waited >= 0.10:
-                logger.warning("Fila prioritária da corretora: prioridade=%d espera=%.3fs", priority, waited)
-            yield
-        finally:
-            async with self._condition:
-                self._locked = False
-                self._condition.notify_all()
-
-
-
-
 _CTX = mp.get_context("spawn")
 DEFAULT_ASSETS = [
     "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD",
@@ -78,7 +29,7 @@ DEFAULT_ASSETS = [
 ]
 # Mantido como constante legada para compatibilidade; a descoberta não limita a lista.
 MAX_REAL_ASSETS = None
-TIMEFRAME_SECONDS = {"M1": 60}  # Estratégia e candles operacionais exclusivamente M1
+TIMEFRAME_SECONDS = {"M1": 60, "M5": 300, "M15": 900}
 SIM_PAYOUT = 0.85
 @dataclass
 class BrokerSession:
@@ -95,7 +46,7 @@ class BrokerSession:
     market_assets: dict[str, list[str]] = field(default_factory=lambda: {"open": [], "otc": []})
     proc: Optional[object] = field(default=None, repr=False)
     conn: Optional[object] = field(default=None, repr=False)
-    lock: PriorityLock = field(default_factory=PriorityLock, repr=False)
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
     last_candle_diagnostics: dict = field(default_factory=dict, repr=False)
 async def _recv(conn, timeout: float):
     loop = asyncio.get_running_loop()
@@ -110,14 +61,11 @@ async def _call(
     on_partial: Optional[Callable[[dict], Awaitable[None]]] = None,
 ) -> dict:
     """Executa um comando; consome mensagens parciais até a resposta final."""
-    operation = str(cmd.get("op") or "desconhecida")
-    # BUY tem prioridade máxima; candles são trabalho de fundo; checagens e
-    # saldo ficam no meio para não impedir liquidação/monitoramento da sessão.
-    priority = 0 if operation == "buy" else 20 if operation == "candles_many" else 5
-    async with session.lock.hold(priority=priority):
+    async with session.lock:
         if session.conn is None or session.proc is None or not session.proc.is_alive():
             session.connected = False
             raise ConnectionError("Conexão com a corretora perdida; reconecte a sessão.")
+        operation = str(cmd.get("op") or "desconhecida")
         try:
             session.conn.send(cmd)
         except (EOFError, OSError, BrokenPipeError) as exc:
@@ -262,19 +210,11 @@ async def connect_broker(broker: str, email: str, password: str, account_type: s
             for asset, modes in supplied_modes.items()
             if isinstance(modes, (list, tuple))
         }
-        # Não inventa modalidade quando o catálogo não a confirmou.
-        # Um ativo só entra no scanner se Binary e/ou Turbo vier explicitamente
-        # no retorno da IQ Option; isso evita classificar tudo como Binary.
-        session.assets = [
-            asset for asset in session.assets
-            if session.asset_modes.get(asset)
-        ]
-        session.market_assets = split_assets_by_market(session.assets)
-        binary_count = sum("binary" in modes for modes in session.asset_modes.values())
-        turbo_count = sum("turbo" in modes for modes in session.asset_modes.values())
+        for asset in session.assets:
+            session.asset_modes.setdefault(asset, ["binary"])
         logger.info(
-            "Ativos confirmados de %s: total=%d, binary=%d, turbo=%d, mercado_aberto=%d, otc=%d, cripto=%d",
-            _broker_name(broker), len(session.assets), binary_count, turbo_count,
+            "Ativos confirmados de %s: total=%d, mercado_aberto=%d, otc=%d, cripto=%d",
+            _broker_name(broker), len(session.assets),
             len(session.market_assets["open"]), len(session.market_assets["otc"]),
             len(session.market_assets["crypto"])
         )
@@ -347,15 +287,15 @@ async def get_candles_many(
     count: int = 120,
     on_asset: Optional[Callable[[str, list[dict]], Awaitable[None]]] = None,
 ) -> dict:
-    """Busca candles em comandos unitários para liberar o canal entre ativos.
-
-    Um lote grande mantinha o Pipe ocupado durante toda a varredura. Ao enviar
-    um ativo por comando, o lock é liberado entre consultas e uma ordem BUY
-    aguardando o canal pode ser processada antes do próximo ativo.
-    """
-    if str(timeframe).upper() != "M1":
-        raise ValueError("Purple Signal opera exclusivamente em M1 (expiração de 1 minuto).")
-    timeframe = "M1"
+    """Busca candles e, opcionalmente, entrega cada ativo assim que chega."""
+    if session.simulated:
+        result = {}
+        for asset in assets:
+            candles = _simulate_candles(asset, timeframe, count)
+            result[asset] = candles
+            if on_asset is not None:
+                await on_asset(asset, candles)
+        return result
 
     result: dict[str, list[dict]] = {}
     diagnostics = {
@@ -364,87 +304,63 @@ async def get_candles_many(
     }
     started = time.monotonic()
 
-    for asset in assets:
-        if session.simulated:
-            candles = _simulate_candles(asset, timeframe, count)
+    async def receive_partial(message: dict) -> None:
+        asset = str(message.get("asset") or "")
+        candles = message.get("candles") or []
+        status = str(message.get("candle_status") or ("ok" if candles else "empty"))
+        if status not in {"ok", "empty", "error", "not_active"}:
+            status = "error"
+        if asset:
             result[asset] = candles
-            diagnostics["ok"] += 1
-            if on_asset is not None:
-                await on_asset(asset, candles)
-            continue
-
-        async def receive_partial(message: dict) -> None:
-            returned_asset = str(message.get("asset") or asset)
-            candles = message.get("candles") or []
-            status = str(message.get("candle_status") or ("ok" if candles else "empty"))
-            if status not in {"ok", "empty", "error", "not_active"}:
-                status = "error"
-            result[returned_asset] = candles
             diagnostics[status] += 1
             if status != "ok":
                 detail = {
-                    "asset": returned_asset, "status": status,
+                    "asset": asset, "status": status,
                     "count": int(message.get("candle_count") or len(candles)),
                     "error": str(message.get("candle_error") or "")[:400],
                 }
                 diagnostics["details"].append(detail)
                 logger.warning(
                     "Diagnóstico de candles broker=%s ativo=%s status=%s quantidade=%d motivo=%s",
-                    session.broker, returned_asset, status, detail["count"], detail["error"] or "-"
+                    session.broker, asset, status, detail["count"], detail["error"] or "-"
                 )
             else:
                 logger.debug(
                     "Candles recebidos broker=%s ativo=%s quantidade=%d",
-                    session.broker, returned_asset, len(candles)
+                    session.broker, asset, len(candles)
                 )
             if on_asset is not None:
-                await on_asset(returned_asset, candles)
+                await on_asset(asset, candles)
 
-        response = await _call(
-            session,
-            {"op": "candles_many", "assets": [asset],
-             "tf": TIMEFRAME_SECONDS[timeframe], "count": count},
-            timeout=30.0,
-            on_partial=receive_partial,
-        )
-        # Cede o loop ao servidor entre ativos. Isso permite que uma ordem
-        # recém-aprovada entre na fila do lock antes da próxima consulta de candle.
-        # O lock asyncio preserva a ordem de espera: a varredura não deve
-        # reconquistar o canal repetidamente antes de uma ordem já enfileirada.
-        await asyncio.sleep(0)
-        if not response.get("ok"):
-            reason = str(response.get("error") or "Falha ao consultar candles.")
-            diagnostics["error"] += 1
-            diagnostics["details"].append({
-                "asset": asset, "status": "error", "count": 0, "error": reason[:400],
-            })
-            logger.warning(
-                "Consulta unitária de candles falhou broker=%s ativo=%s motivo=%s",
-                session.broker, asset, reason[:300],
-            )
-            continue
-
-        # Compatibilidade com workers que retornam dados somente na resposta final.
-        for returned_asset, candles in (response.get("data") or {}).items():
-            if returned_asset not in result:
-                result[returned_asset] = candles or []
+    res = await _call(
+        session,
+        {"op": "candles_many", "assets": assets,
+         "tf": TIMEFRAME_SECONDS[timeframe], "count": count},
+        timeout=max(90.0, min(240.0, 2.0 * len(assets))),
+        on_partial=receive_partial,
+    )
+    if res.get("ok"):
+        # Compatibilidade com worker antigo ou resposta sem mensagens parciais.
+        final_data = res.get("data", {}) or {}
+        for asset, candles in final_data.items():
+            if asset not in result:
+                result[asset] = candles
                 diagnostics["ok" if candles else "empty"] += 1
                 if on_asset is not None:
-                    await on_asset(returned_asset, candles or [])
-
-    diagnostics["received"] = sum(1 for asset in assets if asset in result)
+                    await on_asset(asset, candles)
+    diagnostics["received"] = sum(
+        1 for asset in assets if asset in result
+    )
     diagnostics["duration_seconds"] = round(time.monotonic() - started, 2)
     session.last_candle_diagnostics = diagnostics
     logger.info(
         "Resumo candles broker=%s tf=%s solicitados=%d recebidos=%d com_candles=%d "
-        "vazios=%d erros=%d nao_confirmados=%d duracao=%.2fs; canal liberado entre ativos",
+        "vazios=%d erros=%d nao_confirmados=%d duracao=%.2fs",
         session.broker, timeframe, diagnostics["requested"], diagnostics["received"],
         diagnostics["ok"], diagnostics["empty"], diagnostics["error"],
         diagnostics["not_active"], diagnostics["duration_seconds"]
     )
     return result
-
-
 async def refresh_market_assets(session: BrokerSession) -> dict:
     """Consulta novamente os ativos disponíveis na corretora sem reiniciar a sessão."""
     if not session.connected:
@@ -462,28 +378,13 @@ async def refresh_market_assets(session: BrokerSession) -> dict:
             for asset, modes in supplied_modes.items()
             if isinstance(modes, (list, tuple))
         }
-        # Atualização usa exatamente as modalidades devolvidas pela API.
-        # Não aplica fallback Binary em ativos sem confirmação do catálogo.
-        refreshed_assets = list(dict.fromkeys(
-            grouped["open"] + grouped["otc"] + grouped["crypto"]
-        ))
-        session.assets = [
-            asset for asset in refreshed_assets
-            if session.asset_modes.get(asset)
-        ]
-        session.market_assets = split_assets_by_market(session.assets)
-        binary_count = sum("binary" in modes for modes in session.asset_modes.values())
-        turbo_count = sum("turbo" in modes for modes in session.asset_modes.values())
-        logger.info(
-            "Mercado atualizado broker=%s total=%d binary=%d turbo=%d",
-            session.broker, len(session.assets), binary_count, turbo_count,
-        )
-        grouped = session.market_assets
-    if session.simulated:
-        session.assets = list(dict.fromkeys(
-            grouped["open"] + grouped["otc"] + grouped["crypto"]
-        ))
-        session.market_assets = grouped
+        for asset in response.get("assets") or []:
+            session.asset_modes.setdefault(str(asset), ["binary"])
+    session.market_assets = grouped
+    session.assets = list(dict.fromkeys(
+        session.market_assets["open"] + session.market_assets["otc"] +
+        session.market_assets["crypto"]
+    ))
     return {
         "total": len(session.assets),
         "open": len(session.market_assets["open"]),
@@ -528,12 +429,8 @@ async def place_trade(
         raise ValueError(f"Expiração/timeframe não suportado: {timeframe!r}.")
     if option_type == "turbo" and timeframe != "M1":
         raise ValueError("Turbo exige expiração M1 nesta integração.")
-    if (
-        option_type == "binary" and timeframe == "M1"
-        and str(session.broker).lower() == "iqoption" and not session.simulated
-    ):
-        raise ValueError("Na IQ Option, a expiração M1 deve ser enviada como Turbo; Binary exige M5 ou M15.")
-    # Polarium aceita Binary M1; o modo simulado não herda a restrição da IQ Option.
+    if option_type == "binary" and timeframe == "M1":
+        raise ValueError("A API da IQ Option roteia expiração de 1 minuto como Turbo; use M5 ou M15 para Binary.")
     if session.simulated:
         if option_type != "binary":
             raise ValueError(f"A modalidade {option_type.upper()} não está disponível no modo simulado.")
@@ -582,16 +479,11 @@ async def place_trade(
         )
     logger.info("Ordem confirmada pela corretora broker=%s ativo=%s order_id=%s", session.broker, asset, order_id)
     return str(order_id)
-async def check_trade(
-    session: BrokerSession, order_id: str, option_type: str = "binary",
-    expected_amount: float = 0.0,
-) -> dict:
+async def check_trade(session: BrokerSession, order_id: str, option_type: str = "binary") -> dict:
     if session.simulated or str(order_id).startswith("SIM-"):
         return {"ok": True, "done": False}
     res = await _call(session, {
-        "op": "check", "order_id": int(order_id),
-        "option_type": str(option_type or "binary").lower(),
-        "expected_amount": float(expected_amount or 0),
+        "op": "check", "order_id": int(order_id), "option_type": str(option_type or "binary").lower()
     }, timeout=10.0)
     return res if res.get("ok") else {"done": False}
 async def refresh_balance(session: BrokerSession) -> None:
