@@ -260,13 +260,6 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     ema_confirms = bool(ema_side == primary_direction and primary_direction in ("CALL", "PUT"))
 
     # Estrutura de mercado é avaliada por último, depois do pullback e Fibonacci.
-    structure = _market_structure_analysis(df, atr_value)
-    advanced = _advanced_structure_v5(df, atr_value)
-    structure_confirms = bool(
-        structure["direction"] == primary_direction
-        or advanced["smc_confluence"] == primary_direction
-    ) and primary_direction in ("CALL", "PUT")
-
     # Médias e estrutura refinam a qualidade, mas não substituem nem anulam
     # o sinal principal já confirmado por RSI/KDJ + bloco de confirmações.
     final_passed = bool(first_stage_passed and primary_direction in ("CALL", "PUT"))
@@ -283,7 +276,6 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
             candle_side == side,
             trend_side == side,
             bool(ema_side == side),
-            bool(structure["direction"] == side or advanced["smc_confluence"] == side),
         ))
         indicator_alignment = sum((
             bool(side == "CALL" and rsi_now > 50 and k_now > 50),
@@ -307,11 +299,11 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     )
     score = min(20, 4 + first_stage_count * 2
                 + (2 if ema_confirms else 0)
-                + (2 if structure_confirms else 0)) if final_passed else candidate_points
+                ) if final_passed else candidate_points
     confidence = (
         min(97, 45 + first_stage_count * 7
             + (5 if ema_confirms else 0)
-            + (5 if structure_confirms else 0))
+            )
         if final_passed else
         min(79, 20 + candidate_points * 4) if candidate_direction_for_ranking in ("CALL", "PUT") else 0
     )
@@ -367,7 +359,7 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
             "RSI_KDJ_CONTINUITY_EXHAUSTION_AND_DIRECTION_CHANGE",
             "PRICE_ACTION_AND_CANDLE_REVERSAL_CONFIRMATION",
             "FLOW_PRESSURE_STRENGTH_AND_ABSORPTION_CONFIRMATION",
-            "TREND_EMA_AND_MARKET_STRUCTURE_CONTEXT",
+            "TREND_EMA_CONTEXT",
             "VOLATILITY_CHECK_AND_FINAL_ENTRY_VALIDATION",
         ],
         "confirmation_details": first_stage_confirmations,
@@ -428,18 +420,6 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         "candle_body_ratio": diagnostics["candle_body_ratio"],
         "candle_upper_wick_ratio": diagnostics["candle_upper_wick_ratio"],
         "candle_lower_wick_ratio": diagnostics["candle_lower_wick_ratio"],
-        "market_structure_direction": structure["direction"],
-        "market_structure": structure["structure"],
-        "market_structure_confirmation": structure_confirms,
-        "smc_confluence": advanced["smc_confluence"],
-        "smc_score_call": advanced["smc_score_call"],
-        "smc_score_put": advanced["smc_score_put"],
-        "price_action_pattern": advanced["price_action_pattern"],
-        "price_action_direction": advanced["price_action_direction"],
-        "liquidity_sweep": advanced["liquidity_sweep"],
-        "liquidity_sweep_direction": advanced["liquidity_sweep_direction"],
-        "order_block": advanced["order_block"],
-        "fvg": advanced["fvg"],
         "fibonacci_zone": fib_zone, "fibonacci_direction": fib_direction,
         "pullback_call": pullback_call, "pullback_put": pullback_put,
         "volatility_too_low": volatility_too_low,
@@ -457,7 +437,6 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
             "absorption": 1,
             "trend": 2,
             "ema_confirmation": 1,
-            "market_structure": 1,
         },
         **diagnostics,
     }
