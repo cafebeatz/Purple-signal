@@ -1,5 +1,5 @@
-const CACHE_NAME = "purple-analyst-shell-v4";
-const APP_SHELL = ["/", "/admin", "/manifest.json", "/admin-manifest.json", "/purple-signal-icon.svg", "/purple-admin-icon.svg"];
+const CACHE_NAME = "purple-signal-shell-v1";
+const APP_SHELL = ["/"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -31,11 +31,11 @@ self.addEventListener("fetch", (event) => {
         .then((response) => {
           if (response && response.ok) {
             const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+            caches.open(CACHE_NAME).then((cache) => cache.put("/", copy));
           }
           return response;
         })
-        .catch(async () => (await caches.match(request)) || (url.pathname === "/admin" ? Response.error() : (await caches.match("/")) || Response.error()))
+        .catch(async () => (await caches.match("/")) || Response.error())
     );
   }
 });
