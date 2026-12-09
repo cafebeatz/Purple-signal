@@ -4071,7 +4071,7 @@ async def scan_state(user=Depends(get_current_user)):
         "timeframe": tf,
         "min_confidence": state["min_confidence"],
         "auto_trade": state["auto_trade"],
-        "auto_trade_password_configured": bool(os.environ.get("AUTO_TRADE_PASSWORD")),
+        "auto_trade_password_configured": bool(os.environ.get("AUTO_TRADE_PASSWORD") or os.environ.get("AUTO_TRADE_PASSOWORD")),
         "amount": state["amount"],
         "target_gain": state["target_gain"],
         "max_loss": state["max_loss"],
@@ -4120,7 +4120,7 @@ async def robot_start(
     user_id = user["id"]
     if await _robot_maintenance_enabled():
         raise HTTPException(status_code=503, detail="Robô em manutenção. Novas ativações estão temporariamente bloqueadas.")
-    configured_password = os.environ.get("AUTO_TRADE_PASSWORD", "")
+    configured_password = os.environ.get("AUTO_TRADE_PASSWORD") or os.environ.get("AUTO_TRADE_PASSOWORD", "")
     if not configured_password:
         raise HTTPException(status_code=503, detail="Senha geral do modo automático não foi configurada no servidor.")
     if not hmac.compare_digest(payload.password, configured_password):
