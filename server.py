@@ -5063,20 +5063,13 @@ async def serve_pwa_icon():
 
 @app.get("/", include_in_schema=False)
 async def serve_frontend():
-    candidates = (
-        ROOT_DIR / "template" / "index.html",
-        ROOT_DIR / "templates" / "index.html",
-        ROOT_DIR / "index.html",
-        ROOT_DIR / "Purple_Signal_robo_interface.html",
-    )
-    for html_file in candidates:
-        if html_file.is_file():
-            return FileResponse(html_file)
-
-    raise HTTPException(
-        status_code=404,
-        detail="Interface HTML não encontrada na raiz do projeto.",
-    )
+    html_file = ROOT_DIR / "templates" / "index.html"
+    if not html_file.is_file():
+        raise HTTPException(
+            status_code=404,
+            detail="Interface não encontrada em templates/index.html.",
+        )
+    return FileResponse(html_file, media_type="text/html")
 
 
 app.add_middleware(
