@@ -114,8 +114,8 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
 
     # Direção inicial RSI + KDJ: cruzamento/virada das linhas e movimento do RSI.
     # A zona 85/15 caracteriza exaustão; não aprova ordem sozinha.
-    rsi_call_direction = bool(rsi_rising and (rsi_recent_oversold or rsi_now > 50.0))
-    rsi_put_direction = bool(rsi_falling and (rsi_recent_overbought or rsi_now < 50.0))
+    rsi_call_direction = bool(rsi_rising)
+    rsi_put_direction = bool(rsi_falling)
     kdj_call_direction = bool(kdj_cross_up or (kdj_call_order and kdj_turn_up))
     kdj_put_direction = bool(kdj_cross_down or (kdj_put_order and kdj_turn_down))
     kdj_direction = "CALL" if kdj_call_direction else "PUT" if kdj_put_direction else "NEUTRO"
