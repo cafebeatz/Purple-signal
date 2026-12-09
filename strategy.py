@@ -77,7 +77,7 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     kdj_turn_down = bool(k_now < k_prev and d_now <= d_prev)
     j_cross_up = bool(j_prev <= k_prev and j_now > k_now)
     j_cross_down = bool(j_prev >= k_prev and j_now < k_now)
-    kdj_direction = (
+    kdj_raw_direction = (
         "CALL" if kdj_call_order else
         "PUT" if kdj_put_order else
         "NEUTRO"
@@ -111,7 +111,22 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     structure_data = _market_structure_analysis(df, atr_value)
     structure_side = structure_data["direction"]
 
-    # RSI dispara a entrada após exaustão; KDJ apenas precisa apontar a direção.
+    # A direção nasce da confluência: KDJ + força real da vela + fluxo estimado.
+    # Se qualquer um dos três divergir, a direção fica neutra.
+    kdj_direction = (
+        kdj_raw_direction
+        if (
+            kdj_raw_direction == candle_side
+            and kdj_raw_direction == flow_side
+            and (
+                (kdj_raw_direction == "CALL" and diagnostics["buyer_strength_score"] >= 35)
+                or (kdj_raw_direction == "PUT" and diagnostics["seller_strength_score"] >= 35)
+            )
+        )
+        else "NEUTRO"
+    )
+
+    # RSI dispara a entrada por exaustão; a direção já foi validada por KDJ, vela e fluxo.
     exhaustion_call = bool(
         exhaustion_oversold
         and rsi_rising and rsi_now <= 35.0
