@@ -1964,7 +1964,6 @@ async def _settle_pending(user_id: str, session: BrokerSession) -> None:
             **account_scope,
             "result": "PENDENTE",
             "approval_status": {"$in": ["AUTOMATICO_ENVIADO", "CONFIRMADO", "ENVIO_INDETERMINADO", None]},
-            "expires_at": {"$lte": now.isoformat()},
         },
         {"_id": 0},
     ).to_list(100)
@@ -2066,6 +2065,9 @@ async def _settle_pending(user_id: str, session: BrokerSession) -> None:
             payout_percent = float(result_data.get("payout_percent") or 0)
             update = {
                 "result": result,
+                "approval_status": "LIQUIDADO",
+                "trade.status": "FECHADA",
+                "trade.closed_at": now.isoformat(),
                 "trade.amount": round(settled_amount, 2),
                 "trade.gross_return": round(gross_return, 2),
                 "trade.payout_percent": round(payout_percent, 2),
