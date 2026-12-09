@@ -13,8 +13,8 @@ Direction = Literal["CALL", "PUT", "NEUTRO"]
 
 
 def _analyze_filters_primary(candles: list[dict]) -> dict:
-    """Motor M1: somente exaustão RSI + cruzamento K/D, com candle e fluxo alinhados.
-    Tendência, médias e estrutura não participam da autorização de entrada.
+    """Motor M1: RSI/KDJ direcionais, estrutura e médias como contexto;
+    candle e fluxo confirmam. Autoriza no mesmo ciclo, sem segunda confirmação.
     """
     if not isinstance(candles, (list, tuple)) or len(candles) < 30:
         return {"ready": False, "reason": "Candles M1 insuficientes para RSI/KDJ"}
@@ -55,7 +55,8 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     atr_high_volatility = bool(atr_median > 0 and atr_ratio >= 1.20)
     volatility_spike = bool(atr_median > 0 and atr_ratio > 2.50)
 
-    # KDJ define somente a direção; RSI é o gatilho por exaustão e virada.
+    # RSI e KDJ participam juntos da leitura direcional; exaustão é contexto,
+    # não um gatilho isolado. Zona RSI: 85/15.
     rsi_series = rsi(close, 14)
     kdj_k, kdj_d, kdj_j = kdj_custom(high, low, close, period=21)
     rsi_now, rsi_prev = float(rsi_series.iloc[i]), float(rsi_series.iloc[ip])
@@ -63,8 +64,8 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     d_now, j_now = float(kdj_d.iloc[i]), float(kdj_j.iloc[i])
     d_prev, j_prev = float(kdj_d.iloc[ip]), float(kdj_j.iloc[ip])
     rsi_rising, rsi_falling = rsi_now > rsi_prev, rsi_now < rsi_prev
-    rsi_overbought_exhaustion = bool(rsi_now >= 77.0)
-    rsi_oversold_exhaustion = bool(rsi_now <= 23.0)
+    rsi_overbought_exhaustion = bool(rsi_now >= 85.0)
+    rsi_oversold_exhaustion = bool(rsi_now <= 15.0)
     kdj_overbought_exhaustion = bool(k_now >= 80.0)
     kdj_oversold_exhaustion = bool(k_now <= 20.0)
 
@@ -85,8 +86,8 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
 
     exhaustion_sync_window = 3
     recent_rsi = rsi_series.iloc[max(0, i - exhaustion_sync_window + 1):i + 1]
-    rsi_recent_overbought = bool(float(recent_rsi.max()) >= 77.0)
-    rsi_recent_oversold = bool(float(recent_rsi.min()) <= 23.0)
+    rsi_recent_overbought = bool(float(recent_rsi.max()) >= 85.0)
+    rsi_recent_oversold = bool(float(recent_rsi.min()) <= 15.0)
     # Mantém os diagnósticos de extremos KDJ, mas eles não acionam a entrada.
     recent_k = kdj_k.iloc[max(0, i - exhaustion_sync_window + 1):i + 1]
     kdj_recent_overbought = bool(float(recent_k.max()) >= 80.0)
@@ -111,44 +112,40 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     structure_data = _market_structure_analysis(df, atr_value)
     structure_side = structure_data["direction"]
 
-    # A direção nasce da confluência: KDJ + força real da vela + fluxo estimado.
-    # Se qualquer um dos três divergir, a direção fica neutra.
-    kdj_direction = (
-        kdj_raw_direction
-        if (
-            kdj_raw_direction == candle_side
-            and kdj_raw_direction == flow_side
-            and (
-                (kdj_raw_direction == "CALL" and diagnostics["buyer_strength_score"] >= 35)
-                or (kdj_raw_direction == "PUT" and diagnostics["seller_strength_score"] >= 35)
-            )
-        )
-        else "NEUTRO"
-    )
+    # Direção inicial RSI + KDJ: cruzamento/virada das linhas e movimento do RSI.
+    # A zona 85/15 caracteriza exaustão; não aprova ordem sozinha.
+    rsi_call_direction = bool(rsi_rising and (rsi_recent_oversold or rsi_now > 50.0))
+    rsi_put_direction = bool(rsi_falling and (rsi_recent_overbought or rsi_now < 50.0))
+    kdj_call_direction = bool(kdj_cross_up or (kdj_call_order and kdj_turn_up))
+    kdj_put_direction = bool(kdj_cross_down or (kdj_put_order and kdj_turn_down))
+    rsi_kdj_call = bool(rsi_call_direction and kdj_call_direction)
+    rsi_kdj_put = bool(rsi_put_direction and kdj_put_direction)
+    raw_direction = "CALL" if rsi_kdj_call else "PUT" if rsi_kdj_put else "NEUTRO"
 
-    # RSI dispara a entrada por exaustão; a direção já foi validada por KDJ, vela e fluxo.
-    exhaustion_call = bool(
-        exhaustion_oversold
-        and rsi_rising and rsi_now <= 35.0
-        and kdj_direction == "CALL"
-        and candle_side == "CALL"
-        and diagnostics["buyer_strength_score"] >= 35
-        and flow_side == "CALL"
-    )
-    exhaustion_put = bool(
-        exhaustion_overbought
-        and rsi_falling and rsi_now >= 65.0
-        and kdj_direction == "PUT"
-        and candle_side == "PUT"
-        and diagnostics["seller_strength_score"] >= 35
-        and flow_side == "PUT"
-    )
+    # Médias e estrutura validam o contexto direcional, sem exigir outro candle.
+    ma9, ma20, ma100 = (ema(close, p) for p in (9, 20, 100))
+    e9, e20, e100 = (float(x.iloc[i]) for x in (ma9, ma20, ma100))
+    ema_call = bool(price > e9 > e20 > e100 and e9 > float(ma9.iloc[ip]) and e20 > float(ma20.iloc[ip]))
+    ema_put = bool(price < e9 < e20 < e100 and e9 < float(ma9.iloc[ip]) and e20 < float(ma20.iloc[ip]))
+    ema_side = "CALL" if ema_call else "PUT" if ema_put else "NEUTRO"
+    ema_confirms = bool(ema_side == raw_direction and raw_direction in ("CALL", "PUT"))
+    structure_confirms = bool(structure_side == raw_direction and raw_direction in ("CALL", "PUT"))
 
-    primary_direction = kdj_direction if (
-        (kdj_direction == "CALL" and exhaustion_call) or
-        (kdj_direction == "PUT" and exhaustion_put)
+    # Todas as confirmações são avaliadas no mesmo ciclo. Não existe etapa
+    # posterior, espera por novo candle ou reconfirmação após o sinal.
+    candle_confirms_raw = bool(candle_side == raw_direction and raw_direction in ("CALL", "PUT"))
+    flow_confirms_raw = bool(flow_side == raw_direction and raw_direction in ("CALL", "PUT"))
+    strength_confirms_raw = bool(
+        (raw_direction == "CALL" and diagnostics["buyer_strength_score"] >= 35)
+        or (raw_direction == "PUT" and diagnostics["seller_strength_score"] >= 35)
+    )
+    exhaustion_call = bool(rsi_kdj_call and rsi_recent_oversold)
+    exhaustion_put = bool(rsi_kdj_put and rsi_recent_overbought)
+    primary_direction = raw_direction if (
+        candle_confirms_raw and flow_confirms_raw and strength_confirms_raw
+        and ema_confirms and structure_confirms
     ) else "NEUTRO"
-    signal_mode = "KDJ_DIRECTION_RSI_TRIGGER" if primary_direction != "NEUTRO" else "NONE"
+    signal_mode = "RSI_KDJ_STRUCTURE_MA_FLOW_CANDLE_IMMEDIATE" if primary_direction != "NEUTRO" else "NONE"
 
     flow_confirms = flow_side == primary_direction and primary_direction in ("CALL", "PUT")
     pressure_confirms = market_pressure_side == primary_direction and primary_direction in ("CALL", "PUT")
@@ -172,13 +169,9 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         and not volatility_too_low and not volatility_spike
     )
 
-    # Médias móveis ficam fora do motor de entrada.
-    ma9, ma20, ma100 = (ema(close, p) for p in (9, 20, 100))
-    e9, e20, e100 = (float(x.iloc[i]) for x in (ma9, ma20, ma100))
-    ema_side = "IGNORADO"
-    ema_confirms = False
-
-    final_passed = bool(first_stage_passed and primary_direction in ("CALL", "PUT"))
+    # A aprovação já contém RSI/KDJ + estrutura + médias + candle + fluxo.
+    # Publica o sinal imediatamente, sem reconfirmação posterior.
+    final_passed = bool(first_stage_passed and ema_confirms and structure_confirms and primary_direction in ("CALL", "PUT"))
     direction = primary_direction if final_passed else "NEUTRO"
 
     # Pontuação do ranking é independente da autorização de entrada.
@@ -242,7 +235,7 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     pullback_put = bool(ema_side == "PUT" and abs(float(df.tail(5).high.max()) - e20) <= max(atr_value * 0.45, abs(price) * 0.00005) and bearish_candle)
 
     indicators = {
-        "strategy_version": "M1_KDJ_DIRECTION_RSI_EXHAUSTION_TRIGGER_FLOW_CANDLE_NO_TREND",
+        "strategy_version": "M1_RSI_KDJ_STRUCTURE_MA_FLOW_CANDLE_IMMEDIATE",
         "analysis_timeframe": "M1",
         "signal_mode": signal_mode if final_passed else "NONE",
         "candidate_direction": candidate_direction_for_ranking,
@@ -250,19 +243,18 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         "final_entry_confirmation": "APPROVED" if final_passed else "WAIT",
         "final_entry_confirmation_passed": final_passed,
         "final_entry_confirmation_reason": (
-            "KDJ_DIRECAO_RSI_EXAUSTAO_COM_FLUXO_E_CANDLE" if final_passed
-            else "AGUARDANDO_DIRECAO_KDJ_E_GATILHO_RSI_COM_FLUXO_E_CANDLE"
+            "RSI_KDJ_ESTRUTURA_MEDIAS_FLUXO_CANDLE_APROVADOS_NO_MESMO_CICLO" if final_passed
+            else "AGUARDANDO_ALINHAMENTO_RSI_KDJ_E_CONFIRMADORES_NO_MESMO_CICLO"
         ),
         "candidate_score_call": int(side_evidence["CALL"]),
         "candidate_score_put": int(side_evidence["PUT"]),
         "entry_confirmations": first_stage_count,
         "confirmation_order": [
             "M1_MARKET_AND_PRICE_DATA_COLLECTION",
-            "KDJ_DIRECTION_RSI_EXHAUSTION_TRIGGER",
-            "FLOW_AND_MARKET_PRESSURE_CONFIRMATION",
-            "PRICE_ACTION_AND_CANDLE_REVERSAL_CONFIRMATION",
-            "CANDLE_STRENGTH_AND_FLOW_ALIGNMENT",
-            "VOLATILITY_CHECK_AND_FINAL_ENTRY_VALIDATION",
+            "RSI_KDJ_DIRECTIONAL_ALIGNMENT",
+            "MARKET_STRUCTURE_AND_MOVING_AVERAGES_CONTEXT",
+            "CANDLE_STRENGTH_AND_FLOW_SAME_CYCLE_CONFIRMATION",
+            "IMMEDIATE_ORDER_AUTHORIZATION_NO_SECOND_CONFIRMATION",
         ],
         "confirmation_details": first_stage_confirmations,
         "ema9": round(e9, 8), "ema20": round(e20, 8), "ema100": round(e100, 8),
@@ -278,7 +270,7 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         "market_structure_breakout": structure_data["breakout"],
         "market_structure_last_swing_high": structure_data["last_swing_high"],
         "market_structure_last_swing_low": structure_data["last_swing_low"],
-        "market_structure_confirmation": False,
+        "market_structure_confirmation": structure_confirms,
         "flow_direction": flow_side,
         "flow_pressure": round(flow_pressure, 3),
         "flow_strength": flow_data["strength"],
@@ -297,6 +289,12 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         "kdj_cross_up": kdj_cross_up,
         "kdj_cross_down": kdj_cross_down,
         "rsi_overbought_exhaustion": rsi_overbought_exhaustion,
+        "rsi_exhaustion_upper_zone": 85,
+        "rsi_exhaustion_lower_zone": 15,
+        "rsi_direction_call": rsi_call_direction,
+        "rsi_direction_put": rsi_put_direction,
+        "rsi_kdj_direction_call": rsi_kdj_call,
+        "rsi_kdj_direction_put": rsi_kdj_put,
         "rsi_recent_overbought": rsi_recent_overbought,
         "rsi_recent_oversold": rsi_recent_oversold,
         "kdj_recent_overbought": kdj_recent_overbought,
@@ -304,8 +302,8 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         "exhaustion_sync_window_candles": exhaustion_sync_window,
         "exhaustion_overbought_synchronized": exhaustion_overbought,
         "exhaustion_oversold_synchronized": exhaustion_oversold,
-        "rsi_overbought_range": [77, 100],
-        "rsi_oversold_range": [0, 23],
+        "rsi_overbought_range": [85, 100],
+        "rsi_oversold_range": [0, 15],
         "kdj_overbought_range": [80, 100],
         "kdj_oversold_range": [0, 20],
         "rsi_oversold_exhaustion": rsi_oversold_exhaustion,
@@ -344,13 +342,13 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
         "atr_value": round(atr_value, 8),
         "candidate_stage": "IDENTIFICADO" if final_passed else "EM_FORMACAO" if candidate_direction_for_ranking != "NEUTRO" else "AGUARDANDO_EXAUSTAO_E_CRUZAMENTO_KD",
         "score_weights": {
-            "kdj_direction_rsi_trigger": 4,
+            "rsi_kdj_direction": 4,
             "estimated_flow": 2,
-            "estimated_market_pressure": 2,
+            "estimated_market_pressure": 1,
             "candle_strength": 2,
-            "absorption": 1,
-            "trend": 0,
-            "market_structure": 0,
+            "moving_averages": 2,
+            "market_structure": 2,
+            "absorption": 0,
 
         },
         **diagnostics,
