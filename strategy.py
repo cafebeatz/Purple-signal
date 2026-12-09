@@ -118,6 +118,7 @@ def _analyze_filters_primary(candles: list[dict]) -> dict:
     rsi_put_direction = bool(rsi_falling and (rsi_recent_overbought or rsi_now < 50.0))
     kdj_call_direction = bool(kdj_cross_up or (kdj_call_order and kdj_turn_up))
     kdj_put_direction = bool(kdj_cross_down or (kdj_put_order and kdj_turn_down))
+    kdj_direction = "CALL" if kdj_call_direction else "PUT" if kdj_put_direction else "NEUTRO"
     rsi_kdj_call = bool(rsi_call_direction and kdj_call_direction)
     rsi_kdj_put = bool(rsi_put_direction and kdj_put_direction)
     raw_direction = "CALL" if rsi_kdj_call else "PUT" if rsi_kdj_put else "NEUTRO"
