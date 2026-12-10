@@ -2059,9 +2059,9 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     entry_put_trigger = kdj_put_trigger
     rsi_overbought = rsi_value >= 80
     kdj_overbought = j_now >= 131
-    # Guarda a exaustão recente por até 12 velas: o RSI pode sair da faixa
+    # Guarda a exaustão recente por até 6 velas: o RSI pode sair da faixa
     # extrema antes de a linha J confirmar a virada.
-    exhaustion_window = 12
+    exhaustion_window = 6
     recent_rsi_extremes = rsi14.tail(exhaustion_window)
     recent_j_extremes = j.tail(exhaustion_window)
     overbought_positions = [
