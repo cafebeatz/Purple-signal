@@ -3587,32 +3587,36 @@ def analyze_candles(candles: list[dict]) -> dict:
         flow_buy_ok = flow_direction == "CALL" and flow_pressure >= 0.10
         flow_sell_ok = flow_direction == "PUT" and flow_pressure <= -0.10
 
-        # Toque de exaustão na banda na vela anterior; confirmação na vela fechada atual.
-        bb_buy_touch = bool(
-            len(signal_df) >= 15
-            and float(close_values.iloc[-2]) < float(bb_lower.iloc[-2])
-        )
-        bb_sell_touch = bool(
-            len(signal_df) >= 15
-            and float(close_values.iloc[-2]) > float(bb_upper.iloc[-2])
-        )
-        bb_buy_confirmed = bool(
-            bb_buy_touch
-            and float(close_values.iloc[-1]) > float(close_values.iloc[-2])
-            and float(close_values.iloc[-1]) > float(bb_lower.iloc[-1])
-            and buy_force["valid"] and flow_buy_ok
-        )
-        bb_sell_confirmed = bool(
-            bb_sell_touch
-            and float(close_values.iloc[-1]) < float(close_values.iloc[-2])
-            and float(close_values.iloc[-1]) < float(bb_upper.iloc[-1])
-            and sell_force["valid"] and flow_sell_ok
-        )
-
         bullish_cross = e9_prev <= e20_prev and e9_now > e20_now
         bearish_cross = e9_prev >= e20_prev and e9_now < e20_now
         bullish_aligned = e9_now > e20_now
         bearish_aligned = e9_now < e20_now
+
+        # Exaustão Bollinger: o próprio candle fechado pode disparar a reversão.
+        # Aceita fechamento além da banda ou toque pela máxima/mínima.
+        current_low = float(signal_df["low"].iloc[-1])
+        current_high = float(signal_df["high"].iloc[-1])
+        current_close = float(close_values.iloc[-1])
+        current_lower_band = float(bb_lower.iloc[-1])
+        current_upper_band = float(bb_upper.iloc[-1])
+        bb_buy_touch = bool(
+            len(signal_df) >= 15
+            and (current_low <= current_lower_band or current_close < current_lower_band)
+        )
+        bb_sell_touch = bool(
+            len(signal_df) >= 15
+            and (current_high >= current_upper_band or current_close > current_upper_band)
+        )
+        # Compra contra médias descendentes: RSI em sobrevenda + força compradora.
+        # Venda contra médias ascendentes: RSI em sobrecompra + força vendedora.
+        bb_buy_confirmed = bool(
+            bb_buy_touch and rsi_now <= 28.5
+            and bearish_aligned and buy_force["valid"]
+        )
+        bb_sell_confirmed = bool(
+            bb_sell_touch and rsi_now >= 71.5
+            and bullish_aligned and sell_force["valid"]
+        )
 
         # Zonas extremas impedem a entrada imediata a favor da tendência.
         in_sell_exhaustion_zone = rsi_now >= 71.5
@@ -3661,23 +3665,23 @@ def analyze_candles(candles: list[dict]) -> dict:
 
         if bb_buy_confirmed:
             signal_direction = "CALL"
-            signal_mode = "BOLLINGER_14_2_OVERSOLD_REVERSAL"
-            signal_reason = "PRECO_ABAIXO_BANDA_INFERIOR_BB14_2_REENTROU_COM_VELA_FORTE_E_FLUXO_COMPRADOR_EMAS_IGNORADAS"
-            signal_confidence = 92
+            signal_mode = "BOLLINGER_RSI_EMA_OPPOSITE_FORCE_BUY"
+            signal_reason = "TOQUE_OU_FECHAMENTO_ABAIXO_BANDA_INFERIOR_COM_RSI_EM_SOBREVENDA_MEDIAS_DESCENDENTES_E_FORCA_COMPRADORA_NO_MESMO_CANDLE"
+            signal_confidence = 93
         elif bb_sell_confirmed:
             signal_direction = "PUT"
-            signal_mode = "BOLLINGER_14_2_OVERBOUGHT_REVERSAL"
-            signal_reason = "PRECO_ACIMA_BANDA_SUPERIOR_BB14_2_REENTROU_COM_VELA_FORTE_E_FLUXO_VENDEDOR_EMAS_IGNORADAS"
-            signal_confidence = 92
+            signal_mode = "BOLLINGER_RSI_EMA_OPPOSITE_FORCE_SELL"
+            signal_reason = "TOQUE_OU_FECHAMENTO_ACIMA_BANDA_SUPERIOR_COM_RSI_EM_SOBRECOMPRA_MEDIAS_ASCENDENTES_E_FORCA_VENDEDORA_NO_MESMO_CANDLE"
+            signal_confidence = 93
         elif bb_buy_touch:
             signal_direction = "NEUTRO"
             signal_mode = "BOLLINGER_14_2_WAIT_BUY_REVERSAL"
-            signal_reason = "EXAUSTAO_ABAIXO_BANDA_INFERIOR_AGUARDANDO_VELA_FORTE_E_FLUXO_COMPRADOR_BLOQUEIA_VENDA"
+            signal_reason = "TOQUE_OU_FECHAMENTO_ABAIXO_BANDA_INFERIOR_SEM_CONFLUENCIA_COMPLETA_RSI_MEDIAS_E_FORCA_COMPRADORA_BLOQUEIA_VENDA"
             signal_confidence = 0
         elif bb_sell_touch:
             signal_direction = "NEUTRO"
             signal_mode = "BOLLINGER_14_2_WAIT_SELL_REVERSAL"
-            signal_reason = "EXAUSTAO_ACIMA_BANDA_SUPERIOR_AGUARDANDO_VELA_FORTE_E_FLUXO_VENDEDOR_BLOQUEIA_COMPRA"
+            signal_reason = "TOQUE_OU_FECHAMENTO_ACIMA_BANDA_SUPERIOR_SEM_CONFLUENCIA_COMPLETA_RSI_MEDIAS_E_FORCA_VENDEDORA_BLOQUEIA_COMPRA"
             signal_confidence = 0
         elif exhaustion_buy_confirmed:
             signal_direction = "CALL"
