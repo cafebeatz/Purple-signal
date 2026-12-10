@@ -769,6 +769,29 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
         </form>
         <p id="broker-message" class="ps-help" aria-live="polite">Aguardando conexão confirmada pelo servidor.</p>
       </section>
+      <section class="ps-card" id="mt5-connection-panel">
+        <div class="ps-card-title"><i data-lucide="monitor-smartphone"></i><h2>MetaTrader 5 • ActivTrades</h2></div>
+        <div class="flex items-center justify-between gap-2 flex-wrap mb-3">
+          <span class="ps-chip"><span id="mt5-dot" class="dot"></span><span id="mt5-status">Aguardando conector local</span></span>
+          <span class="pill">CONTA DEMO • NETTING</span>
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <div class="readout"><span>LOGIN</span><strong id="mt5-login">6297698</strong><small id="mt5-server">ActivTradesMarkets-Server</small></div>
+          <div class="readout"><span>SALDO</span><strong id="mt5-balance">—</strong><small id="mt5-currency">Aguardando confirmação</small></div>
+          <div class="readout"><span>EQUITY</span><strong id="mt5-equity">—</strong><small>Patrimônio da conta</small></div>
+          <div class="readout"><span>ATIVOS</span><strong id="mt5-symbol-count">0</strong><small>Market Watch</small></div>
+        </div>
+        <div class="mt-3">
+          <label class="ps-label" for="mt5-symbol">Ativo recebido do MT5</label>
+          <select id="mt5-symbol" class="field mt-1"><option value="">Aguardando lista de ativos…</option></select>
+          <div id="mt5-candle-preview" class="ps-help mt-2" aria-live="polite">Os candles M1 aparecerão após iniciar o conector no Windows.</div>
+        </div>
+        <div class="flex gap-2 mt-3">
+          <button id="mt5-refresh" class="btn btn-secondary flex-1" type="button">Atualizar MT5</button>
+          <span class="pill self-center" id="mt5-feed-age">Sem feed</span>
+        </div>
+        <p class="ps-help mt-3">A conexão é feita pelo conector local no Windows. O painel apenas acompanha os dados confirmados; esta etapa não envia ordens.</p>
+      </section>
       <section class="ps-card ps-balance-card">
         <div class="ps-card-title"><i data-lucide="wallet"></i><h2>Saldo da corretora</h2></div>
         <div id="balance" class="ps-balance-value">—</div><div id="balance-note" class="ps-help">Nenhum saldo confirmado</div>
@@ -1144,6 +1167,44 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
     }catch(err){brokerConnected=false;updateBrokerUI();$('broker-message').textContent=err.message;toast(err.message)}
     finally{$('broker-password').value='';btn.disabled=false;btn.textContent='Conectar'}
   });
+  let mt5KnownSymbols=[];
+  async function refreshMT5Status(){
+    try{
+      const d=await api('/mt5/status');
+      const connected=!!d.connected;
+      $('mt5-dot').className='dot '+(connected?'ok':'bad');
+      $('mt5-status').textContent=connected?'ActivTrades MT5 conectado':'MT5 desconectado / sem heartbeat';
+      $('mt5-login').textContent=d.login||'6297698';
+      $('mt5-server').textContent=d.server||'ActivTradesMarkets-Server';
+      $('mt5-balance').textContent=d.balance!=null?Number(d.balance).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2}):'—';
+      $('mt5-equity').textContent=d.equity!=null?Number(d.equity).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2}):'—';
+      $('mt5-currency').textContent=d.currency||'Aguardando confirmação';
+      const symbols=Array.isArray(d.symbols)?d.symbols:[];
+      $('mt5-symbol-count').textContent=String(symbols.length);
+      if(JSON.stringify(symbols)!==JSON.stringify(mt5KnownSymbols)){
+        const previous=$('mt5-symbol').value;mt5KnownSymbols=symbols;
+        $('mt5-symbol').innerHTML=symbols.length?symbols.map(x=>'<option value="'+String(x).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))+'">'+String(x).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))+'</option>').join(''):'<option value="">Nenhum ativo recebido</option>';
+        if(symbols.includes(previous))$('mt5-symbol').value=previous;
+      }
+      $('mt5-feed-age').textContent=connected?'Atualizado há '+Number(d.last_update_age_seconds||0)+'s':'Sem feed ativo';
+      if(!connected)$('mt5-candle-preview').textContent='Inicie o conector local MT5 no Windows e confira o token de integração.';
+      else if($('mt5-symbol').value)await refreshMT5Candles();
+    }catch(err){
+      $('mt5-dot').className='dot bad';$('mt5-status').textContent='API MT5 indisponível';
+      $('mt5-feed-age').textContent='Falha na consulta';$('mt5-candle-preview').textContent=err.message;
+    }
+  }
+  async function refreshMT5Candles(){
+    const symbol=$('mt5-symbol').value;if(!symbol)return;
+    try{
+      const d=await api('/mt5/candles/'+encodeURIComponent(symbol));
+      const candles=Array.isArray(d.candles)?d.candles:[];
+      const c=candles[candles.length-1];
+      $('mt5-candle-preview').textContent=c?'M1 • '+symbol+' • '+dateFmt(c.time)+' • O '+fmt(c.open,5)+' / H '+fmt(c.high,5)+' / L '+fmt(c.low,5)+' / C '+fmt(c.close,5):'Nenhum candle disponível para este ativo.';
+    }catch(err){$('mt5-candle-preview').textContent=err.message}
+  }
+  $('mt5-refresh').addEventListener('click',refreshMT5Status);
+  $('mt5-symbol').addEventListener('change',refreshMT5Candles);
   $('broker-disconnect').addEventListener('click',async()=>{
     try{await api('/broker/disconnect',{method:'POST'});brokerConnected=false;updateBrokerUI();$('broker-message').textContent='Desconexão confirmada pelo servidor.';toast('Corretora desconectada.')}
     catch(err){$('broker-message').textContent=err.message}
@@ -1987,7 +2048,7 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
   function startPolling(){
     if(!authenticated)return;
     stopPolling();
-    pollTimers=[setInterval(updateCandleCountdown,1000),setInterval(refreshScan,3000),setInterval(refreshHistory,1000),setInterval(refreshBroker,15000),setInterval(refreshPerformance,30000),setInterval(()=>{if(selectedAsset)refreshChart()},7000)];
+    pollTimers=[setInterval(updateCandleCountdown,1000),setInterval(refreshScan,3000),setInterval(refreshHistory,1000),setInterval(refreshBroker,15000),setInterval(refreshPerformance,30000),setInterval(refreshMT5Status,10000),setInterval(()=>{if(selectedAsset)refreshChart()},7000)];refreshMT5Status();
   }
   function stopPolling(){pollTimers.forEach(clearInterval);pollTimers=[]}
   updateRobotUI();
