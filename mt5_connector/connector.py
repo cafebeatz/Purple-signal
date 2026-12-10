@@ -15,6 +15,7 @@ from pathlib import Path
 import MetaTrader5 as mt5
 import requests
 from dotenv import load_dotenv
+import execution
 
 # When frozen with PyInstaller, keep configuration beside the .exe (not in _MEIPASS).
 ROOT = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
@@ -73,6 +74,13 @@ http.headers.update({"X-MT5-Bridge-Token": BRIDGE_TOKEN, "Content-Type": "applic
 def fail(message: str) -> None:
     log.error(message)
     raise SystemExit(1)
+
+
+def api_get(path: str) -> dict:
+    response = http.get(f"{API_URL}{path}", timeout=20)
+    if not response.ok:
+        raise RuntimeError(f"API {path} respondeu HTTP {response.status_code}: {response.text[:300]}")
+    return response.json()
 
 
 def api_post(path: str, payload: dict) -> dict:
@@ -193,6 +201,8 @@ def main() -> None:
     connect_terminal()
     cursor = 0
     last_heartbeat = 0.0
+    last_command_poll = 0.0
+    last_position_check = 0.0
     try:
         while True:
             if not mt5.terminal_info() or not mt5.terminal_info().connected:
@@ -216,6 +226,13 @@ def main() -> None:
                     except Exception as exc:
                         log.warning("Falha ao publicar %s: %s", symbol, exc)
                 cursor = (cursor + len(batch)) % max(1, len(symbols))
+            now = time.monotonic()
+            if now - last_command_poll >= 2:
+                execution.poll_order_command(mt5, api_get, api_post, get_visible_symbols, LOGIN, SERVER, ROOT)
+                last_command_poll = now
+            if now - last_position_check >= 1:
+                execution.manage_open_positions(mt5, ROOT)
+                last_position_check = now
             time.sleep(POLL_SECONDS)
     except KeyboardInterrupt:
         log.info("Encerrando ponte MT5...")
