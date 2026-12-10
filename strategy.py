@@ -3251,6 +3251,7 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     volume_reference_source = "REAL_VOLUME" if volume_available else "OHLC_ESTIMATED"
 
     reason = (
+        "EMA9_21_RSI_EXHAUSTION_REVERSAL_CONFIRMED" if passed and (ema_rsi_reversal_call or ema_rsi_reversal_put) else
         "RSI_KDJ_EXHAUSTION_CONFIRMED" if passed and (exhaustion_put or exhaustion_call) else
         "RSI_KDJ_REVERSAL_CONFIRMED_AFTER_CLOSED_CANDLE" if passed and (central_reversal_call or central_reversal_put) else
         "RSI_ABOVE_50_J_ABOVE_K_D_CONFIRMED" if passed and directional_call else
@@ -3315,8 +3316,8 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         "directional_scores": {"CALL": call_score, "PUT": put_score},
         "directional_confirmations": {"CALL": confirmations if direction == "CALL" else 0, "PUT": confirmations if direction == "PUT" else 0},
         "directional_evidence": {
-            "CALL": ["RSI_KDJ_EXHAUSTION" if exhaustion_call else "RSI_ABOVE_50_J_ABOVE_K_D" if directional_call else "RSI_KDJ_ONE_CANDLE_REVERSAL" if central_reversal_call else "RSI_UP_J_CROSS"],
-            "PUT": ["RSI_KDJ_EXHAUSTION" if exhaustion_put else "RSI_BELOW_50_J_BELOW_K_D" if directional_put else "RSI_KDJ_ONE_CANDLE_REVERSAL" if central_reversal_put else "RSI_DOWN_J_BELOW_K_D"],
+            "CALL": ["EMA9_21_RSI_EXHAUSTION_REVERSAL" if ema_rsi_reversal_call else "RSI_KDJ_EXHAUSTION" if exhaustion_call else "RSI_ABOVE_50_J_ABOVE_K_D" if directional_call else "RSI_KDJ_ONE_CANDLE_REVERSAL" if central_reversal_call else "RSI_UP_J_CROSS"],
+            "PUT": ["EMA9_21_RSI_EXHAUSTION_REVERSAL" if ema_rsi_reversal_put else "RSI_KDJ_EXHAUSTION" if exhaustion_put else "RSI_BELOW_50_J_BELOW_K_D" if directional_put else "RSI_KDJ_ONE_CANDLE_REVERSAL" if central_reversal_put else "RSI_DOWN_J_BELOW_K_D"],
         },
         "score_margin": 4.0 if passed else 0.0, "context_count": confirmations,
         "minimum_score": 2.75, "minimum_confirmations": 2,
