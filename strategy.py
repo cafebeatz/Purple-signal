@@ -3543,6 +3543,12 @@ def analyze_candles(candles: list[dict]) -> dict:
         ema20_values = ema(close_values, 20)
         rsi_values = rsi(close_values, 14)
 
+        # Bollinger 14,2: bandas calculadas apenas com candles fechados.
+        bb_middle = close_values.rolling(window=14, min_periods=14).mean()
+        bb_deviation = close_values.rolling(window=14, min_periods=14).std(ddof=0)
+        bb_upper = bb_middle + (2.0 * bb_deviation)
+        bb_lower = bb_middle - (2.0 * bb_deviation)
+
         e9_now, e20_now = float(ema9_values.iloc[-1]), float(ema20_values.iloc[-1])
         e9_prev, e20_prev = float(ema9_values.iloc[-2]), float(ema20_values.iloc[-2])
         rsi_now = float(rsi_values.iloc[-1])
@@ -3580,6 +3586,28 @@ def analyze_candles(candles: list[dict]) -> dict:
         flow_pressure = float(flow_state.get("pressure", 0.0) or 0.0)
         flow_buy_ok = flow_direction == "CALL" and flow_pressure >= 0.10
         flow_sell_ok = flow_direction == "PUT" and flow_pressure <= -0.10
+
+        # Toque de exaustão na banda na vela anterior; confirmação na vela fechada atual.
+        bb_buy_touch = bool(
+            len(signal_df) >= 15
+            and float(close_values.iloc[-2]) < float(bb_lower.iloc[-2])
+        )
+        bb_sell_touch = bool(
+            len(signal_df) >= 15
+            and float(close_values.iloc[-2]) > float(bb_upper.iloc[-2])
+        )
+        bb_buy_confirmed = bool(
+            bb_buy_touch
+            and float(close_values.iloc[-1]) > float(close_values.iloc[-2])
+            and float(close_values.iloc[-1]) > float(bb_lower.iloc[-1])
+            and buy_force["valid"] and flow_buy_ok
+        )
+        bb_sell_confirmed = bool(
+            bb_sell_touch
+            and float(close_values.iloc[-1]) < float(close_values.iloc[-2])
+            and float(close_values.iloc[-1]) < float(bb_upper.iloc[-1])
+            and sell_force["valid"] and flow_sell_ok
+        )
 
         bullish_cross = e9_prev <= e20_prev and e9_now > e20_now
         bearish_cross = e9_prev >= e20_prev and e9_now < e20_now
@@ -3631,7 +3659,27 @@ def analyze_candles(candles: list[dict]) -> dict:
             and sell_force["valid"] and flow_sell_ok
         )
 
-        if exhaustion_buy_confirmed:
+        if bb_buy_confirmed:
+            signal_direction = "CALL"
+            signal_mode = "BOLLINGER_14_2_OVERSOLD_REVERSAL"
+            signal_reason = "PRECO_ABAIXO_BANDA_INFERIOR_BB14_2_REENTROU_COM_VELA_FORTE_E_FLUXO_COMPRADOR_EMAS_IGNORADAS"
+            signal_confidence = 92
+        elif bb_sell_confirmed:
+            signal_direction = "PUT"
+            signal_mode = "BOLLINGER_14_2_OVERBOUGHT_REVERSAL"
+            signal_reason = "PRECO_ACIMA_BANDA_SUPERIOR_BB14_2_REENTROU_COM_VELA_FORTE_E_FLUXO_VENDEDOR_EMAS_IGNORADAS"
+            signal_confidence = 92
+        elif bb_buy_touch:
+            signal_direction = "NEUTRO"
+            signal_mode = "BOLLINGER_14_2_WAIT_BUY_REVERSAL"
+            signal_reason = "EXAUSTAO_ABAIXO_BANDA_INFERIOR_AGUARDANDO_VELA_FORTE_E_FLUXO_COMPRADOR_BLOQUEIA_VENDA"
+            signal_confidence = 0
+        elif bb_sell_touch:
+            signal_direction = "NEUTRO"
+            signal_mode = "BOLLINGER_14_2_WAIT_SELL_REVERSAL"
+            signal_reason = "EXAUSTAO_ACIMA_BANDA_SUPERIOR_AGUARDANDO_VELA_FORTE_E_FLUXO_VENDEDOR_BLOQUEIA_COMPRA"
+            signal_confidence = 0
+        elif exhaustion_buy_confirmed:
             signal_direction = "CALL"
             signal_mode = "RSI_EXHAUSTION_REVERSAL_SEARCH_ONE_CANDLE"
             signal_reason = "PRIORIDADE_REVERSAO_COMPRA_RSI_11_28_5_UMA_VELA_FORTE_FLUXO_COMPRADOR_EMAS_IGNORADAS"
@@ -3729,6 +3777,15 @@ def analyze_candles(candles: list[dict]) -> dict:
             "ema_trend_direction": "CALL" if bullish_aligned else "PUT" if bearish_aligned else "NEUTRO",
             "rsi": round(rsi_now, 2),
             "rsi_period": 14,
+            "bollinger_period": 14,
+            "bollinger_stddev": 2.0,
+            "bollinger_middle": round(float(bb_middle.iloc[-1]), 8),
+            "bollinger_upper": round(float(bb_upper.iloc[-1]), 8),
+            "bollinger_lower": round(float(bb_lower.iloc[-1]), 8),
+            "bollinger_buy_touch": bool(bb_buy_touch),
+            "bollinger_sell_touch": bool(bb_sell_touch),
+            "bollinger_buy_confirmed": bool(bb_buy_confirmed),
+            "bollinger_sell_confirmed": bool(bb_sell_confirmed),
             "rsi_trend_buy_threshold": 51,
             "rsi_trend_sell_threshold": 50,
             "rsi_exhaustion_sell_zone": [71.5, 89],
