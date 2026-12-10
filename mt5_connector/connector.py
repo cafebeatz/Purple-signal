@@ -57,7 +57,7 @@ PASSWORD = ""
 PAIRING_CODE = secrets.token_urlsafe(24)
 LOGIN_EVENT = threading.Event()
 LOGIN_LOCK = threading.Lock()
-LOCAL_ORIGIN = "https://purple-signal-qv56.onrender.com"
+LOCAL_ORIGINS = {"https://purple-signal-qv56.onrender.com", "https://robo-u8kz.onrender.com"}
 SERVER = os.getenv("MT5_SERVER", "ActivTradesMarkets-Server").strip()
 TERMINAL_PATH = os.getenv("MT5_TERMINAL_PATH", "").strip()
 BATCH_SIZE = max(1, min(30, int(os.getenv("MT5_SYMBOL_BATCH", "10"))))
@@ -108,14 +108,15 @@ def start_local_login_server() -> None:
         def _headers(self, status=200):
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Access-Control-Allow-Origin", LOCAL_ORIGIN)
+            self.send_header("Access-Control-Allow-Origin", self.headers.get("Origin", ""))
+            self.send_header("Access-Control-Allow-Private-Network", "true")
             self.send_header("Vary", "Origin")
             self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
             self.send_header("Access-Control-Allow-Headers", "Content-Type")
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
         def do_OPTIONS(self):
-            if self.headers.get("Origin") != LOCAL_ORIGIN:
+            if self.headers.get("Origin") not in LOCAL_ORIGINS:
                 self.send_error(403); return
             self._headers(204)
         def do_GET(self):
@@ -160,7 +161,7 @@ def start_local_login_server() -> None:
             log.info("Local login: " + fmt, *args)
     server = ThreadingHTTPServer(("127.0.0.1", 8765), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    print("\\n=== Login MT5 pelo painel Purple Signal ===")
+    print("\n=== Login MT5 pelo painel Purple Signal ===")
     print("Abra o Purple Signal e informe este codigo local no formulario MT5:")
     print(PAIRING_CODE)
     print("A senha sera usada somente localmente e nao sera gravada no .env nem enviada ao Render.")
