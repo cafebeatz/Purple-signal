@@ -16,8 +16,40 @@ import MetaTrader5 as mt5
 import requests
 from dotenv import load_dotenv
 
-ROOT = Path(__file__).resolve().parent
-load_dotenv(ROOT / ".env")
+# When frozen with PyInstaller, keep configuration beside the .exe (not in _MEIPASS).
+ROOT = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
+ENV_FILE = ROOT / ".env"
+
+
+def configure_first_run() -> None:
+    if ENV_FILE.exists():
+        return
+    import getpass
+    print("\\n=== Configuração inicial do Purple Signal MT5 ===")
+    print("O token deve ser o MESMO configurado em MT5_BRIDGE_TOKEN no Render.")
+    token = input("MT5_BRIDGE_TOKEN: ").strip()
+    password = getpass.getpass("Senha da conta DEMO ActivTrades (não será exibida): ")
+    if not token or not password:
+        print("Token e senha são obrigatórios. Crie o arquivo .env ao lado do executável e tente novamente.")
+        raise SystemExit(1)
+    values = {
+        "PURPLE_API_URL": "https://purple-signal-qv56.onrender.com",
+        "MT5_BRIDGE_TOKEN": token,
+        "MT5_LOGIN": "6297698",
+        "MT5_PASSWORD": password,
+        "MT5_SERVER": "ActivTradesMarkets-Server",
+        "MT5_TERMINAL_PATH": "",
+        "MT5_SYMBOL_BATCH": "10",
+        "MT5_POLL_SECONDS": "10",
+        "LOG_LEVEL": "INFO",
+    }
+    import json
+    ENV_FILE.write_text("".join(f"{key}={json.dumps(value)}\\n" for key, value in values.items()), encoding="utf-8")
+    print(f"Configuração salva em: {ENV_FILE}")
+
+
+configure_first_run()
+load_dotenv(ENV_FILE)
 
 API_URL = os.getenv("PURPLE_API_URL", "").rstrip("/")
 BRIDGE_TOKEN = os.getenv("MT5_BRIDGE_TOKEN", "").strip()
