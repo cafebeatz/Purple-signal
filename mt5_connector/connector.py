@@ -1,0 +1,193 @@
+"""Local Windows bridge: ActivTrades MetaTrader 5 Demo -> Purple Signal Render API.
+
+This connector only publishes account metadata, open positions and CLOSED M1
+candles. It never submits, modifies or closes orders.
+"""
+from __future__ import annotations
+
+import os
+import sys
+import time
+import logging
+from datetime import datetime, timezone
+from pathlib import Path
+
+import MetaTrader5 as mt5
+import requests
+from dotenv import load_dotenv
+
+ROOT = Path(__file__).resolve().parent
+load_dotenv(ROOT / ".env")
+
+API_URL = os.getenv("PURPLE_API_URL", "").rstrip("/")
+BRIDGE_TOKEN = os.getenv("MT5_BRIDGE_TOKEN", "").strip()
+LOGIN = int(os.getenv("MT5_LOGIN", "0") or 0)
+PASSWORD = os.getenv("MT5_PASSWORD", "")
+SERVER = os.getenv("MT5_SERVER", "ActivTradesMarkets-Server").strip()
+TERMINAL_PATH = os.getenv("MT5_TERMINAL_PATH", "").strip()
+BATCH_SIZE = max(1, min(30, int(os.getenv("MT5_SYMBOL_BATCH", "10"))))
+POLL_SECONDS = max(5, int(os.getenv("MT5_POLL_SECONDS", "10")))
+LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
+
+logging.basicConfig(
+    level=getattr(logging, LOG_LEVEL, logging.INFO),
+    format="%(asctime)s %(levelname)s %(message)s",
+)
+log = logging.getLogger("purple_mt5_bridge")
+http = requests.Session()
+http.headers.update({"X-MT5-Bridge-Token": BRIDGE_TOKEN, "Content-Type": "application/json"})
+
+
+def fail(message: str) -> None:
+    log.error(message)
+    raise SystemExit(1)
+
+
+def api_post(path: str, payload: dict) -> dict:
+    response = http.post(f"{API_URL}{path}", json=payload, timeout=20)
+    if not response.ok:
+        raise RuntimeError(f"API {path} respondeu HTTP {response.status_code}: {response.text[:300]}")
+    return response.json()
+
+
+def connect_terminal() -> None:
+    if not API_URL.startswith("https://"):
+        fail("PURPLE_API_URL deve começar com https://")
+    if not BRIDGE_TOKEN:
+        fail("Configure MT5_BRIDGE_TOKEN no arquivo .env local e no Render.")
+    if LOGIN <= 0 or not PASSWORD:
+        fail("Configure MT5_LOGIN e MT5_PASSWORD no .env local.")
+    initialized = mt5.initialize(path=TERMINAL_PATH) if TERMINAL_PATH else mt5.initialize()
+    if not initialized:
+        fail(f"Não foi possível iniciar o terminal MT5: {mt5.last_error()}")
+    if not mt5.login(LOGIN, password=PASSWORD, server=SERVER):
+        error = mt5.last_error()
+        mt5.shutdown()
+        fail(f"Login MT5 recusado: {error}")
+    account = mt5.account_info()
+    if account is None:
+        mt5.shutdown()
+        fail(f"MT5 não retornou os dados da conta: {mt5.last_error()}")
+    if int(account.login) != LOGIN or str(account.server) != SERVER:
+        mt5.shutdown()
+        fail("A conta aberta não corresponde ao login/servidor configurados.")
+    if int(account.trade_mode) != int(mt5.ACCOUNT_TRADE_MODE_DEMO):
+        mt5.shutdown()
+        fail("Bloqueio de segurança: esta ponte aceita somente conta DEMO.")
+    if int(account.margin_mode) != int(mt5.ACCOUNT_MARGIN_MODE_RETAIL_NETTING):
+        mt5.shutdown()
+        fail("Bloqueio de segurança: a conta não está em modo NETTING.")
+    log.info("MT5 conectado: conta Demo / Netting / servidor %s", SERVER)
+
+
+def get_visible_symbols() -> list[str]:
+    items = mt5.symbols_get()
+    if items is None:
+        raise RuntimeError(f"Não foi possível listar símbolos: {mt5.last_error()}")
+    # Usa exclusivamente os símbolos já selecionados no Market Watch do MT5.
+    # Assim o operador controla quais mercados serão enviados ao Purple Signal.
+    return sorted({item.name for item in items if item.visible and item.trade_mode != mt5.SYMBOL_TRADE_MODE_DISABLED})
+
+
+def account_snapshot(symbols: list[str]) -> dict:
+    account = mt5.account_info()
+    terminal = mt5.terminal_info()
+    if account is None or terminal is None or not terminal.connected:
+        raise RuntimeError("Terminal MT5 desconectado ou sem dados de conta.")
+    positions = mt5.positions_get()
+    safe_positions = []
+    for p in positions or []:
+        safe_positions.append({
+            "ticket": int(p.ticket),
+            "symbol": str(p.symbol),
+            "type": int(p.type),
+            "volume": float(p.volume),
+            "price_open": float(p.price_open),
+            "price_current": float(p.price_current),
+            "sl": float(p.sl),
+            "tp": float(p.tp),
+            "profit": float(p.profit),
+            "time": int(p.time),
+            "magic": int(p.magic),
+            "comment": str(p.comment)[:120],
+        })
+    version = mt5.version()
+    return {
+        "connected": True,
+        "login": int(account.login),
+        "server": str(account.server),
+        "account_mode": "demo",
+        "currency": str(account.currency),
+        "balance": float(account.balance),
+        "equity": float(account.equity),
+        "margin": float(account.margin),
+        "symbols": symbols[:500],
+        "positions": safe_positions[:100],
+        "terminal_version": ".".join(map(str, version)) if version else "",
+        "reported_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+def publish_symbol(symbol: str) -> None:
+    rates = mt5.copy_rates_from_pos(symbol, mt5.TIMEFRAME_M1, 1, 120)
+    if rates is None or len(rates) < 25:
+        log.warning("Sem histórico M1 suficiente para %s: %s", symbol, mt5.last_error())
+        return
+    candles = []
+    for row in rates:
+        candles.append({
+            "time": int(row["time"]),
+            "open": float(row["open"]),
+            "high": float(row["high"]),
+            "low": float(row["low"]),
+            "close": float(row["close"]),
+            "tick_volume": int(row["tick_volume"]),
+            "spread": int(row["spread"]),
+            "real_volume": int(row["real_volume"]),
+        })
+    api_post("/api/mt5/bridge/candles", {
+        "symbol": symbol,
+        "timeframe": "M1",
+        "candles": candles,
+        "reported_at": datetime.now(timezone.utc).isoformat(),
+    })
+    log.info("Candles M1 enviados: %s (%d)", symbol, len(candles))
+
+
+def main() -> None:
+    connect_terminal()
+    cursor = 0
+    last_heartbeat = 0.0
+    try:
+        while True:
+            if not mt5.terminal_info() or not mt5.terminal_info().connected:
+                raise RuntimeError("Terminal MT5 perdeu a conexão. Reconecte no MetaTrader.")
+            now = time.monotonic()
+            symbols = get_visible_symbols()
+            if not symbols:
+                log.warning("Market Watch vazio: adicione os ativos desejados no MT5.")
+            if now - last_heartbeat >= 25:
+                api_post("/api/mt5/bridge/heartbeat", account_snapshot(symbols))
+                last_heartbeat = now
+                log.info("Heartbeat enviado; %d ativos no Market Watch.", len(symbols))
+            if symbols:
+                batch = symbols[cursor:cursor + BATCH_SIZE]
+                if not batch:
+                    cursor = 0
+                    batch = symbols[:BATCH_SIZE]
+                for symbol in batch:
+                    try:
+                        publish_symbol(symbol)
+                    except Exception as exc:
+                        log.warning("Falha ao publicar %s: %s", symbol, exc)
+                cursor = (cursor + len(batch)) % max(1, len(symbols))
+            time.sleep(POLL_SECONDS)
+    except KeyboardInterrupt:
+        log.info("Encerrando ponte MT5...")
+    finally:
+        mt5.shutdown()
+        http.close()
+
+
+if __name__ == "__main__":
+    main()
