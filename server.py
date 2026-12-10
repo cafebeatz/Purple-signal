@@ -5315,7 +5315,8 @@ def _mt5_fibonacci_trade_plan(candles: list[dict], direction: str, tick_size: fl
         tp1 = pullback - impulse * 1.272
         tp2 = pullback - impulse * 1.618
 
-    digits = max(0, min(10, int(round(-math.log10(tick))) if tick < 1 else 0))
+    tick_text = f"{tick:.10f}".rstrip("0").rstrip(".")
+    digits = min(10, len(tick_text.split(".", 1)[1]) if "." in tick_text else 0)
     return {
         "ready": True,
         "direction": side,
