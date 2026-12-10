@@ -5140,6 +5140,7 @@ class MT5BridgeCandlesIn(BaseModel):
     symbol: str = Field(min_length=1, max_length=80)
     timeframe: str = Field(default="M1", pattern="^M1$")
     candles: list[dict] = Field(min_length=1, max_length=150)
+    tick_size: float = Field(default=0.0, ge=0.0)
     reported_at: str = Field(default_factory=iso_now)
 
 
@@ -5218,6 +5219,7 @@ async def mt5_bridge_candles(
         "candles": clean[-150:],
         "count": len(clean[-150:]),
         "source": "ActivTrades MT5 Demo",
+        "tick_size": float(payload.tick_size or 0.0),
         "reported_at": payload.reported_at,
         "updated_at": utc_now(),
     }
@@ -5255,11 +5257,110 @@ async def mt5_bridge_status(user=Depends(get_current_user)):
     }
 
 
+def _mt5_fibonacci_trade_plan(candles: list[dict], direction: str, tick_size: float = 0.0) -> dict:
+    """Calcula SL estrutural e extensões Fibonacci 127,2% / 161,8% em M1."""
+    side = str(direction or "").upper()
+    if side not in {"CALL", "PUT"}:
+        return {"ready": False, "reason": "Sem direção CALL/PUT confirmada pela estratégia."}
+    rows = candles[-150:]
+    if len(rows) < 12:
+        return {"ready": False, "reason": "Candles insuficientes para identificar a estrutura."}
+
+    highs = [float(x["high"]) for x in rows]
+    lows = [float(x["low"]) for x in rows]
+    pivots = []
+    # Fractal confirmado: dois candles fechados de cada lado.
+    for i in range(2, len(rows) - 2):
+        is_high = highs[i] > max(highs[i-2:i] + highs[i+1:i+3])
+        is_low = lows[i] < min(lows[i-2:i] + lows[i+1:i+3])
+        if is_low:
+            pivots.append((i, "L", lows[i]))
+        if is_high:
+            pivots.append((i, "H", highs[i]))
+    pivots.sort(key=lambda x: x[0])
+
+    setup = None
+    for j in range(len(pivots) - 2):
+        a, b, c = pivots[j:j+3]
+        if side == "CALL" and (a[1] == "L" and b[1] == "H" and c[1] == "L"
+                               and a[2] < b[2] and c[2] > a[2]):
+            setup = (a, b, c)
+        elif side == "PUT" and (a[1] == "H" and b[1] == "L" and c[1] == "H"
+                                and a[2] > b[2] and c[2] < a[2]):
+            setup = (a, b, c)
+    if not setup:
+        return {"ready": False, "reason": "Estrutura A-B-C de impulso e pullback ainda não confirmada."}
+
+    a, b, c = setup
+    impulse = abs(b[2] - a[2])
+    if impulse <= 0:
+        return {"ready": False, "reason": "Amplitude do impulso inválida."}
+    try:
+        tick = float(tick_size or 0.0)
+    except (TypeError, ValueError):
+        tick = 0.0
+    if not math.isfinite(tick) or tick <= 0:
+        # Inferência conservadora pela precisão dos preços recebidos.
+        sample = str(rows[-1].get("close", ""))
+        decimals = len(sample.split(".", 1)[1].rstrip("0")) if "." in sample else 0
+        tick = 10 ** (-decimals) if decimals else max(abs(float(rows[-1]["close"])) * 1e-6, 1e-8)
+    buffer = tick * 2.0
+    pullback = c[2]
+    if side == "CALL":
+        stop = pullback - buffer
+        tp1 = pullback + impulse * 1.272
+        tp2 = pullback + impulse * 1.618
+    else:
+        stop = pullback + buffer
+        tp1 = pullback - impulse * 1.272
+        tp2 = pullback - impulse * 1.618
+
+    digits = max(0, min(10, int(round(-math.log10(tick))) if tick < 1 else 0))
+    return {
+        "ready": True,
+        "direction": side,
+        "structure": {
+            "A": {"time": int(rows[a[0]]["time"]), "price": a[2]},
+            "B": {"time": int(rows[b[0]]["time"]), "price": b[2]},
+            "C": {"time": int(rows[c[0]]["time"]), "price": c[2]},
+        },
+        "entry_reference": float(rows[-1]["close"]),
+        "stop_loss": round(stop, digits),
+        "take_profit_1": round(tp1, digits),
+        "take_profit_2": round(tp2, digits),
+        "fib_extension_1": 1.272,
+        "fib_extension_2": 1.618,
+        "stop_buffer_ticks": 2,
+        "tick_size": tick,
+        "method": "ABC_CONFIRMED_SWINGS",
+    }
+
+
 @api.get("/mt5/candles/{symbol}")
 async def mt5_bridge_get_candles(symbol: str, user=Depends(get_current_user)):
     doc = await db.mt5_market_candles.find_one({"_id": f"{symbol}|M1"}, {"_id": 0})
     if not doc:
         raise HTTPException(status_code=404, detail="Ainda não há candles M1 recebidos para esse ativo.")
+    candles = doc.get("candles") or []
+    analysis_rows = [
+        {**item, "volume": item.get("tick_volume", item.get("real_volume", 0))}
+        for item in candles
+    ]
+    try:
+        strategy_result = analyze_candles(analysis_rows)
+    except Exception as exc:
+        logger.warning("Falha ao analisar candles MT5 para plano Fibonacci %s: %s", symbol, exc)
+        strategy_result = {"ready": False, "reason": "Falha na análise técnica."}
+    direction = str(strategy_result.get("direction") or "NEUTRO").upper()
+    doc["strategy"] = {
+        "ready": bool(strategy_result.get("ready", True)),
+        "direction": direction,
+        "confidence": strategy_result.get("confidence"),
+        "reason": strategy_result.get("reason") or strategy_result.get("signal_reason"),
+    }
+    doc["trade_plan"] = _mt5_fibonacci_trade_plan(
+        candles, direction, float(doc.get("tick_size") or 0.0)
+    )
     return doc
 
 
