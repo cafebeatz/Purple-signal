@@ -1,8 +1,4 @@
-"""Local Windows bridge: ActivTrades MetaTrader 5 Demo -> Purple Signal Render API.
-
-This connector only publishes account metadata, open positions and CLOSED M1
-candles. It never submits, modifies or closes orders.
-"""
+"""Purple Signal local bridge: real ActivTrades MT5 Demo data and order execution."""
 from __future__ import annotations
 
 import os
@@ -26,7 +22,7 @@ def configure_first_run() -> None:
     if ENV_FILE.exists():
         return
     import getpass
-    print("\\n=== Configuração inicial do Purple Signal MT5 ===")
+    print("\n=== Configuração inicial do Purple Signal MT5 ===")
     print("O token deve ser o MESMO configurado em MT5_BRIDGE_TOKEN no Render.")
     token = input("MT5_BRIDGE_TOKEN: ").strip()
     password = getpass.getpass("Senha da conta DEMO ActivTrades (não será exibida): ")
@@ -45,7 +41,7 @@ def configure_first_run() -> None:
         "LOG_LEVEL": "INFO",
     }
     import json
-    ENV_FILE.write_text("".join(f"{key}={json.dumps(value)}\\n" for key, value in values.items()), encoding="utf-8")
+    ENV_FILE.write_text("".join(f"{key}={json.dumps(value)}\n" for key, value in values.items()), encoding="utf-8")
     print(f"Configuração salva em: {ENV_FILE}")
 
 
