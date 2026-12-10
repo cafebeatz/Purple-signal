@@ -3566,65 +3566,63 @@ def analyze_candles(candles: list[dict]) -> dict:
             signal_reason = "CRUZAMENTO_DE_BAIXA_CONFIRMADO_PELO_IFR"
             signal_confidence = 85
         else:
-            # 2) Reversão por exaustão: zona tocada há 1 ou 2 candles,
-            # seguida de candles de confirmação na direção contrária.
+            # 2) Reversão por exaustão: exige exatamente 2 candles
+            # fechados após o toque na zona; nunca antecipa após apenas 1.
             exhaustion_candidates = []
-            for touch_idx in (len(signal_df) - 3, len(signal_df) - 2):
-                if touch_idx < 1:
-                    continue
+            touch_idx = len(signal_df) - 3
+            if touch_idx >= 1:
                 bars_after = len(signal_df) - 1 - touch_idx
-                if bars_after not in (1, 2):
-                    continue
+                if bars_after == 2:
 
-                touch_rsi = float(rsi_values.iloc[touch_idx])
-                touch_e9 = float(ema9_values.iloc[touch_idx])
-                touch_e20 = float(ema20_values.iloc[touch_idx])
-                touch_e9_prev = float(ema9_values.iloc[touch_idx - 1])
-                touch_e20_prev = float(ema20_values.iloc[touch_idx - 1])
+                    touch_rsi = float(rsi_values.iloc[touch_idx])
+                    touch_e9 = float(ema9_values.iloc[touch_idx])
+                    touch_e20 = float(ema20_values.iloc[touch_idx])
+                    touch_e9_prev = float(ema9_values.iloc[touch_idx - 1])
+                    touch_e20_prev = float(ema20_values.iloc[touch_idx - 1])
 
-                following = signal_df.iloc[touch_idx + 1:]
-                bearish_candles = bool((following["close"] < following["open"]).all())
-                bullish_candles = bool((following["close"] > following["open"]).all())
+                    following = signal_df.iloc[touch_idx + 1:]
+                    bearish_candles = bool((following["close"] < following["open"]).all())
+                    bullish_candles = bool((following["close"] > following["open"]).all())
 
-                # Venda: IFR tocou 72–75 com médias ascendentes;
-                # aguarda 1–2 candles de baixa e IFR abaixo de 70.
-                if (
-                    72 <= touch_rsi <= 75
-                    and touch_e9 > touch_e20
-                    and touch_e9 > touch_e9_prev
-                    and touch_e20 >= touch_e20_prev
-                    and bearish_candles
-                    and rsi_now < 70
-                ):
-                    exhaustion_candidates.append(("PUT", touch_idx, bars_after, touch_rsi))
+                    # Venda: IFR tocou 72–75 com médias ascendentes;
+                    # aguarda 1–2 candles de baixa e IFR abaixo de 70.
+                    if (
+                        72 <= touch_rsi <= 75
+                        and touch_e9 > touch_e20
+                        and touch_e9 > touch_e9_prev
+                        and touch_e20 >= touch_e20_prev
+                        and bearish_candles
+                        and rsi_now < 70
+                    ):
+                        exhaustion_candidates.append(("PUT", touch_idx, bars_after, touch_rsi))
 
-                # Compra: IFR tocou 15–18 com médias descendentes;
-                # aguarda 1–2 candles de alta e IFR acima de 30.
-                if (
-                    15 <= touch_rsi <= 18
-                    and touch_e9 < touch_e20
-                    and touch_e9 < touch_e9_prev
-                    and touch_e20 <= touch_e20_prev
-                    and bullish_candles
-                    and rsi_now > 30
-                ):
-                    exhaustion_candidates.append(("CALL", touch_idx, bars_after, touch_rsi))
+                    # Compra: IFR tocou 15–18 com médias descendentes;
+                    # aguarda 1–2 candles de alta e IFR acima de 30.
+                    if (
+                        15 <= touch_rsi <= 18
+                        and touch_e9 < touch_e20
+                        and touch_e9 < touch_e9_prev
+                        and touch_e20 <= touch_e20_prev
+                        and bullish_candles
+                        and rsi_now > 30
+                    ):
+                        exhaustion_candidates.append(("CALL", touch_idx, bars_after, touch_rsi))
 
-            if exhaustion_candidates:
-                # Se houver mais de uma condição válida, usa o toque mais recente.
-                chosen = max(exhaustion_candidates, key=lambda item: item[1])
-                signal_direction = chosen[0]
-                signal_mode = "RSI_EXHAUSTION_REVERSAL"
-                signal_reason = (
-                    "EXAUSTAO_DE_SOBRECOMPRA_COM_"
-                    + str(chosen[2])
-                    + "_CANDLE(S)_DE_BAIXA"
-                    if signal_direction == "PUT"
-                    else "EXAUSTAO_DE_SOBREVENDA_COM_"
-                    + str(chosen[2])
-                    + "_CANDLE(S)_DE_ALTA"
-                )
-                signal_confidence = 88
+                if exhaustion_candidates:
+                    # Se houver mais de uma condição válida, usa o toque mais recente.
+                    chosen = max(exhaustion_candidates, key=lambda item: item[1])
+                    signal_direction = chosen[0]
+                    signal_mode = "RSI_EXHAUSTION_REVERSAL"
+                    signal_reason = (
+                        "EXAUSTAO_DE_SOBRECOMPRA_COM_"
+                        + str(chosen[2])
+                        + "_CANDLE(S)_DE_BAIXA"
+                        if signal_direction == "PUT"
+                        else "EXAUSTAO_DE_SOBREVENDA_COM_"
+                        + str(chosen[2])
+                        + "_CANDLE(S)_DE_ALTA"
+                    )
+                    signal_confidence = 88
 
         indicators.update({
             "strategy_version": "EMA9_EMA20_RSI14_TREND_AND_EXHAUSTION",
