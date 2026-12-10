@@ -3587,10 +3587,9 @@ def analyze_candles(candles: list[dict]) -> dict:
         bearish_aligned = e9_now < e20_now
 
         # Zonas extremas impedem a entrada imediata a favor da tendência.
-        in_sell_exhaustion_zone = rsi_now >= 65
-        # A busca compradora começa assim que o RSI entra na faixa 30–15;
-        # impede continuação automática da venda enquanto a reversão é avaliada.
-        in_buy_exhaustion_zone = rsi_now <= 30
+        in_sell_exhaustion_zone = rsi_now >= 71.5
+        # A busca compradora começa em 28,5 e segue até o extremo 11.
+        in_buy_exhaustion_zone = rsi_now <= 28.5
         outside_exhaustion = not (in_sell_exhaustion_zone or in_buy_exhaustion_zone)
 
         # 1) Caminho rápido: cruzamento recém-ocorrido + vela forte + fluxo alinhado.
@@ -3650,48 +3649,35 @@ def analyze_candles(candles: list[dict]) -> dict:
                 signal_reason = "IFR_ABAIXO_DE_50_COM_UMA_VELA_FECHADA_FORTE_E_FLUXO_VENDEDOR"
                 signal_confidence = 86
             else:
-                # 3) Exaustão: mantém a exigência de 2 candles fechados após o toque.
-                # Os dois candles precisam apontar para a reversão; o segundo também
-                # precisa passar no teste completo de força do corpo e dos pavios.
-                touch_idx = len(signal_df) - 3
+                # 3) Exaustão: após o RSI tocar a zona extrema, aguarda UMA vela
+                # fechada para confirmar a virada por RSI, força da vela e fluxo.
+                # Nesta faixa as médias móveis são ignoradas: não podem bloquear reversões.
+                touch_idx = len(signal_df) - 2
                 if touch_idx >= 1:
                     touch_rsi = float(rsi_values.iloc[touch_idx])
-                    touch_e9 = float(ema9_values.iloc[touch_idx])
-                    touch_e20 = float(ema20_values.iloc[touch_idx])
-                    touch_e9_prev = float(ema9_values.iloc[touch_idx - 1])
-                    touch_e20_prev = float(ema20_values.iloc[touch_idx - 1])
-                    following = signal_df.iloc[touch_idx + 1:]
-                    two_bearish = len(following) == 2 and bool((following["close"] < following["open"]).all())
-                    two_bullish = len(following) == 2 and bool((following["close"] > following["open"]).all())
+                    confirmation_candle = signal_df.iloc[-1]
+                    one_bearish = bool(confirmation_candle["close"] < confirmation_candle["open"])
+                    one_bullish = bool(confirmation_candle["close"] > confirmation_candle["open"])
 
-                    # A busca de reversão começa antes de o RSI atravessar totalmente
-                    # o nível de referência: recuperação 25–30 para CALL e recuo 65–70 para PUT.
-                    # As EMAs precisam mostrar a tendência anterior; velas e fluxo confirmam a virada.
                     if (
-                        70 <= touch_rsi <= 85
-                        and touch_e9 > touch_e20
-                        and touch_e9 > touch_e9_prev
-                        and touch_e20 >= touch_e20_prev
-                        and 65 <= rsi_now <= 70
+                        71.5 <= touch_rsi <= 89
+                        and rsi_now < touch_rsi
                         and rsi_now < rsi_prev
-                        and two_bearish and sell_force["valid"] and flow_sell_ok
+                        and one_bearish and sell_force["valid"] and flow_sell_ok
                     ):
                         signal_direction = "PUT"
-                        signal_mode = "RSI_EXHAUSTION_REVERSAL_SEARCH_TWO_CANDLES"
-                        signal_reason = "RSI_RECUANDO_PARA_65_COM_TENDENCIA_ANTERIOR_DE_ALTA_2_VELAS_FORTES_E_FLUXO_VENDEDOR"
+                        signal_mode = "RSI_EXHAUSTION_REVERSAL_SEARCH_ONE_CANDLE"
+                        signal_reason = "RSI_EXAUSTAO_71_5_89_RECUANDO_COM_UMA_VELA_FORTE_E_FLUXO_VENDEDOR_MEDIAS_IGNORADAS"
                         signal_confidence = 90
                     elif (
-                        15 <= touch_rsi <= 30
-                        and touch_e9 < touch_e20
-                        and touch_e9 < touch_e9_prev
-                        and touch_e20 <= touch_e20_prev
-                        and 25 <= rsi_now <= 30
+                        11 <= touch_rsi <= 28.5
+                        and rsi_now > touch_rsi
                         and rsi_now > rsi_prev
-                        and two_bullish and buy_force["valid"] and flow_buy_ok
+                        and one_bullish and buy_force["valid"] and flow_buy_ok
                     ):
                         signal_direction = "CALL"
-                        signal_mode = "RSI_EXHAUSTION_REVERSAL_SEARCH_TWO_CANDLES"
-                        signal_reason = "RSI_RECUPERANDO_PARA_30_COM_TENDENCIA_ANTERIOR_DE_BAIXA_2_VELAS_FORTES_E_FLUXO_COMPRADOR"
+                        signal_mode = "RSI_EXHAUSTION_REVERSAL_SEARCH_ONE_CANDLE"
+                        signal_reason = "RSI_EXAUSTAO_11_28_5_RECUPERANDO_COM_UMA_VELA_FORTE_E_FLUXO_COMPRADOR_MEDIAS_IGNORADAS"
                         signal_confidence = 90
 
         indicators.update({
@@ -3709,12 +3695,12 @@ def analyze_candles(candles: list[dict]) -> dict:
             "rsi_trend_buy_threshold": 51,
             "rsi_trend_sell_threshold": 50,
             "rsi_exhaustion_sell_zone": [70, 85],
-            "rsi_exhaustion_sell_trigger": 65,
-            "rsi_exhaustion_sell_reversal_search": [70, 85],
-            "rsi_exhaustion_buy_zone": [15, 30],
-            "rsi_exhaustion_buy_trigger": 30,
-            "rsi_exhaustion_buy_reversal_search": [25, 30],
-            "exhaustion_confirmation_candles": 2,
+            "rsi_exhaustion_sell_trigger": 71.5,
+            "rsi_exhaustion_sell_reversal_search": [71.5, 89],
+            "rsi_exhaustion_buy_zone": [11, 28.5],
+            "rsi_exhaustion_buy_trigger": 28.5,
+            "rsi_exhaustion_buy_reversal_search": [11, 28.5],
+            "exhaustion_confirmation_candles": 1,
             "exhaustion_confirmation_candles_exact": True,
             "entry_trigger_mode": signal_mode,
             "entry_trigger_reason": signal_reason,
