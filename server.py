@@ -2240,7 +2240,7 @@ async def _scan_loop(user_id: str) -> None:
 
             # Lotes de dez ativos equilibram velocidade de varredura e carga na corretora.
             # O ranking continua sendo atualizado a cada lote, sem limitar o total de ativos.
-            batch_size = 10
+            batch_size = 30
             for batch_start in range(0, len(assets), batch_size):
                 batch = assets[batch_start:batch_start + batch_size]
                 counts = {
@@ -2746,7 +2746,7 @@ async def _scan_loop(user_id: str) -> None:
                 # fechamento temporal da vela e as proteções/claim atômico.
                 await _process_delayed_entries(user_id, state, session)
 
-                # Confere liquidações entre lotes de 10 ativos. A consulta de
+                # Confere liquidações entre lotes de 30 ativos. A consulta de
                 # resultado tem prioridade sobre novas leituras de candles no broker.
                 await _settle_pending(user_id, session)
 
