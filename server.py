@@ -2645,6 +2645,107 @@ async def _scan_loop(user_id: str) -> None:
                 state["best"] = partial_signals[0] if partial_signals else None
                 state["candles"] = candle_cache
 
+                # Despacha sinais aprovados assim que o lote termina, sem aguardar
+                # a varredura de todos os ativos. O broker mantém prioridade BUY
+                # sobre consultas de candles no canal compartilhado.
+                manual_selection_waiting = bool(state.get("auto_trade") and await db.signals.find_one({
+                    "user_id": user_id,
+                    "session_id": state["session_id"],
+                    "result": "PENDENTE",
+                    "approval_status": {"$in": [
+                        "AGUARDANDO_REAVALIACAO",
+                        "EXECUTANDO_REAVALIACAO",
+                        "AUTOMATICO_ENVIADO",
+                        "CONFIRMADO",
+                        "ENVIO_INDETERMINADO",
+                    ]},
+                    "manual_rank_selection": True,
+                }, {"_id": 1}))
+                dispatch_candidate = None
+                for ranked_candidate in sorted(
+                    signal_results,
+                    key=lambda item: (
+                        bool(item.get("entry_confirmed")),
+                        float(item.get("confidence") or 0) >= float(state.get("min_confidence") or 0),
+                        float((item.get("indicators") or {}).get("module_filter_score") or 0),
+                        float(item.get("scanner_score") or 0),
+                        float(item.get("learning_score", item.get("confidence") or 0)),
+                        float(item.get("confidence") or 0),
+                    ),
+                    reverse=True,
+                ):
+                    ranked_asset = str(ranked_candidate.get("asset") or "")
+                    ranked_option = str(ranked_candidate.get("option_type") or "binary").lower()
+                    ranked_candle = int(ranked_candidate.get("candle_ts") or 0)
+                    ranked_key = f"{ranked_asset}:{ranked_option}"
+                    if not ranked_asset or ranked_candle <= 0:
+                        continue
+                    if state["last_signal_candle"].get(ranked_key) == ranked_candle:
+                        continue
+                    already_registered = await db.signals.find_one(
+                        {
+                            "user_id": user_id,
+                            "session_id": state["session_id"],
+                            "asset": ranked_asset,
+                            "option_type": ranked_option,
+                            "candle_ts": ranked_candle,
+                        },
+                        {"_id": 1},
+                    )
+                    if already_registered:
+                        state["last_signal_candle"][ranked_key] = ranked_candle
+                        continue
+                    dispatch_candidate = ranked_candidate
+                    break
+
+                auto_candidate_ready = bool(
+                    state.get("auto_trade")
+                    and dispatch_candidate
+                    and dispatch_candidate.get("entry_confirmed")
+                    and dispatch_candidate.get("signal_ready")
+                    and str(dispatch_candidate.get("direction") or "").upper() in {"CALL", "PUT"}
+                    and dispatch_candidate.get("execution_available")
+                    and float(dispatch_candidate.get("confidence") or 0) >= float(state.get("min_confidence") or 0)
+                )
+                confirmed_candidate_ready = bool(
+                    dispatch_candidate
+                    and dispatch_candidate.get("entry_confirmed")
+                    and float(dispatch_candidate.get("confidence") or 0) >= float(state.get("min_confidence") or 0)
+                )
+                if dispatch_candidate and (confirmed_candidate_ready or auto_candidate_ready) and not manual_selection_waiting:
+                    selected = dispatch_candidate
+                    signal_key = f"{selected['asset']}:{selected.get('option_type') or 'binary'}"
+                    doc = _signal_doc(user_id, selected, tf, session, state)
+                    state["last_signal_candle"][signal_key] = int(selected["candle_ts"])
+                    await db.signals.insert_one(doc)
+                    logger.info(
+                        "Oportunidade confirmada encaminhada imediatamente após lote "
+                        "signal=%s asset=%s direction=%s confidence=%.1f lote=%d/%d",
+                        doc.get("id"), selected.get("asset"), selected.get("direction"),
+                        float(selected.get("confidence") or 0), batch_start // batch_size + 1,
+                        (len(assets) + batch_size - 1) // batch_size,
+                    )
+                    state["message"] = (
+                        f"Sinal automático aprovado {tf} {str(selected.get('option_type') or 'binary').upper()}: "
+                        f"{selected['asset']} {selected['direction']} ({selected['confidence']}%) — aguardando fechamento da vela para envio."
+                        if auto_candidate_ready and not confirmed_candidate_ready else
+                        f"Sinal identificado {tf} {str(selected.get('option_type') or 'binary').upper()}: "
+                        f"{selected['asset']} {selected['direction']} ({selected['confidence']}%) — preparando entrada."
+                    )
+                elif dispatch_candidate and not manual_selection_waiting:
+                    logger.debug(
+                        "Candidato ainda não autorizado para despacho signal_asset=%s direction=%s "
+                        "confirmed=%s confidence=%.1f required=%.1f",
+                        dispatch_candidate.get("asset"), dispatch_candidate.get("direction"),
+                        bool(dispatch_candidate.get("entry_confirmed")),
+                        float(dispatch_candidate.get("confidence") or 0),
+                        float(state.get("min_confidence") or 0),
+                    )
+
+                # Processa entradas pendentes a cada lote. A função preserva o
+                # fechamento temporal da vela e as proteções/claim atômico.
+                await _process_delayed_entries(user_id, state, session)
+
                 # Confere liquidações entre lotes de 10 ativos. A consulta de
                 # resultado tem prioridade sobre novas leituras de candles no broker.
                 await _settle_pending(user_id, session)
