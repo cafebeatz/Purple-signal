@@ -145,10 +145,13 @@ def publish_symbol(symbol: str) -> None:
             "spread": int(row["spread"]),
             "real_volume": int(row["real_volume"]),
         })
+    info = mt5.symbol_info(symbol)
+    tick_size = float(getattr(info, "trade_tick_size", 0.0) or getattr(info, "point", 0.0) or 0.0) if info else 0.0
     api_post("/api/mt5/bridge/candles", {
         "symbol": symbol,
         "timeframe": "M1",
         "candles": candles,
+        "tick_size": tick_size,
         "reported_at": datetime.now(timezone.utc).isoformat(),
     })
     log.info("Candles M1 enviados: %s (%d)", symbol, len(candles))
