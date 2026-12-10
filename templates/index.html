@@ -792,9 +792,10 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
         </div>
         <div class="flex gap-2 mt-3">
           <button id="mt5-refresh" class="btn btn-secondary flex-1" type="button">Atualizar MT5</button>
+          <button id="mt5-auto-toggle" class="btn btn-primary flex-1" type="button">Ativar Auto Trade Demo</button>
           <span class="pill self-center" id="mt5-feed-age">Sem feed</span>
         </div>
-        <p class="ps-help mt-3">A conexão é feita pelo conector local no Windows. O painel apenas acompanha os dados confirmados; esta etapa não envia ordens.</p>
+        <p class="ps-help mt-3">A conexão é feita pelo conector local no Windows. Auto Trade envia ordens somente para ActivTrades Demo validada: 0,05 lote, parcial no TP1 (127,2%) e restante no TP2 (161,8%), mantendo o stop estrutural. Conta Real bloqueada.</p>
       </section>
       <section class="ps-card ps-balance-card">
         <div class="ps-card-title"><i data-lucide="wallet"></i><h2>Saldo da corretora</h2></div>
@@ -1176,6 +1177,8 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
     try{
       const d=await api('/mt5/status');
       const connected=!!d.connected;
+      const autoButton=$('mt5-auto-toggle');
+      if(autoButton){autoButton.textContent=d.auto_enabled?'Desativar Auto Trade':'Ativar Auto Trade Demo';autoButton.className='btn '+(d.auto_enabled?'btn-secondary':'btn-primary')+' flex-1';autoButton.disabled=!connected;}
       $('mt5-dot').className='dot '+(connected?'ok':'bad');
       $('mt5-status').textContent=connected?'ActivTrades MT5 conectado':'MT5 desconectado / sem heartbeat';
       $('mt5-login').textContent=d.login||'6297698';
@@ -1221,6 +1224,11 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
     }catch(err){$('mt5-candle-preview').textContent=err.message;$('mt5-fib-plan').textContent=err.message}
   }
   $('mt5-refresh').addEventListener('click',refreshMT5Status);
+  $('mt5-auto-toggle').addEventListener('click',async()=>{
+    const enabled=$('mt5-auto-toggle').textContent.includes('Ativar');
+    try{await api('/mt5/auto-trading',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled})});toast(enabled?'Auto Trade Demo ativado.':'Auto Trade desativado.');await refreshMT5Status()}
+    catch(err){toast(err.message);$('mt5-candle-preview').textContent=err.message}
+  });
   $('mt5-symbol').addEventListener('change',refreshMT5Candles);
   $('broker-disconnect').addEventListener('click',async()=>{
     try{await api('/broker/disconnect',{method:'POST'});brokerConnected=false;updateBrokerUI();$('broker-message').textContent='Desconexão confirmada pelo servidor.';toast('Corretora desconectada.')}
