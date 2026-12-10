@@ -2069,7 +2069,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     macd_cross_down = bool(macd_previous_value >= macd_signal_previous_value and macd_now < macd_signal_now)
     macd_above_signal = bool(macd_now > macd_signal_now)
     macd_below_signal = bool(macd_now < macd_signal_now)
-    # MACD substitui o MACD como confirmação direcional do RSI.
+    # MACD substitui o KDJ como confirmação direcional do RSI.
     rsi_oversold = 10 <= rsi_value <= 24
     entry_call_trigger = bool(macd_cross_up or (macd_above_signal and rsi_value > 31))
     entry_put_trigger = bool(macd_cross_down or (macd_below_signal and rsi_value < 69))
@@ -2086,7 +2086,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     rsi_overbought = rsi_value >= 80
     kdj_overbought = False
     # Guarda a exaustão recente por até 6 velas: o RSI pode sair da faixa
-    # extrema antes de a linha J confirmar a virada.
+    # extrema antes de o MACD confirmar a virada.
     exhaustion_window = 6
     recent_rsi_extremes = rsi14.tail(exhaustion_window)
     recent_j_extremes = j.tail(exhaustion_window)
@@ -2996,62 +2996,30 @@ def _analyze_candles_legacy(candles: list[dict]) -> dict:
 
 
 def _rsi_macd_flow_gate(indicators: dict) -> dict:
-    """Gatilho obrigatório RSI/MACD com confirmação de vela e fluxo.
-
-    Quando a IQ Option não fornece volume, usa fluxo estimado exclusivamente
-    pelos preços/OHLC. Esse fallback nunca é rotulado como volume real.
-    """
+    """Gatilho RSI(14)+MACD(5,13,9), com confirmação de vela e fluxo."""
     rsi_value = float(indicators.get("rsi", 50.0) or 50.0)
-    j = float(indicators.get("kdj_j", 50.0) or 50.0)
-    k = float(indicators.get("kdj_k", 50.0) or 50.0)
-    d = float(indicators.get("kdj_d", 50.0) or 50.0)
-    j_prev = float(indicators.get("kdj_j_previous", j) or j)
-    k_prev = float(indicators.get("kdj_k_previous", k) or k)
-    d_prev = float(indicators.get("kdj_d_previous", d) or d)
-
-    # RSI: acima de 41 habilita compra; abaixo de 41 habilita venda.
-    # MACD: compra quando J e K estão acima de D; venda quando D e K
-    # estão acima de J. Cruzamentos isolados não substituem esse alinhamento.
-    rsi_call = rsi_value > 41.0
-    rsi_put = rsi_value < 41.0
-    kdj_call = j > d and k > d
-    kdj_put = d > j and k > j
-    j_below_both = d > j and k > j
-    j_above_both = j > d and k > d
-    j_crossed_down = (j_prev >= d_prev and j < d) or (k_prev <= d_prev and k > d)
-    j_crossed_up = (j_prev <= d_prev and j > d) or (k_prev <= d_prev and k > d)
+    macd_line = float(indicators.get("macd_line", 0.0) or 0.0)
+    macd_signal = float(indicators.get("macd_signal", 0.0) or 0.0)
+    macd_call = macd_line > macd_signal
+    macd_put = macd_line < macd_signal
+    rsi_call = rsi_value > 50.0
+    rsi_put = rsi_value < 50.0
 
     candidate = (
-        "CALL" if rsi_call and kdj_call else
-        "PUT" if rsi_put and kdj_put else
+        "CALL" if rsi_call and macd_call else
+        "PUT" if rsi_put and macd_put else
         "NEUTRO"
     )
-
     if candidate == "NEUTRO":
-        if 41.0 <= rsi_value <= 51.0:
-            reason = "AGUARDANDO_RSI_SAIR_DA_FAIXA_41_51"
-        elif rsi_put and not kdj_put:
-            reason = "AGUARDANDO_MACD_CONFIRMAR_VENDA"
-        elif rsi_call and not kdj_call:
-            reason = "AGUARDANDO_MACD_CONFIRMAR_COMPRA"
-        else:
-            reason = "AGUARDANDO_ALINHAMENTO_RSI_MACD"
         return {
-            "passed": False, "direction": "NEUTRO",
-            "reason": reason,
+            "passed": False,
+            "direction": "NEUTRO",
+            "reason": "AGUARDANDO_ALINHAMENTO_RSI_MACD",
             "rsi": round(rsi_value, 2),
-            "rsi_call_threshold": 41.0,
-            "rsi_put_threshold": 41.0,
-            "rsi_confirmed_call": rsi_call,
-            "rsi_confirmed_put": rsi_put,
-            "kdj_j_and_k_above_d": bool(kdj_call),
-            "kdj_d_and_k_above_j": bool(kdj_put),
-            "kdj_j_and_k_above_d": bool(kdj_call),
-        "kdj_d_and_k_above_j": bool(kdj_put),
-        "kdj_j_above_k_d": bool(j_above_both),
-            "kdj_j_below_k_d": bool(j_below_both),
-            "kdj_j_crossed_up": bool(j_crossed_up),
-            "kdj_j_crossed_down": bool(j_crossed_down),
+            "macd_line": round(macd_line, 8),
+            "macd_signal": round(macd_signal, 8),
+            "macd_above_signal": macd_call,
+            "macd_below_signal": macd_put,
             "candle_strength_passed": False,
             "volume_passed": False,
             "flow_source": "NOT_EVALUATED",
@@ -3062,9 +3030,6 @@ def _rsi_macd_flow_gate(indicators: dict) -> dict:
     aligned_strength = float(indicators.get(aligned_key, 0.0) or 0.0)
     opposing_strength = float(indicators.get(opposing_key, 0.0) or 0.0)
     candle_direction = str(indicators.get("candle_strength_direction", "NEUTRO")).upper()
-
-    # Mantém força da vela como confirmação, mas evita que o rótulo
-    # NEUTRO de uma única vela bloqueie uma pressão direcional consistente.
     candle_body_flow = float(indicators.get("candle_body_flow", 0.0) or 0.0)
     directional_body_flow = (1.0 if candidate == "CALL" else -1.0) * candle_body_flow
     candle_passed = bool(
@@ -3083,30 +3048,24 @@ def _rsi_macd_flow_gate(indicators: dict) -> dict:
     candle_volume = float(indicators.get("candle_volume_flow", 0.0) or 0.0)
     market_estimate = float(indicators.get("market_flow", 0.0) or 0.0)
     candle_estimate = float(indicators.get("candle_flow", 0.0) or 0.0)
-
     if volume_available:
         flow_source = "REAL_VOLUME"
-        flow_passed = bool(
-            max(sign * market_volume, sign * candle_volume) >= 0.05
-        )
+        flow_passed = bool(max(sign * market_volume, sign * candle_volume) >= 0.05)
         estimated_flow_passed = False
     else:
-        # Fallback OHLC: as duas leituras independentes de preço precisam
-        # apontar para a direção do gatilho; não se apresenta isso como volume.
         flow_source = "OHLC_ESTIMATED"
         estimated_flow_passed = bool(
-            sign * market_estimate >= 0.05
-            and sign * candle_estimate >= 0.05
+            sign * market_estimate >= 0.05 and sign * candle_estimate >= 0.05
         )
         flow_passed = estimated_flow_passed
 
     passed = candle_passed and flow_passed
     reason = (
-        "RSI_MACD_VELA_VOLUME_REAL_CONFIRMADOS" if passed and volume_available else
-        "RSI_MACD_VELA_FLUXO_ESTIMADO_CONFIRMADOS" if passed else
-        "AGUARDANDO_FORCA_DA_VELA" if not candle_passed else
-        "AGUARDANDO_VOLUME_DIRECIONAL" if volume_available else
-        "AGUARDANDO_FLUXO_OHLC_DIRECIONAL"
+        "RSI_MACD_CANDLE_REAL_VOLUME_CONFIRMED" if passed and volume_available else
+        "RSI_MACD_CANDLE_ESTIMATED_FLOW_CONFIRMED" if passed else
+        "WAITING_CANDLE_STRENGTH" if not candle_passed else
+        "WAITING_DIRECTIONAL_VOLUME" if volume_available else
+        "WAITING_OHLC_DIRECTIONAL_FLOW"
     )
     return {
         "passed": passed,
@@ -3114,16 +3073,11 @@ def _rsi_macd_flow_gate(indicators: dict) -> dict:
         "candidate_direction": candidate,
         "reason": reason,
         "rsi": round(rsi_value, 2),
-        "rsi_call_threshold": 41.0,
-        "rsi_put_threshold": 41.0,
-        "rsi_confirmed_call": rsi_call,
-        "rsi_confirmed_put": rsi_put,
-        "kdj_j_above_k_d": bool(j_above_both),
-        "kdj_j_below_k_d": bool(j_below_both),
-        "kdj_j_crossed_up": bool(j_crossed_up),
-        "kdj_j_crossed_down": bool(j_crossed_down),
+        "macd_line": round(macd_line, 8),
+        "macd_signal": round(macd_signal, 8),
+        "macd_above_signal": macd_call,
+        "macd_below_signal": macd_put,
         "candle_strength_passed": candle_passed,
-        "candle_strength_direction": candle_direction,
         "aligned_candle_strength": round(aligned_strength, 1),
         "opposing_candle_strength": round(opposing_strength, 1),
         "volume_passed": flow_passed,
@@ -3139,7 +3093,7 @@ def _rsi_macd_flow_gate(indicators: dict) -> dict:
 
 
 def _price_action_primary_gate(indicators: dict) -> dict:
-    """Decisão integrada RSI(14)+MACD(14,9,3), com confirmação de vela nas reversões centrais."""
+    """Decisão integrada RSI(14)+MACD(5,13,9), com confirmação de vela nas reversões centrais."""
     rsi_value = float(indicators.get("rsi", 50.0) or 50.0)
     rsi_direction = str(indicators.get("rsi_direction", "FLAT")).upper()
     rsi_previous = float(indicators.get("rsi_previous", rsi_value) or rsi_value)
@@ -3215,8 +3169,8 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         and rsi_direction == "UP" and macd_cross_up
     )
 
-    # Regra principal em toda a faixa: RSI acima de 50 + J acima de K e D = CALL;
-    # RSI abaixo de 50 + J abaixo de K e D = PUT.
+    # Regra principal em toda a faixa: RSI acima de 50 + MACD acima da linha de sinal = CALL;
+    # RSI abaixo de 50 + MACD abaixo da linha de sinal = PUT.
     directional_call = bool(rsi_value > 50.0 and macd_above_signal)
     directional_put = bool(rsi_value < 50.0 and macd_below_signal)
 
