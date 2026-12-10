@@ -3668,7 +3668,7 @@ def analyze_candles(candles: list[dict]) -> dict:
                     # o nível de referência: recuperação 25–30 para CALL e recuo 65–70 para PUT.
                     # As EMAs precisam mostrar a tendência anterior; velas e fluxo confirmam a virada.
                     if (
-                        65 <= touch_rsi <= 85
+                        70 <= touch_rsi <= 85
                         and touch_e9 > touch_e20
                         and touch_e9 > touch_e9_prev
                         and touch_e20 >= touch_e20_prev
@@ -3708,9 +3708,9 @@ def analyze_candles(candles: list[dict]) -> dict:
             "rsi_period": 14,
             "rsi_trend_buy_threshold": 51,
             "rsi_trend_sell_threshold": 50,
-            "rsi_exhaustion_sell_zone": [65, 85],
+            "rsi_exhaustion_sell_zone": [70, 85],
             "rsi_exhaustion_sell_trigger": 65,
-            "rsi_exhaustion_sell_reversal_search": [65, 70],
+            "rsi_exhaustion_sell_reversal_search": [70, 85],
             "rsi_exhaustion_buy_zone": [15, 30],
             "rsi_exhaustion_buy_trigger": 30,
             "rsi_exhaustion_buy_reversal_search": [25, 30],
