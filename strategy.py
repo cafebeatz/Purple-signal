@@ -1070,6 +1070,15 @@ def analyze_candles(candles: list[dict]) -> dict:
         "macd_histogram_previous_previous": round(float(macd_histogram_series.iloc[i - 2]), 8),
         "macd_histogram_previous_previous_previous": round(float(macd_histogram_series.iloc[i - 3]), 8),
         "macd_fast_period": 5, "macd_slow_period": 13, "macd_signal_period": 9,
+        "rsi_bullish_divergence": bool(bullish_rsi_divergence),
+        "rsi_bearish_divergence": bool(bearish_rsi_divergence),
+        "rsi_bullish_divergence_detail": bullish_divergence_detail,
+        "rsi_bearish_divergence_detail": bearish_divergence_detail,
+        "rsi_divergence_lookback": divergence_lookback,
+        "signal_candle_body_ratio": round(candle_body_ratio, 3),
+        "signal_candle_close_location": round(candle_close_location, 3),
+        "signal_candle_call_strength": bool(candle_call_strength),
+        "signal_candle_put_strength": bool(candle_put_strength),
         "kdj_j_previous": round(float(j.iloc[ip]), 2),
         "kdj_j_previous_previous": round(float(j.iloc[i - 2]), 2),
         "kdj_j_previous_previous_previous": round(float(j.iloc[i - 3]), 2),
@@ -2069,6 +2078,53 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     macd_cross_down = bool(macd_previous_value >= macd_signal_previous_value and macd_now < macd_signal_now)
     macd_above_signal = bool(macd_now > macd_signal_now)
     macd_below_signal = bool(macd_now < macd_signal_now)
+
+    # Divergência RSI por dois pivôs confirmados, sem usar a vela ainda aberta.
+    divergence_lookback = 30
+    pivot_end = i - 1
+    pivot_start = max(1, pivot_end - divergence_lookback + 1)
+    low_pivots = []
+    high_pivots = []
+    for p in range(pivot_start, pivot_end):
+        if low.iloc[p] <= low.iloc[p - 1] and low.iloc[p] < low.iloc[p + 1]:
+            low_pivots.append(p)
+        if high.iloc[p] >= high.iloc[p - 1] and high.iloc[p] > high.iloc[p + 1]:
+            high_pivots.append(p)
+    bullish_rsi_divergence = False
+    bearish_rsi_divergence = False
+    bullish_divergence_detail = {}
+    bearish_divergence_detail = {}
+    if len(low_pivots) >= 2:
+        p1, p2 = low_pivots[-2], low_pivots[-1]
+        price_lower_low = float(low.iloc[p2]) < float(low.iloc[p1])
+        rsi_higher_low = float(rsi14.iloc[p2]) >= float(rsi14.iloc[p1]) + 1.5
+        bullish_rsi_divergence = bool(price_lower_low and rsi_higher_low)
+        bullish_divergence_detail = {
+            "first_price": float(low.iloc[p1]), "second_price": float(low.iloc[p2]),
+            "first_rsi": float(rsi14.iloc[p1]), "second_rsi": float(rsi14.iloc[p2]),
+        }
+    if len(high_pivots) >= 2:
+        p1, p2 = high_pivots[-2], high_pivots[-1]
+        price_higher_high = float(high.iloc[p2]) > float(high.iloc[p1])
+        rsi_lower_high = float(rsi14.iloc[p2]) <= float(rsi14.iloc[p1]) - 1.5
+        bearish_rsi_divergence = bool(price_higher_high and rsi_lower_high)
+        bearish_divergence_detail = {
+            "first_price": float(high.iloc[p1]), "second_price": float(high.iloc[p2]),
+            "first_rsi": float(rsi14.iloc[p1]), "second_rsi": float(rsi14.iloc[p2]),
+        }
+
+    candle_range = max(float(high.iloc[i] - low.iloc[i]), 1e-12)
+    candle_body_ratio = abs(float(close.iloc[i] - float(df.open.iloc[i]))) / candle_range
+    candle_close_location = (float(close.iloc[i]) - float(low.iloc[i])) / candle_range
+    candle_call_strength = bool(
+        float(close.iloc[i]) > float(df.open.iloc[i])
+        and candle_body_ratio >= 0.55 and candle_close_location >= 0.70
+    )
+    candle_put_strength = bool(
+        float(close.iloc[i]) < float(df.open.iloc[i])
+        and candle_body_ratio >= 0.55 and candle_close_location <= 0.30
+    )
+
     # MACD substitui o KDJ como confirmação direcional do RSI.
     rsi_oversold = 10 <= rsi_value <= 24
     entry_call_trigger = bool(macd_cross_up or (macd_above_signal and rsi_value > 31))
@@ -3131,9 +3187,12 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         and macd_turning_down_previous and macd_line < macd_previous and candle_put_confirmed
     )
 
-    # Exaustão RSI + médias: reversão contra a inclinação das EMAs 9/21.
-    # Compra: ambas caindo, RSI tocou <=25 recentemente e agora cruza acima de 25.
-    # Venda: ambas subindo, RSI tocou >=75 recentemente e agora cruza abaixo de 75.
+    # Entrada obrigatória: cruzamento MACD na vela fechada + divergência RSI
+    # confirmada em pivôs + vela de força fechando na direção do sinal.
+    bullish_divergence = bool(indicators.get("rsi_bullish_divergence", False))
+    bearish_divergence = bool(indicators.get("rsi_bearish_divergence", False))
+    candle_call_strength = bool(indicators.get("signal_candle_call_strength", False))
+    candle_put_strength = bool(indicators.get("signal_candle_put_strength", False))
     ema9_now = float(indicators.get("ema9", 0.0) or 0.0)
     ema21_now = float(indicators.get("ema21", 0.0) or 0.0)
     ema9_prev = float(indicators.get("ema9_previous", ema9_now) or ema9_now)
@@ -3147,60 +3206,28 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     ema_rsi_reversal_call = bool(emas_pointing_down and rsi_touched_25 and rsi_crossed_up_25)
     ema_rsi_reversal_put = bool(emas_pointing_up and rsi_touched_75 and rsi_crossed_down_75)
 
-    # Exaustão MACD/RSI anterior continua disponível como gatilho independente.
-    overbought_exhaustion = bool(
-        indicators.get("exhaustion_overbought_recent", False)
-        or indicators.get("exhaustion_overbought", False)
-        or rsi_touched_75
-    )
-    oversold_exhaustion = bool(
-        indicators.get("exhaustion_oversold_recent", False)
-        or indicators.get("exhaustion_oversold", False)
-        or rsi_touched_25
-    )
-    overbought_age = int(indicators.get("exhaustion_overbought_age", -1) or 0)
-    oversold_age = int(indicators.get("exhaustion_oversold_age", -1) or 0)
-    exhaustion_put = bool(
-        overbought_exhaustion and 0 <= overbought_age < 12
-        and rsi_direction == "DOWN" and macd_cross_down
-    )
-    exhaustion_call = bool(
-        oversold_exhaustion and 0 <= oversold_age < 12
-        and rsi_direction == "UP" and macd_cross_up
-    )
-
-    # Regra principal em toda a faixa: RSI acima de 50 + MACD acima da linha de sinal = CALL;
-    # RSI abaixo de 50 + MACD abaixo da linha de sinal = PUT.
-    directional_call = bool(rsi_value > 50.0 and macd_above_signal)
-    directional_put = bool(rsi_value < 50.0 and macd_below_signal)
-
-    # Virada contra a direção vigente exige confirmação de uma vela fechada.
-    reversal_call_wait = bool(rsi_value < 50.0 and macd_turning_up_previous and not central_reversal_call)
-    reversal_put_wait = bool(rsi_value > 50.0 and macd_turning_down_previous and not central_reversal_put)
-
-    selected = (
-        "CALL" if ema_rsi_reversal_call else
-        "PUT" if ema_rsi_reversal_put else
-        "PUT" if exhaustion_put else
-        "CALL" if exhaustion_call else
-        "CALL" if central_reversal_call else
-        "PUT" if central_reversal_put else
-        "NEUTRO" if reversal_call_wait or reversal_put_wait else
-        "CALL" if directional_call else
-        "PUT" if directional_put else
-        "NEUTRO"
-    )
+    call_entry_confirmed = bool(macd_cross_up and bullish_divergence and candle_call_strength)
+    put_entry_confirmed = bool(macd_cross_down and bearish_divergence and candle_put_strength)
+    selected = "CALL" if call_entry_confirmed else "PUT" if put_entry_confirmed else "NEUTRO"
     mode = (
-        "EMA9_21_RSI_EXHAUSTION_BUY_25" if ema_rsi_reversal_call else
-        "EMA9_21_RSI_EXHAUSTION_SELL_75" if ema_rsi_reversal_put else
-        "RSI_MACD_EXHAUSTION_80_85" if exhaustion_put else
-        "RSI_MACD_EXHAUSTION_10_20" if exhaustion_call else
-        "RSI_BELOW_50_REVERSAL_ONE_CANDLE" if central_reversal_call else
-        "RSI_ABOVE_50_REVERSAL_ONE_CANDLE" if central_reversal_put else
-        "RSI_ABOVE_50_MACD_ABOVE_SIGNAL" if directional_call and selected == "CALL" else
-        "RSI_BELOW_50_MACD_BELOW_SIGNAL" if directional_put and selected == "PUT" else
-        "WAITING_RSI_MACD_ALIGNMENT"
+        "MACD_CROSS_UP_RSI_BULLISH_DIVERGENCE_STRONG_CLOSE" if call_entry_confirmed else
+        "MACD_CROSS_DOWN_RSI_BEARISH_DIVERGENCE_STRONG_CLOSE" if put_entry_confirmed else
+        "WAIT_MACD_RSI_DIVERGENCE_STRONG_CANDLE"
     )
+    passed = selected in {"CALL", "PUT"}
+    direction = selected if passed else "NEUTRO"
+
+    # Força e fluxo são registrados como contexto; não substituem os três gatilhos obrigatórios.
+    market_flow = float(indicators.get("market_flow", 0.0) or 0.0)
+    candle_flow = float(indicators.get("candle_flow", 0.0) or 0.0)
+    sign = 1.0 if selected == "CALL" else -1.0 if selected == "PUT" else 0.0
+    strong_opposing_flow = bool(
+        selected != "NEUTRO"
+        and sign * market_flow <= -0.12 and sign * candle_flow <= -0.12
+    )
+    if strong_opposing_flow:
+        passed = False
+        direction = "NEUTRO"
 
     # Fluxo contrário muito intenso bloqueia; fluxo/estrutura/médias não escolhem direção.
     market_flow = float(indicators.get("market_flow", 0.0) or 0.0)
@@ -3244,24 +3271,28 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     volume_reference_source = "REAL_VOLUME" if volume_available else "OHLC_ESTIMATED"
 
     reason = (
-        "EMA9_21_RSI_EXHAUSTION_REVERSAL_CONFIRMED" if passed and (ema_rsi_reversal_call or ema_rsi_reversal_put) else
-        "RSI_MACD_EXHAUSTION_CONFIRMED" if passed and (exhaustion_put or exhaustion_call) else
-        "RSI_MACD_REVERSAL_CONFIRMED_AFTER_CLOSED_CANDLE" if passed and (central_reversal_call or central_reversal_put) else
-        "RSI_ABOVE_50_MACD_ABOVE_SIGNAL_CONFIRMED" if passed and directional_call else
-        "RSI_BELOW_50_MACD_BELOW_SIGNAL_CONFIRMED" if passed and directional_put else
+        "MACD_RSI_BULLISH_DIVERGENCE_STRONG_CANDLE_CONFIRMED" if passed and direction == "CALL" else
+        "MACD_RSI_BEARISH_DIVERGENCE_STRONG_CANDLE_CONFIRMED" if passed and direction == "PUT" else
         "BLOCKED_BY_STRONG_OPPOSING_FLOW" if strong_opposing_flow else
-        "WAITING_ONE_CLOSED_CANDLE_FOR_REVERSAL" if (
-            reversal_call_wait or reversal_put_wait
-        ) else "WAITING_RSI_MACD_ALIGNMENT"
+        "WAITING_MACD_CROSS_RSI_DIVERGENCE_AND_STRONG_CANDLE"
     )
 
     call_score = 4.0 if direction == "CALL" else 0.0
     put_score = 4.0 if direction == "PUT" else 0.0
-    confirmations = 2 if passed else 0
+    confirmations = 3 if passed else 0
     return {
         "passed": passed, "direction": direction,
         "candidate_direction": selected, "trigger_mode": mode,
         "primary_rsi_macd_aligned": selected != "NEUTRO",
+        "macd_rsi_divergence_entry_confirmed": bool(passed),
+        "rsi_bullish_divergence": bullish_divergence,
+        "rsi_bearish_divergence": bearish_divergence,
+        "strong_call_close": candle_call_strength,
+        "strong_put_close": candle_put_strength,
+        "macd_cross_up_required": True,
+        "macd_cross_down_required": True,
+        "entry_confirmation_rule": "MACD_CROSS_AND_RSI_DIVERGENCE_AND_STRONG_CLOSED_CANDLE",
+
         "fallback_used": False, "fallback_score": 4.0 if selected != "NEUTRO" else 0.0,
         "fallback_confirmations": confirmations, "fallback_context_count": 0,
         "reason": reason, "primary_basis": "RSI14_MACD_5_13_9_INTEGRATED_RULES",
@@ -3287,11 +3318,20 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         "market_structure_direction": indicators.get("market_structure_direction", "NEUTRO"),
         "structure_confirmation": False,
         "rsi_macd_confirmation": passed,
+        "rsi_divergence_confirmation": bool(
+            (direction == "CALL" and bullish_divergence) or
+            (direction == "PUT" and bearish_divergence)
+        ),
+        "strong_candle_confirmation": bool(
+            (direction == "CALL" and candle_call_strength) or
+            (direction == "PUT" and candle_put_strength)
+        ),
         "rsi_overbought_exhaustion": overbought_exhaustion,
         "rsi_oversold_exhaustion": oversold_exhaustion,
         "exhaustion_priority": "REVERSAL_SELL_PRIORITY" if overbought_exhaustion else "REVERSAL_BUY_PRIORITY" if oversold_exhaustion else "NORMAL",
-        "exhaustion_reversal_confirmed": bool(exhaustion_put or exhaustion_call or ema_rsi_reversal_call or ema_rsi_reversal_put),
-        "ema_rsi_exhaustion_reversal": bool(ema_rsi_reversal_call or ema_rsi_reversal_put),
+        "exhaustion_reversal_confirmed": False,
+        "ema_rsi_exhaustion_reversal": False,
+        "ema_rsi_exhaustion_reversal": False,
         "ema9_21_pointing_down": bool(emas_pointing_down),
         "ema9_21_pointing_up": bool(emas_pointing_up),
         "rsi_crossed_up_25_after_exhaustion": bool(ema_rsi_reversal_call),
@@ -3306,10 +3346,15 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         "macd_line": round(macd_line, 8), "macd_signal": round(macd_signal, 8),
         "macd_histogram": round(macd_line - macd_signal, 8),
         "macd_crossed_up": bool(macd_cross_up), "macd_crossed_down": bool(macd_cross_down),
+        "entry_rsi_bullish_divergence": bullish_divergence,
+        "entry_rsi_bearish_divergence": bearish_divergence,
+        "entry_strong_candle_call": candle_call_strength,
+        "entry_strong_candle_put": candle_put_strength,
         "macd_above_signal": bool(macd_above_signal), "macd_below_signal": bool(macd_below_signal),
         "macd_turning_up_previous": bool(macd_turning_up_previous),
         "macd_turning_down_previous": bool(macd_turning_down_previous),
-        "ema_role": "REVERSAL_TRIGGER_WITH_RSI_EXHAUSTION_25_75",
+        "ema_role": "DISPLAY_ONLY_NOT_ENTRY_TRIGGER",
+        "trigger_mode": mode,
         "directional_scores": {"CALL": call_score, "PUT": put_score},
         "directional_confirmations": {"CALL": confirmations if direction == "CALL" else 0, "PUT": confirmations if direction == "PUT" else 0},
         "directional_evidence": {
@@ -3318,7 +3363,7 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         },
         "score_margin": 4.0 if passed else 0.0, "context_count": confirmations,
         "minimum_score": 2.75, "minimum_confirmations": 2,
-        "indicator_priority": ["RSI14_CONTEXT", "MACD_5_13_SIGNAL_CROSS_AND_POSITION", "CLOSED_CANDLE_REVERSAL_CONFIRMATION"],
+        "indicator_priority": ["MACD_5_13_9_CLOSED_CANDLE_CROSS", "RSI14_BULLISH_BEARISH_DIVERGENCE", "STRONG_CLOSED_CANDLE"],
     }
 
 
@@ -3510,10 +3555,12 @@ def analyze_candles(candles: list[dict]) -> dict:
         "rsi_macd_flow_gate_passed": bool(fusion["trigger_gate"].get("passed")),
         "rsi_macd_flow_gate_reason": fusion["trigger_gate"].get("reason"),
         "entry_requires_rsi_direction_confirmation": True,
+        "entry_requires_rsi_divergence": True,
+        "entry_requires_macd_cross": True,
         "entry_requires_macd_signal_relation": True,
-        "entry_requires_candle_strength": False,
+        "entry_requires_candle_strength": True,
         "entry_requires_directional_volume": False,
-        "candle_strength_role": "CONFIRMATION_REFERENCE",
+        "candle_strength_role": "MANDATORY_ENTRY_CONFIRMATION",
         "volume_role": "CONFIRMATION_REFERENCE",
         "candle_volume_affect_direction": False,
         "candle_volume_affect_confidence": True,
