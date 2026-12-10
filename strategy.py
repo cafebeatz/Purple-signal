@@ -3662,29 +3662,34 @@ def analyze_candles(candles: list[dict]) -> dict:
                     two_bearish = len(following) == 2 and bool((following["close"] < following["open"]).all())
                     two_bullish = len(following) == 2 and bool((following["close"] > following["open"]).all())
 
+                    # A busca de reversão começa antes de o RSI atravessar totalmente
+                    # o nível de referência: recuperação 25–30 para CALL e recuo 65–70 para PUT.
+                    # As EMAs precisam mostrar a tendência anterior; velas e fluxo confirmam a virada.
                     if (
                         65 <= touch_rsi <= 75
                         and touch_e9 > touch_e20
                         and touch_e9 > touch_e9_prev
                         and touch_e20 >= touch_e20_prev
+                        and 65 <= rsi_now <= 70
+                        and rsi_now < rsi_prev
                         and two_bearish and sell_force["valid"] and flow_sell_ok
-                        and rsi_now < 65
                     ):
                         signal_direction = "PUT"
-                        signal_mode = "RSI_EXHAUSTION_TWO_CLOSED_STRENGTH_CANDLES"
-                        signal_reason = "EXAUSTAO_DE_SOBRECOMPRA_COM_2_VELAS_FECHADAS_FORTES_E_FLUXO_VENDEDOR"
+                        signal_mode = "RSI_EXHAUSTION_REVERSAL_SEARCH_TWO_CANDLES"
+                        signal_reason = "RSI_RECUANDO_PARA_65_COM_TENDENCIA_ANTERIOR_DE_ALTA_2_VELAS_FORTES_E_FLUXO_VENDEDOR"
                         signal_confidence = 90
                     elif (
                         15 <= touch_rsi <= 18
                         and touch_e9 < touch_e20
                         and touch_e9 < touch_e9_prev
                         and touch_e20 <= touch_e20_prev
+                        and 25 <= rsi_now <= 30
+                        and rsi_now > rsi_prev
                         and two_bullish and buy_force["valid"] and flow_buy_ok
-                        and rsi_now > 30
                     ):
                         signal_direction = "CALL"
-                        signal_mode = "RSI_EXHAUSTION_TWO_CLOSED_STRENGTH_CANDLES"
-                        signal_reason = "EXAUSTAO_DE_SOBREVENDA_COM_2_VELAS_FECHADAS_FORTES_E_FLUXO_COMPRADOR"
+                        signal_mode = "RSI_EXHAUSTION_REVERSAL_SEARCH_TWO_CANDLES"
+                        signal_reason = "RSI_RECUPERANDO_PARA_30_COM_TENDENCIA_ANTERIOR_DE_BAIXA_2_VELAS_FORTES_E_FLUXO_COMPRADOR"
                         signal_confidence = 90
 
         indicators.update({
@@ -3703,8 +3708,10 @@ def analyze_candles(candles: list[dict]) -> dict:
             "rsi_trend_sell_threshold": 50,
             "rsi_exhaustion_sell_zone": [65, 75],
             "rsi_exhaustion_sell_trigger": 65,
+            "rsi_exhaustion_sell_reversal_search": [65, 70],
             "rsi_exhaustion_buy_zone": [15, 18],
             "rsi_exhaustion_buy_trigger": 30,
+            "rsi_exhaustion_buy_reversal_search": [25, 30],
             "exhaustion_confirmation_candles": 2,
             "exhaustion_confirmation_candles_exact": True,
             "entry_trigger_mode": signal_mode,
