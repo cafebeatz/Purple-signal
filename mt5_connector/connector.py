@@ -199,37 +199,42 @@ def main() -> None:
     last_heartbeat = 0.0
     last_command_poll = 0.0
     last_position_check = 0.0
+    last_market_poll = 0.0
+    symbols = []
     try:
         while True:
-            if not mt5.terminal_info() or not mt5.terminal_info().connected:
+            terminal = mt5.terminal_info()
+            if not terminal or not terminal.connected:
                 raise RuntimeError("Terminal MT5 perdeu a conexão. Reconecte no MetaTrader.")
             now = time.monotonic()
-            symbols = get_visible_symbols()
-            if not symbols:
-                log.warning("Market Watch vazio: adicione os ativos desejados no MT5.")
             if now - last_heartbeat >= 25:
+                symbols = get_visible_symbols()
                 api_post("/api/mt5/bridge/heartbeat", account_snapshot(symbols))
                 last_heartbeat = now
                 log.info("Heartbeat enviado; %d ativos no Market Watch.", len(symbols))
-            if symbols:
-                batch = symbols[cursor:cursor + BATCH_SIZE]
-                if not batch:
-                    cursor = 0
-                    batch = symbols[:BATCH_SIZE]
-                for symbol in batch:
-                    try:
-                        publish_symbol(symbol)
-                    except Exception as exc:
-                        log.warning("Falha ao publicar %s: %s", symbol, exc)
-                cursor = (cursor + len(batch)) % max(1, len(symbols))
-            now = time.monotonic()
+            if now - last_market_poll >= POLL_SECONDS:
+                symbols = get_visible_symbols()
+                if not symbols:
+                    log.warning("Market Watch vazio: adicione os ativos desejados no MT5.")
+                else:
+                    batch = symbols[cursor:cursor + BATCH_SIZE]
+                    if not batch:
+                        cursor = 0
+                        batch = symbols[:BATCH_SIZE]
+                    for symbol in batch:
+                        try:
+                            publish_symbol(symbol)
+                        except Exception as exc:
+                            log.warning("Falha ao publicar %s: %s", symbol, exc)
+                    cursor = (cursor + len(batch)) % max(1, len(symbols))
+                last_market_poll = now
             if now - last_command_poll >= 2:
                 execution.poll_order_command(mt5, api_get, api_post, get_visible_symbols, LOGIN, SERVER, ROOT)
                 last_command_poll = now
             if now - last_position_check >= 1:
                 execution.manage_open_positions(mt5, ROOT)
                 last_position_check = now
-            time.sleep(POLL_SECONDS)
+            time.sleep(1)
     except KeyboardInterrupt:
         log.info("Encerrando ponte MT5...")
     finally:
