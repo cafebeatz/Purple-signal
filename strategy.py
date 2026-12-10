@@ -3522,4 +3522,149 @@ def analyze_candles(candles: list[dict]) -> dict:
         "price": float(base.get("price", 0.0) or 0.0),
         "indicators": indicators,
     })
+
+    # Estratégia principal EMA 9/20 + IFR 14.
+    # Usa exclusivamente candles fechados recebidos pelo scanner.
+    signal_df = pd.DataFrame(candles).copy()
+    for col in ("open", "high", "low", "close"):
+        signal_df[col] = pd.to_numeric(signal_df[col], errors="coerce")
+    signal_df = signal_df.dropna(subset=["open", "high", "low", "close"]).reset_index(drop=True)
+
+    signal_direction = "NEUTRO"
+    signal_mode = "NONE"
+    signal_reason = "AGUARDANDO_GATILHO_EMA_RSI"
+    signal_confidence = 0
+    ema9_values = pd.Series(dtype=float)
+    ema20_values = pd.Series(dtype=float)
+    rsi_values = pd.Series(dtype=float)
+
+    if len(signal_df) >= 25:
+        close_values = signal_df["close"].astype(float)
+        ema9_values = ema(close_values, 9)
+        ema20_values = ema(close_values, 20)
+        rsi_values = rsi(close_values, 14)
+
+        e9_now = float(ema9_values.iloc[-1])
+        e20_now = float(ema20_values.iloc[-1])
+        e9_prev = float(ema9_values.iloc[-2])
+        e20_prev = float(ema20_values.iloc[-2])
+        rsi_now = float(rsi_values.iloc[-1])
+
+        # 1) Cruzamento a favor da tendência: o cruzamento precisa ocorrer
+        # no candle fechado mais recente.
+        bullish_cross = e9_prev <= e20_prev and e9_now > e20_now and rsi_now > 51
+        bearish_cross = e9_prev >= e20_prev and e9_now < e20_now and rsi_now < 51
+
+        if bullish_cross:
+            signal_direction = "CALL"
+            signal_mode = "EMA9_CROSS_ABOVE_EMA20_RSI_ABOVE_51"
+            signal_reason = "CRUZAMENTO_DE_ALTA_CONFIRMADO_PELO_IFR"
+            signal_confidence = 85
+        elif bearish_cross:
+            signal_direction = "PUT"
+            signal_mode = "EMA9_CROSS_BELOW_EMA20_RSI_BELOW_51"
+            signal_reason = "CRUZAMENTO_DE_BAIXA_CONFIRMADO_PELO_IFR"
+            signal_confidence = 85
+        else:
+            # 2) Reversão por exaustão: zona tocada há 1 ou 2 candles,
+            # seguida de candles de confirmação na direção contrária.
+            exhaustion_candidates = []
+            for touch_idx in (len(signal_df) - 3, len(signal_df) - 2):
+                if touch_idx < 1:
+                    continue
+                bars_after = len(signal_df) - 1 - touch_idx
+                if bars_after not in (1, 2):
+                    continue
+
+                touch_rsi = float(rsi_values.iloc[touch_idx])
+                touch_e9 = float(ema9_values.iloc[touch_idx])
+                touch_e20 = float(ema20_values.iloc[touch_idx])
+                touch_e9_prev = float(ema9_values.iloc[touch_idx - 1])
+                touch_e20_prev = float(ema20_values.iloc[touch_idx - 1])
+
+                following = signal_df.iloc[touch_idx + 1:]
+                bearish_candles = bool((following["close"] < following["open"]).all())
+                bullish_candles = bool((following["close"] > following["open"]).all())
+
+                # Venda: IFR tocou 72–75 com médias ascendentes;
+                # aguarda 1–2 candles de baixa e IFR abaixo de 70.
+                if (
+                    72 <= touch_rsi <= 75
+                    and touch_e9 > touch_e20
+                    and touch_e9 > touch_e9_prev
+                    and touch_e20 >= touch_e20_prev
+                    and bearish_candles
+                    and rsi_now < 70
+                ):
+                    exhaustion_candidates.append(("PUT", touch_idx, bars_after, touch_rsi))
+
+                # Compra: IFR tocou 15–18 com médias descendentes;
+                # aguarda 1–2 candles de alta e IFR acima de 30.
+                if (
+                    15 <= touch_rsi <= 18
+                    and touch_e9 < touch_e20
+                    and touch_e9 < touch_e9_prev
+                    and touch_e20 <= touch_e20_prev
+                    and bullish_candles
+                    and rsi_now > 30
+                ):
+                    exhaustion_candidates.append(("CALL", touch_idx, bars_after, touch_rsi))
+
+            if exhaustion_candidates:
+                # Se houver mais de uma condição válida, usa o toque mais recente.
+                chosen = max(exhaustion_candidates, key=lambda item: item[1])
+                signal_direction = chosen[0]
+                signal_mode = "RSI_EXHAUSTION_REVERSAL"
+                signal_reason = (
+                    "EXAUSTAO_DE_SOBRECOMPRA_COM_"
+                    + str(chosen[2])
+                    + "_CANDLE(S)_DE_BAIXA"
+                    if signal_direction == "PUT"
+                    else "EXAUSTAO_DE_SOBREVENDA_COM_"
+                    + str(chosen[2])
+                    + "_CANDLE(S)_DE_ALTA"
+                )
+                signal_confidence = 88
+
+        indicators.update({
+            "strategy_version": "EMA9_EMA20_RSI14_TREND_AND_EXHAUSTION",
+            "primary_strategy": "EMA9_EMA20_RSI14",
+            "ema9": round(e9_now, 8),
+            "ema20": round(e20_now, 8),
+            "ema9_previous": round(e9_prev, 8),
+            "ema20_previous": round(e20_prev, 8),
+            "ema9_ema20_cross_up": bool(bullish_cross),
+            "ema9_ema20_cross_down": bool(bearish_cross),
+            "ema_trend_direction": (
+                "CALL" if e9_now > e20_now else "PUT" if e9_now < e20_now else "NEUTRO"
+            ),
+            "rsi": round(rsi_now, 2),
+            "rsi_period": 14,
+            "rsi_trend_buy_threshold": 51,
+            "rsi_trend_sell_threshold": 51,
+            "rsi_exhaustion_sell_zone": [72, 75],
+            "rsi_exhaustion_sell_trigger": 70,
+            "rsi_exhaustion_buy_zone": [15, 18],
+            "rsi_exhaustion_buy_trigger": 30,
+            "exhaustion_confirmation_candles": 2,
+            "entry_trigger_mode": signal_mode,
+            "entry_trigger_reason": signal_reason,
+            "ema_rsi_signal_direction": signal_direction,
+            "strategy_uses_closed_candles": True,
+            "legacy_fusion_overridden": True,
+        })
+
+    base.update({
+        "direction": signal_direction,
+        "candidate_direction": signal_direction,
+        "confidence": signal_confidence,
+        "indicators": indicators,
+        "entry_filter_passed": signal_direction in ("CALL", "PUT"),
+        "final_entry_confirmation_passed": signal_direction in ("CALL", "PUT"),
+        "final_entry_confirmation": signal_mode,
+        "final_entry_confirmation_reason": signal_reason,
+        "entry_filter_reasons": [] if signal_direction in ("CALL", "PUT") else [signal_reason],
+        "signal_mode": signal_mode,
+        "strategy_version": "EMA9_EMA20_RSI14_TREND_AND_EXHAUSTION",
+    })
     return base
