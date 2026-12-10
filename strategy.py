@@ -3588,7 +3588,9 @@ def analyze_candles(candles: list[dict]) -> dict:
 
         # Zonas extremas impedem a entrada imediata a favor da tendência.
         in_sell_exhaustion_zone = rsi_now >= 65
-        in_buy_exhaustion_zone = rsi_now <= 18
+        # A busca compradora começa assim que o RSI entra na faixa 30–15;
+        # impede continuação automática da venda enquanto a reversão é avaliada.
+        in_buy_exhaustion_zone = rsi_now <= 30
         outside_exhaustion = not (in_sell_exhaustion_zone or in_buy_exhaustion_zone)
 
         # 1) Caminho rápido: cruzamento recém-ocorrido + vela forte + fluxo alinhado.
@@ -3666,7 +3668,7 @@ def analyze_candles(candles: list[dict]) -> dict:
                     # o nível de referência: recuperação 25–30 para CALL e recuo 65–70 para PUT.
                     # As EMAs precisam mostrar a tendência anterior; velas e fluxo confirmam a virada.
                     if (
-                        65 <= touch_rsi <= 75
+                        65 <= touch_rsi <= 85
                         and touch_e9 > touch_e20
                         and touch_e9 > touch_e9_prev
                         and touch_e20 >= touch_e20_prev
@@ -3679,7 +3681,7 @@ def analyze_candles(candles: list[dict]) -> dict:
                         signal_reason = "RSI_RECUANDO_PARA_65_COM_TENDENCIA_ANTERIOR_DE_ALTA_2_VELAS_FORTES_E_FLUXO_VENDEDOR"
                         signal_confidence = 90
                     elif (
-                        15 <= touch_rsi <= 18
+                        15 <= touch_rsi <= 30
                         and touch_e9 < touch_e20
                         and touch_e9 < touch_e9_prev
                         and touch_e20 <= touch_e20_prev
@@ -3706,10 +3708,10 @@ def analyze_candles(candles: list[dict]) -> dict:
             "rsi_period": 14,
             "rsi_trend_buy_threshold": 51,
             "rsi_trend_sell_threshold": 50,
-            "rsi_exhaustion_sell_zone": [65, 75],
+            "rsi_exhaustion_sell_zone": [65, 85],
             "rsi_exhaustion_sell_trigger": 65,
             "rsi_exhaustion_sell_reversal_search": [65, 70],
-            "rsi_exhaustion_buy_zone": [15, 18],
+            "rsi_exhaustion_buy_zone": [15, 30],
             "rsi_exhaustion_buy_trigger": 30,
             "rsi_exhaustion_buy_reversal_search": [25, 30],
             "exhaustion_confirmation_candles": 2,
