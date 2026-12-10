@@ -46,6 +46,17 @@ def _report(api_post, command_id: str, status: str, **fields) -> None:
     api_post("/api/mt5/bridge/commands/result", {"command_id":command_id,"status":status,**fields})
 
 
+
+def _check_filling_mode(mt5, request: dict):
+    last = None
+    for mode in (mt5.ORDER_FILLING_IOC, mt5.ORDER_FILLING_FOK, mt5.ORDER_FILLING_RETURN):
+        request["type_filling"] = mode
+        last = mt5.order_check(request)
+        if last is not None and int(getattr(last, "retcode", -1)) == 0:
+            return last
+    raise RuntimeError("MT5 rejeitou os modos de execução disponíveis: " + str(getattr(last, "comment", mt5.last_error())))
+
+
 def poll_order_command(mt5, api_get, api_post, visible_symbols, login: int, server: str, root: Path) -> None:
     try:
         response=api_get("/api/mt5/bridge/commands/next")
@@ -91,9 +102,7 @@ def poll_order_command(mt5, api_get, api_post, visible_symbols, login: int, serv
                 "type":mt5.ORDER_TYPE_BUY if is_buy else mt5.ORDER_TYPE_SELL,"price":price,
                 "sl":sl,"tp":tp2,"deviation":DEVIATION,"magic":MAGIC,"comment":"PurpleSignal",
                 "type_time":mt5.ORDER_TIME_GTC,"type_filling":mt5.ORDER_FILLING_IOC}
-            check=mt5.order_check(request)
-            if check is None or int(getattr(check,"retcode",-1)) not in (0,):
-                raise RuntimeError("Pré-validação recusada pelo MT5: "+str(getattr(check,"comment",mt5.last_error())))
+            _check_filling_mode(mt5, request)
             result=mt5.order_send(request)
             if result is None or int(result.retcode) not in (int(mt5.TRADE_RETCODE_DONE),int(mt5.TRADE_RETCODE_DONE_PARTIAL)):
                 raise RuntimeError("Ordem recusada pela corretora: "+str(getattr(result,"comment",mt5.last_error())))
@@ -150,9 +159,10 @@ def manage_open_positions(mt5, root: Path) -> None:
             "price":float(tick.bid if direction=="CALL" else tick.ask),"deviation":DEVIATION,
             "magic":MAGIC,"comment":"PurpleSignal TP1","type_time":mt5.ORDER_TIME_GTC,
             "type_filling":mt5.ORDER_FILLING_IOC}
-        check=mt5.order_check(request)
-        if check is None or int(getattr(check,"retcode",-1)) not in (0,):
-            print(f"Pré-validação do TP1 recusada em {position.symbol}."); continue
+        try:
+            _check_filling_mode(mt5, request)
+        except Exception as exc:
+            print(f"Pré-validação do TP1 recusada em {position.symbol}: {exc}"); continue
         result=mt5.order_send(request)
         if result is None or int(result.retcode) not in (int(mt5.TRADE_RETCODE_DONE),int(mt5.TRADE_RETCODE_DONE_PARTIAL)):
             print(f"Fechamento parcial TP1 falhou em {position.symbol}: {getattr(result,'comment',mt5.last_error())}"); continue
