@@ -3618,14 +3618,22 @@ def analyze_candles(candles: list[dict]) -> dict:
             # mais 1 candle fechado de força na direção, com fluxo confirmando.
             rsi_crossed_up_before = rsi_before_prev <= 51 < rsi_prev
             rsi_crossed_down_before = rsi_before_prev >= 50 > rsi_prev
+            ema_crossed_up_before = (
+                float(ema9_values.iloc[-3]) <= float(ema20_values.iloc[-3])
+                and e9_prev > e20_prev
+            )
+            ema_crossed_down_before = (
+                float(ema9_values.iloc[-3]) >= float(ema20_values.iloc[-3])
+                and e9_prev < e20_prev
+            )
             confirmed_buy = (
-                bullish_aligned and rsi_crossed_up_before and rsi_now > 51
-                and buy_force["valid"] and flow_buy_ok
+                bullish_aligned and (rsi_crossed_up_before or ema_crossed_up_before)
+                and rsi_now > 51 and buy_force["valid"] and flow_buy_ok
                 and outside_exhaustion
             )
             confirmed_sell = (
-                bearish_aligned and rsi_crossed_down_before and rsi_now < 50
-                and sell_force["valid"] and flow_sell_ok
+                bearish_aligned and (rsi_crossed_down_before or ema_crossed_down_before)
+                and rsi_now < 50 and sell_force["valid"] and flow_sell_ok
                 and outside_exhaustion
             )
 
