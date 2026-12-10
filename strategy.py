@@ -3700,12 +3700,12 @@ def analyze_candles(candles: list[dict]) -> dict:
         elif exhaustion_buy_confirmed:
             signal_direction = "CALL"
             signal_mode = "RSI_EXHAUSTION_REVERSAL_SEARCH_ONE_CANDLE"
-            signal_reason = "PRIORIDADE_REVERSAO_COMPRA_RSI_11_28_5_UMA_VELA_FORTE_FLUXO_COMPRADOR_EMAS_IGNORADAS"
+            signal_reason = "PRIORIDADE_REVERSAO_COMPRA_RSI_11_35_UMA_VELA_FORTE_FLUXO_COMPRADOR_EMAS_IGNORADAS"
             signal_confidence = 90
         elif exhaustion_sell_confirmed:
             signal_direction = "PUT"
             signal_mode = "RSI_EXHAUSTION_REVERSAL_SEARCH_ONE_CANDLE"
-            signal_reason = "PRIORIDADE_REVERSAO_VENDA_RSI_71_5_89_UMA_VELA_FORTE_FLUXO_VENDEDOR_EMAS_IGNORADAS"
+            signal_reason = "PRIORIDADE_REVERSAO_VENDA_RSI_65_89_UMA_VELA_FORTE_FLUXO_VENDEDOR_EMAS_IGNORADAS"
             signal_confidence = 90
         elif immediate_buy:
             signal_direction = "CALL"
@@ -3770,7 +3770,7 @@ def analyze_candles(candles: list[dict]) -> dict:
                     ):
                         signal_direction = "PUT"
                         signal_mode = "RSI_EXHAUSTION_REVERSAL_SEARCH_ONE_CANDLE"
-                        signal_reason = "RSI_EXAUSTAO_71_5_89_RECUANDO_COM_UMA_VELA_FORTE_E_FLUXO_VENDEDOR_MEDIAS_IGNORADAS"
+                        signal_reason = "RSI_EXAUSTAO_65_89_RECUANDO_COM_UMA_VELA_FORTE_E_FLUXO_VENDEDOR_MEDIAS_IGNORADAS"
                         signal_confidence = 90
                     elif (
                         touch_rsi <= 35.0
@@ -3780,7 +3780,7 @@ def analyze_candles(candles: list[dict]) -> dict:
                     ):
                         signal_direction = "CALL"
                         signal_mode = "RSI_EXHAUSTION_REVERSAL_SEARCH_ONE_CANDLE"
-                        signal_reason = "RSI_EXAUSTAO_11_28_5_RECUPERANDO_COM_UMA_VELA_FORTE_E_FLUXO_COMPRADOR_MEDIAS_IGNORADAS"
+                        signal_reason = "RSI_EXAUSTAO_11_35_RECUPERANDO_COM_UMA_VELA_FORTE_E_FLUXO_COMPRADOR_MEDIAS_IGNORADAS"
                         signal_confidence = 90
 
         indicators.update({
