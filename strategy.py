@@ -3592,6 +3592,33 @@ def analyze_candles(candles: list[dict]) -> dict:
         in_buy_exhaustion_zone = rsi_now <= 28.5
         outside_exhaustion = not (in_sell_exhaustion_zone or in_buy_exhaustion_zone)
 
+        # Prioridade absoluta para reversões de exaustão: o toque do RSI na vela
+        # anterior bloqueia sinal na direção contrária, mesmo que as EMAs apontem.
+        exhaustion_touch_idx = len(signal_df) - 2
+        exhaustion_buy_touch = False
+        exhaustion_sell_touch = False
+        exhaustion_buy_confirmed = False
+        exhaustion_sell_confirmed = False
+        if exhaustion_touch_idx >= 1:
+            exhaustion_touch_rsi = float(rsi_values.iloc[exhaustion_touch_idx])
+            exhaustion_confirmation_candle = signal_df.iloc[-1]
+            exhaustion_one_bullish = bool(exhaustion_confirmation_candle["close"] > exhaustion_confirmation_candle["open"])
+            exhaustion_one_bearish = bool(exhaustion_confirmation_candle["close"] < exhaustion_confirmation_candle["open"])
+            exhaustion_buy_touch = exhaustion_touch_rsi <= 28.5
+            exhaustion_sell_touch = exhaustion_touch_rsi >= 71.5
+            exhaustion_buy_confirmed = bool(
+                exhaustion_buy_touch
+                and rsi_now > exhaustion_touch_rsi
+                and rsi_now > rsi_prev
+                and exhaustion_one_bullish and buy_force["valid"] and flow_buy_ok
+            )
+            exhaustion_sell_confirmed = bool(
+                exhaustion_sell_touch
+                and rsi_now < exhaustion_touch_rsi
+                and rsi_now < rsi_prev
+                and exhaustion_one_bearish and sell_force["valid"] and flow_sell_ok
+            )
+
         # 1) Caminho rápido: cruzamento recém-ocorrido + vela forte + fluxo alinhado.
         # Sem zona de exaustão, não espera outro candle quando o próprio candle fechado
         # do cruzamento já demonstra força suficiente no corpo e nos pavios.
@@ -3604,12 +3631,22 @@ def analyze_candles(candles: list[dict]) -> dict:
             and sell_force["valid"] and flow_sell_ok
         )
 
-        if immediate_buy:
+        if exhaustion_buy_confirmed:
+            signal_direction = "CALL"
+            signal_mode = "RSI_EXHAUSTION_REVERSAL_SEARCH_ONE_CANDLE"
+            signal_reason = "PRIORIDADE_REVERSAO_COMPRA_RSI_11_28_5_UMA_VELA_FORTE_FLUXO_COMPRADOR_EMAS_IGNORADAS"
+            signal_confidence = 90
+        elif exhaustion_sell_confirmed:
+            signal_direction = "PUT"
+            signal_mode = "RSI_EXHAUSTION_REVERSAL_SEARCH_ONE_CANDLE"
+            signal_reason = "PRIORIDADE_REVERSAO_VENDA_RSI_71_5_89_UMA_VELA_FORTE_FLUXO_VENDEDOR_EMAS_IGNORADAS"
+            signal_confidence = 90
+        elif immediate_buy:
             signal_direction = "CALL"
             signal_mode = "EMA_CROSS_IMMEDIATE_STRONG_FLOW"
             signal_reason = "CRUZAMENTO_DE_ALTA_COM_VELA_FORTE_E_FLUXO_ALINHADO_SEM_EXAUSTAO"
             signal_confidence = 90
-        elif immediate_sell:
+        elif immediate_sell and not exhaustion_buy_touch:
             signal_direction = "PUT"
             signal_mode = "EMA_CROSS_IMMEDIATE_STRONG_FLOW"
             signal_reason = "CRUZAMENTO_DE_BAIXA_COM_VELA_FORTE_E_FLUXO_ALINHADO_SEM_EXAUSTAO"
@@ -3635,7 +3672,7 @@ def analyze_candles(candles: list[dict]) -> dict:
             confirmed_sell = (
                 bearish_aligned and (rsi_crossed_down_before or ema_crossed_down_before)
                 and rsi_now < 50 and sell_force["valid"] and flow_sell_ok
-                and outside_exhaustion
+                and outside_exhaustion and not exhaustion_buy_touch
             )
 
             if confirmed_buy:
