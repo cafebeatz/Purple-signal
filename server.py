@@ -5144,6 +5144,21 @@ class MT5BridgeCandlesIn(BaseModel):
     reported_at: str = Field(default_factory=iso_now)
 
 
+class MT5AutoToggleIn(BaseModel):
+    enabled: bool
+
+
+class MT5OrderResultIn(BaseModel):
+    command_id: str = Field(min_length=8, max_length=80)
+    status: str = Field(min_length=2, max_length=40)
+    order_ticket: int | None = None
+    position_ticket: int | None = None
+    volume: float | None = None
+    price: float | None = None
+    message: str = Field(default="", max_length=500)
+    details: dict = Field(default_factory=dict)
+
+
 def _verify_mt5_bridge_token(provided: str | None) -> None:
     expected = str(os.environ.get("MT5_BRIDGE_TOKEN") or "").strip()
     if not expected:
@@ -5152,218 +5167,150 @@ def _verify_mt5_bridge_token(provided: str | None) -> None:
         raise HTTPException(status_code=401, detail="Token da ponte MT5 inválido.")
 
 
+async def _mt5_bridge_fresh() -> dict:
+    state = await db.mt5_bridge_state.find_one({"_id": "activtrades_demo"})
+    if not state or state.get("status") != "connected":
+        raise HTTPException(status_code=409, detail="Conector MT5 não está conectado.")
+    updated = state.get("updated_at")
+    if not isinstance(updated, datetime):
+        raise HTTPException(status_code=409, detail="Heartbeat MT5 sem data válida.")
+    if updated.tzinfo is None:
+        updated = updated.replace(tzinfo=timezone.utc)
+    if (utc_now() - updated).total_seconds() > 90:
+        raise HTTPException(status_code=409, detail="Heartbeat MT5 expirado.")
+    if int(state.get("login") or 0) != 6297698 or state.get("server") != "ActivTradesMarkets-Server" or state.get("account_mode") != "demo":
+        raise HTTPException(status_code=403, detail="Conta não corresponde à ActivTrades Demo autorizada.")
+    return state
+
+
 @api.post("/mt5/bridge/heartbeat")
-async def mt5_bridge_heartbeat(
-    payload: MT5BridgeHeartbeatIn,
-    x_mt5_bridge_token: str | None = Header(default=None),
-):
-    """Recebe estado da instalação MT5 local; não aceita credenciais nem envia ordens."""
+async def mt5_bridge_heartbeat(payload: MT5BridgeHeartbeatIn, x_mt5_bridge_token: str | None = Header(default=None)):
     _verify_mt5_bridge_token(x_mt5_bridge_token)
-    if payload.account_mode != "demo":
-        raise HTTPException(status_code=403, detail="Nesta etapa a ponte aceita exclusivamente conta Demo.")
-    if payload.server != "ActivTradesMarkets-Server":
-        raise HTTPException(status_code=403, detail="Servidor MT5 diferente do servidor ActivTrades configurado.")
+    if payload.account_mode != "demo" or payload.login != 6297698 or payload.server != "ActivTradesMarkets-Server":
+        raise HTTPException(status_code=403, detail="Somente a conta Demo ActivTrades autorizada pode conectar.")
     if not payload.connected:
         raise HTTPException(status_code=409, detail="Terminal MT5 informou conexão indisponível.")
-    now = utc_now()
     document = payload.model_dump() if hasattr(payload, "model_dump") else payload.dict()
-    document.update({
-        "_id": "activtrades_demo",
-        "provider": "MetaTrader 5",
-        "broker": "ActivTrades",
-        "account_mode": "demo",
-        "updated_at": now,
-        "status": "connected",
-    })
-    await db.mt5_bridge_state.replace_one({"_id": "activtrades_demo"}, document, upsert=True)
-    return {"ok": True, "status": "connected", "symbols_received": len(payload.symbols), "orders_enabled": False}
+    document.update({"_id":"activtrades_demo","provider":"MetaTrader 5","broker":"ActivTrades","account_mode":"demo","updated_at":utc_now(),"status":"connected"})
+    await db.mt5_bridge_state.replace_one({"_id":"activtrades_demo"}, document, upsert=True)
+    return {"ok":True,"status":"connected","symbols_received":len(payload.symbols),"orders_enabled":True}
 
 
 @api.post("/mt5/bridge/candles")
-async def mt5_bridge_candles(
-    payload: MT5BridgeCandlesIn,
-    x_mt5_bridge_token: str | None = Header(default=None),
-):
+async def mt5_bridge_candles(payload: MT5BridgeCandlesIn, x_mt5_bridge_token: str | None = Header(default=None)):
     _verify_mt5_bridge_token(x_mt5_bridge_token)
-    state = await db.mt5_bridge_state.find_one({"_id": "activtrades_demo"}, {"status": 1, "updated_at": 1})
-    if not state or state.get("status") != "connected":
-        raise HTTPException(status_code=409, detail="Envie o heartbeat da conta MT5 antes dos candles.")
-    clean = []
-    previous_ts = 0
+    state = await _mt5_bridge_fresh()
+    clean=[]; previous_ts=0
     for candle in payload.candles:
         try:
-            item = {
-                "time": int(candle["time"]),
-                "open": float(candle["open"]),
-                "high": float(candle["high"]),
-                "low": float(candle["low"]),
-                "close": float(candle["close"]),
-                "tick_volume": int(candle.get("tick_volume", 0)),
-                "spread": int(candle.get("spread", 0)),
-                "real_volume": int(candle.get("real_volume", 0)),
-            }
-        except (KeyError, TypeError, ValueError, OverflowError):
+            item={"time":int(candle["time"]),"open":float(candle["open"]),"high":float(candle["high"]),"low":float(candle["low"]),"close":float(candle["close"]),"tick_volume":int(candle.get("tick_volume",0)),"spread":int(candle.get("spread",0)),"real_volume":int(candle.get("real_volume",0))}
+        except (KeyError,TypeError,ValueError,OverflowError):
             continue
-        if item["time"] <= previous_ts or min(item["open"], item["high"], item["low"], item["close"]) <= 0:
-            continue
-        if item["high"] < max(item["open"], item["close"], item["low"]) or item["low"] > min(item["open"], item["close"], item["high"]):
-            continue
-        previous_ts = item["time"]
-        clean.append(item)
-    if not clean:
-        raise HTTPException(status_code=422, detail="Nenhum candle OHLC válido foi recebido.")
-    doc = {
-        "_id": f"{payload.symbol}|M1",
-        "symbol": payload.symbol,
-        "timeframe": "M1",
-        "candles": clean[-150:],
-        "count": len(clean[-150:]),
-        "source": "ActivTrades MT5 Demo",
-        "tick_size": float(payload.tick_size or 0.0),
-        "reported_at": payload.reported_at,
-        "updated_at": utc_now(),
-    }
-    await db.mt5_market_candles.replace_one({"_id": doc["_id"]}, doc, upsert=True)
-    return {"ok": True, "symbol": payload.symbol, "count": doc["count"], "source": doc["source"]}
+        if item["time"]<=previous_ts or min(item["open"],item["high"],item["low"],item["close"])<=0: continue
+        if item["high"]<max(item["open"],item["close"],item["low"]) or item["low"]>min(item["open"],item["close"],item["high"]): continue
+        previous_ts=item["time"]; clean.append(item)
+    if not clean: raise HTTPException(status_code=422,detail="Nenhum candle OHLC válido foi recebido.")
+    doc={"_id":f"{payload.symbol}|M1","symbol":payload.symbol,"timeframe":"M1","candles":clean[-150:],"count":len(clean[-150:]),"source":"ActivTrades MT5 Demo","tick_size":float(payload.tick_size or 0.0),"reported_at":payload.reported_at,"updated_at":utc_now()}
+    await db.mt5_market_candles.replace_one({"_id":doc["_id"]},doc,upsert=True)
+    settings=await db.mt5_bridge_settings.find_one({"_id":"activtrades_demo"}) or {}
+    if settings.get("auto_enabled") and payload.symbol in (state.get("symbols") or []):
+        try:
+            analysis=[{**x,"volume":x.get("tick_volume",x.get("real_volume",0))} for x in doc["candles"]]
+            sr=analyze_candles(analysis); direction=str(sr.get("direction") or "").upper(); confidence=float(sr.get("confidence") or 0)
+            plan=_mt5_fibonacci_trade_plan(doc["candles"],direction,doc["tick_size"]); latest=int(doc["candles"][-1]["time"])
+            exists=await db.mt5_order_commands.find_one({"symbol":payload.symbol,"candle_time":latest},{"_id":1})
+            if plan.get("ready") and direction in {"CALL","PUT"} and confidence>=70 and not exists and int(utc_now().timestamp())-latest<=90:
+                command={"_id":str(uuid.uuid4()),"command_id":str(uuid.uuid4()),"symbol":payload.symbol,"direction":direction,"volume":0.05,"entry_reference":float(plan["entry_reference"]),"stop_loss":float(plan["stop_loss"]),"take_profit_1":float(plan["take_profit_1"]),"take_profit_2":float(plan["take_profit_2"]),"candle_time":latest,"confidence":confidence,"created_at":utc_now(),"status":"queued","account_login":6297698,"server":"ActivTradesMarkets-Server"}
+                await db.mt5_order_commands.insert_one(command)
+        except Exception as exc:
+            logger.warning("MT5 auto-signal falhou para %s: %s",payload.symbol,exc)
+    return {"ok":True,"symbol":payload.symbol,"count":doc["count"],"source":doc["source"]}
 
 
 @api.get("/mt5/status")
 async def mt5_bridge_status(user=Depends(get_current_user)):
-    doc = await db.mt5_bridge_state.find_one({"_id": "activtrades_demo"}, {"_id": 0})
-    if not doc:
-        return {"connected": False, "status": "not_configured", "orders_enabled": False}
-    updated = doc.get("updated_at")
-    if isinstance(updated, datetime):
-        if updated.tzinfo is None:
-            updated = updated.replace(tzinfo=timezone.utc)
-        age = max(0, int((utc_now() - updated).total_seconds()))
-    else:
-        age = 999999
-    connected = doc.get("status") == "connected" and age <= 90
-    return {
-        "connected": connected,
-        "status": "connected" if connected else "stale",
-        "broker": "ActivTrades",
-        "server": doc.get("server"),
-        "login": doc.get("login"),
-        "account_mode": doc.get("account_mode"),
-        "currency": doc.get("currency"),
-        "balance": doc.get("balance"),
-        "equity": doc.get("equity"),
-        "symbols": doc.get("symbols") or [],
-        "positions": doc.get("positions") or [],
-        "last_update_age_seconds": age,
-        "orders_enabled": False,
-    }
+    doc=await db.mt5_bridge_state.find_one({"_id":"activtrades_demo"},{"_id":0}); settings=await db.mt5_bridge_settings.find_one({"_id":"activtrades_demo"}) or {}
+    if not doc: return {"connected":False,"status":"not_configured","orders_enabled":True,"auto_enabled":bool(settings.get("auto_enabled"))}
+    updated=doc.get("updated_at"); age=max(0,int((utc_now()-(updated.replace(tzinfo=timezone.utc) if updated.tzinfo is None else updated)).total_seconds())) if isinstance(updated,datetime) else 999999
+    connected=doc.get("status")=="connected" and age<=90
+    return {"connected":connected,"status":"connected" if connected else "stale","broker":"ActivTrades","server":doc.get("server"),"login":doc.get("login"),"account_mode":doc.get("account_mode"),"currency":doc.get("currency"),"balance":doc.get("balance"),"equity":doc.get("equity"),"symbols":doc.get("symbols") or [],"positions":doc.get("positions") or [],"last_update_age_seconds":age,"orders_enabled":True,"auto_enabled":bool(settings.get("auto_enabled"))}
+
+
+@api.post("/mt5/auto-trading")
+async def mt5_auto_trading(payload: MT5AutoToggleIn,user=Depends(get_current_user)):
+    if payload.enabled:
+        state=await _mt5_bridge_fresh()
+        if not state.get("symbols"): raise HTTPException(status_code=409,detail="Adicione ativos ao Market Watch.")
+    await db.mt5_bridge_settings.update_one({"_id":"activtrades_demo"},{"$set":{"auto_enabled":bool(payload.enabled),"updated_at":utc_now(),"updated_by":str(user.get("id") or user.get("_id") or "")}},upsert=True)
+    return {"ok":True,"auto_enabled":bool(payload.enabled)}
+
+
+@api.get("/mt5/bridge/commands/next")
+async def mt5_bridge_next_command(x_mt5_bridge_token: str | None = Header(default=None)):
+    _verify_mt5_bridge_token(x_mt5_bridge_token); await _mt5_bridge_fresh()
+    command=await db.mt5_order_commands.find_one_and_update({"status":"queued"},{"$set":{"status":"processing","claimed_at":utc_now()}},{"sort":[("created_at",1)],"return_document":True})
+    if not command: return {"command":None}
+    for key in ("_id","created_at","claimed_at"): command.pop(key,None)
+    return {"command":command}
+
+
+@api.post("/mt5/bridge/commands/result")
+async def mt5_bridge_command_result(payload: MT5OrderResultIn,x_mt5_bridge_token: str | None = Header(default=None)):
+    _verify_mt5_bridge_token(x_mt5_bridge_token); await _mt5_bridge_fresh()
+    result=payload.model_dump() if hasattr(payload,"model_dump") else payload.dict()
+    updated=await db.mt5_order_commands.update_one({"command_id":payload.command_id,"status":"processing"},{"$set":{"status":payload.status,"result":result,"updated_at":utc_now()}})
+    if not updated.matched_count: raise HTTPException(status_code=404,detail="Comando não encontrado ou já finalizado.")
+    return {"ok":True}
+
+
+@api.get("/mt5/orders/history")
+async def mt5_orders_history(user=Depends(get_current_user)):
+    rows=await db.mt5_order_commands.find({},{"_id":0}).sort("created_at",-1).limit(50).to_list(length=50)
+    return {"items":rows}
 
 
 def _mt5_fibonacci_trade_plan(candles: list[dict], direction: str, tick_size: float = 0.0) -> dict:
-    """Calcula SL estrutural e extensões Fibonacci 127,2% / 161,8% em M1."""
-    side = str(direction or "").upper()
-    if side not in {"CALL", "PUT"}:
-        return {"ready": False, "reason": "Sem direção CALL/PUT confirmada pela estratégia."}
-    rows = candles[-150:]
-    if len(rows) < 12:
-        return {"ready": False, "reason": "Candles insuficientes para identificar a estrutura."}
-
-    highs = [float(x["high"]) for x in rows]
-    lows = [float(x["low"]) for x in rows]
-    pivots = []
-    # Fractal confirmado: dois candles fechados de cada lado.
-    for i in range(2, len(rows) - 2):
-        is_high = highs[i] > max(highs[i-2:i] + highs[i+1:i+3])
-        is_low = lows[i] < min(lows[i-2:i] + lows[i+1:i+3])
-        if is_low:
-            pivots.append((i, "L", lows[i]))
-        if is_high:
-            pivots.append((i, "H", highs[i]))
-    pivots.sort(key=lambda x: x[0])
-
-    setup = None
-    for j in range(len(pivots) - 2):
-        a, b, c = pivots[j:j+3]
-        if side == "CALL" and (a[1] == "L" and b[1] == "H" and c[1] == "L"
-                               and a[2] < b[2] and c[2] > a[2]):
-            setup = (a, b, c)
-        elif side == "PUT" and (a[1] == "H" and b[1] == "L" and c[1] == "H"
-                                and a[2] > b[2] and c[2] < a[2]):
-            setup = (a, b, c)
-    if not setup:
-        return {"ready": False, "reason": "Estrutura A-B-C de impulso e pullback ainda não confirmada."}
-
-    a, b, c = setup
-    impulse = abs(b[2] - a[2])
-    if impulse <= 0:
-        return {"ready": False, "reason": "Amplitude do impulso inválida."}
-    try:
-        tick = float(tick_size or 0.0)
-    except (TypeError, ValueError):
-        tick = 0.0
-    if not math.isfinite(tick) or tick <= 0:
-        # Inferência conservadora pela precisão dos preços recebidos.
-        sample = str(rows[-1].get("close", ""))
-        decimals = len(sample.split(".", 1)[1].rstrip("0")) if "." in sample else 0
-        tick = 10 ** (-decimals) if decimals else max(abs(float(rows[-1]["close"])) * 1e-6, 1e-8)
-    buffer = tick * 2.0
-    pullback = c[2]
-    if side == "CALL":
-        stop = pullback - buffer
-        tp1 = pullback + impulse * 1.272
-        tp2 = pullback + impulse * 1.618
-    else:
-        stop = pullback + buffer
-        tp1 = pullback - impulse * 1.272
-        tp2 = pullback - impulse * 1.618
-
-    tick_text = f"{tick:.10f}".rstrip("0").rstrip(".")
-    digits = min(10, len(tick_text.split(".", 1)[1]) if "." in tick_text else 0)
-    return {
-        "ready": True,
-        "direction": side,
-        "structure": {
-            "A": {"time": int(rows[a[0]]["time"]), "price": a[2]},
-            "B": {"time": int(rows[b[0]]["time"]), "price": b[2]},
-            "C": {"time": int(rows[c[0]]["time"]), "price": c[2]},
-        },
-        "entry_reference": float(rows[-1]["close"]),
-        "stop_loss": round(stop, digits),
-        "take_profit_1": round(tp1, digits),
-        "take_profit_2": round(tp2, digits),
-        "fib_extension_1": 1.272,
-        "fib_extension_2": 1.618,
-        "stop_buffer_ticks": 2,
-        "tick_size": tick,
-        "method": "ABC_CONFIRMED_SWINGS",
-    }
+    side=str(direction or "").upper()
+    if side not in {"CALL","PUT"}: return {"ready":False,"reason":"Sem direção CALL/PUT confirmada pela estratégia."}
+    rows=candles[-150:]
+    if len(rows)<12: return {"ready":False,"reason":"Candles insuficientes para identificar a estrutura."}
+    highs=[float(x["high"]) for x in rows]; lows=[float(x["low"]) for x in rows]; pivots=[]
+    for i in range(2,len(rows)-2):
+        if highs[i]>max(highs[i-2:i]+highs[i+1:i+3]): pivots.append((i,"H",highs[i]))
+        if lows[i]<min(lows[i-2:i]+lows[i+1:i+3]): pivots.append((i,"L",lows[i]))
+    pivots.sort(key=lambda x:x[0]); setup=None
+    for j in range(len(pivots)-2):
+        a,b,c=pivots[j:j+3]
+        if side=="CALL" and a[1]=="L" and b[1]=="H" and c[1]=="L" and a[2]<b[2] and c[2]>a[2]: setup=(a,b,c)
+        elif side=="PUT" and a[1]=="H" and b[1]=="L" and c[1]=="H" and a[2]>b[2] and c[2]<a[2]: setup=(a,b,c)
+    if not setup: return {"ready":False,"reason":"Estrutura A-B-C de impulso e pullback ainda não confirmada."}
+    a,b,c=setup; impulse=abs(b[2]-a[2])
+    if impulse<=0: return {"ready":False,"reason":"Amplitude do impulso inválida."}
+    tick=float(tick_size or 0.0)
+    if not math.isfinite(tick) or tick<=0:
+        sample=str(rows[-1].get("close","")); decimals=len(sample.split(".",1)[1].rstrip("0")) if "." in sample else 0
+        tick=10**(-decimals) if decimals else max(abs(float(rows[-1]["close"]))*1e-6,1e-8)
+    buffer=tick*2; pullback=c[2]
+    stop=pullback-buffer if side=="CALL" else pullback+buffer
+    tp1=pullback+impulse*1.272 if side=="CALL" else pullback-impulse*1.272
+    tp2=pullback+impulse*1.618 if side=="CALL" else pullback-impulse*1.618
+    txt=f"{tick:.10f}".rstrip("0").rstrip("."); digits=min(10,len(txt.split(".",1)[1]) if "." in txt else 0)
+    return {"ready":True,"direction":side,"structure":{"A":{"time":int(rows[a[0]]["time"]),"price":a[2]},"B":{"time":int(rows[b[0]]["time"]),"price":b[2]},"C":{"time":int(rows[c[0]]["time"]),"price":c[2]}},"entry_reference":float(rows[-1]["close"]),"stop_loss":round(stop,digits),"take_profit_1":round(tp1,digits),"take_profit_2":round(tp2,digits),"fib_extension_1":1.272,"fib_extension_2":1.618,"stop_buffer_ticks":2,"tick_size":tick,"method":"ABC_CONFIRMED_SWINGS"}
 
 
 @api.get("/mt5/candles/{symbol}")
-async def mt5_bridge_get_candles(symbol: str, user=Depends(get_current_user)):
-    doc = await db.mt5_market_candles.find_one({"_id": f"{symbol}|M1"}, {"_id": 0})
-    if not doc:
-        raise HTTPException(status_code=404, detail="Ainda não há candles M1 recebidos para esse ativo.")
-    candles = doc.get("candles") or []
-    analysis_rows = [
-        {**item, "volume": item.get("tick_volume", item.get("real_volume", 0))}
-        for item in candles
-    ]
-    try:
-        strategy_result = analyze_candles(analysis_rows)
+async def mt5_bridge_get_candles(symbol: str,user=Depends(get_current_user)):
+    doc=await db.mt5_market_candles.find_one({"_id":f"{symbol}|M1"},{"_id":0})
+    if not doc: raise HTTPException(status_code=404,detail="Ainda não há candles M1 recebidos para esse ativo.")
+    analysis=[{**x,"volume":x.get("tick_volume",x.get("real_volume",0))} for x in (doc.get("candles") or [])]
+    try: strategy_result=analyze_candles(analysis)
     except Exception as exc:
-        logger.warning("Falha ao analisar candles MT5 para plano Fibonacci %s: %s", symbol, exc)
-        strategy_result = {"ready": False, "reason": "Falha na análise técnica."}
-    direction = str(strategy_result.get("direction") or "NEUTRO").upper()
-    doc["strategy"] = {
-        "ready": bool(strategy_result.get("ready", True)),
-        "direction": direction,
-        "confidence": strategy_result.get("confidence"),
-        "reason": strategy_result.get("reason") or strategy_result.get("signal_reason"),
-    }
-    doc["trade_plan"] = _mt5_fibonacci_trade_plan(
-        candles, direction, float(doc.get("tick_size") or 0.0)
-    )
+        logger.warning("Falha ao analisar candles MT5 para plano Fibonacci %s: %s",symbol,exc); strategy_result={"ready":False,"reason":"Falha na análise técnica."}
+    direction=str(strategy_result.get("direction") or "NEUTRO").upper()
+    doc["strategy"]={"ready":bool(strategy_result.get("ready",True)),"direction":direction,"confidence":strategy_result.get("confidence"),"reason":strategy_result.get("reason") or strategy_result.get("signal_reason")}
+    doc["trade_plan"]=_mt5_fibonacci_trade_plan(doc.get("candles") or [],direction,float(doc.get("tick_size") or 0.0))
+    settings=await db.mt5_bridge_settings.find_one({"_id":"activtrades_demo"}) or {}; doc["auto_enabled"]=bool(settings.get("auto_enabled"))
     return doc
-
 
 
 # ---------------------------------------------------------------------------
