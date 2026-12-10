@@ -1,61 +1,54 @@
-# Purple Signal — ponte local ActivTrades MetaTrader 5
+# Purple Signal — conector e execução ActivTrades MT5
 
-Esta ponte roda no Windows onde o MT5 já está instalado. Ela abre uma conexão HTTPS de saída para o Render e publica dados reais da conta Demo: saldo, equity, posições e candles M1 fechados dos símbolos visíveis no Market Watch.
+O conector roda no Windows junto do MetaTrader 5. Envia saldo, equity, posições e candles M1 fechados ao Render; também recebe sinais aprovados e envia ordens para a conta Demo.
 
-**Segurança desta versão:** somente leitura. O script não envia, altera nem fecha ordens. Ele recusa contas que não sejam Demo, o servidor diferente de \`ActivTradesMarkets-Server\` ou modo diferente de Netting. A senha fica somente no arquivo local \`.env\`, que não deve ser enviado ao GitHub.
+## Execução automática
 
-## 1. Baixar o executável portátil (sem instalar Python)\n\n1. Abra a aba [Actions do GitHub](https://github.com/cafebeatz/Purple-signal/actions).\n2. Entre na execução mais recente de **Build PurpleSignal MT5 portable EXE** e aguarde ficar verde (Success).\n3. Em **Artifacts**, baixe `PurpleSignal_MT5-Windows-x64` e extraia o ZIP.\n4. Dê dois cliques em `PurpleSignal_MT5.exe`. Na primeira execução, informe o token do Render e a senha Demo. A configuração será salva em `.env` na mesma pasta do executável.\n5. Nas próximas vezes, basta abrir o `.exe`; mantenha o MetaTrader 5 aberto e conectado.\n\nO executável é gerado automaticamente pelo GitHub Actions para Windows 64-bit. A senha e o token são digitados localmente e não são enviados ao GitHub.\n\n## 2. Configurar o Render
+- Conta permitida: login 6297698, servidor ActivTradesMarkets-Server, Demo e modo Netting.
+- Volume fixo: 0,05 lote. Se o símbolo não aceitar exatamente esse volume, a ordem é bloqueada.
+- Entrada a mercado após sinal M1 confirmado pela estratégia (confiança mínima 70) e estrutura Fibonacci A-B-C válida.
+- Stop estrutural no pivô C; TP2 na extensão 161,8%.
+- Ao tocar TP1 (127,2%), tenta fechar metade quantizada pelo passo do ativo. Exemplo: com passo 0,01, fecha 0,02 e mantém 0,03.
+- A posição restante conserva o SL e TP2 colocados na entrada.
+- Não abre outra posição se já existir posição no mesmo símbolo (conta Netting).
+- O botão Auto Trade no painel liga/desliga a fila. Começa desligado.
+- Conta Real é bloqueada no backend e novamente no conector local.
 
-No serviço \`purple-signal-analyst-api\`, adicione a variável:
+ATENÇÃO: execute primeiro na conta Demo. CFD/Forex têm risco de perda; o conector não garante execução se o mercado fechar, houver slippage, rejeição da corretora ou perda de conexão. Confira os tickets e as posições no próprio MT5.
 
-- Nome: \`MT5_BRIDGE_TOKEN\`
-- Valor: gere uma chave forte no Prompt de Comando do Windows com:
+## 1. Configurar o Render
 
-\`\`\`cmd
-py -c "import secrets; print(secrets.token_urlsafe(48))"
-\`\`\`
+No serviço Purple Signal, configure MT5_BRIDGE_TOKEN com uma chave forte. Use a mesma chave na primeira execução do programa. Não publique token nem senha em repositórios.
 
-Copie o valor gerado para o Render. Salve a variável e aguarde o deploy ficar Live. Use exatamente a mesma chave no arquivo local \`.env\`.
+## 2. Baixar o executável
 
-## 3. Preparar o Windows manualmente (alternativa com Python)
+1. Abra https://github.com/cafebeatz/Purple-signal/actions
+2. Abra a execução mais recente de Build PurpleSignal MT5 portable EXE e aguarde Success.
+3. Em Artifacts, baixe PurpleSignal_MT5-Windows-x64 e extraia.
+4. Abra PurpleSignal_MT5.exe.
+5. Na primeira execução, informe o token configurado no Render e a senha da conta Demo. O programa grava .env localmente, ao lado do executável.
+6. Mantenha o MetaTrader 5 aberto, conectado e com os ativos desejados no Market Watch.
 
-Abra o **Prompt de Comando (cmd)**, entre na pasta \`mt5_connector\` e execute:
+A senha e o token ficam no computador local. Não envie o arquivo .env a ninguém.
 
-\`\`\`cmd
-py -m venv .venv
-.venv\\Scripts\\activate.bat
-py -m pip install -r requirements.txt
-copy .env.example .env
-notepad .env
-\`\`\`
+## 3. Alternativa com Python
 
-No arquivo \`.env\`, preencha \`MT5_BRIDGE_TOKEN\` com a mesma chave do Render e \`MT5_PASSWORD\` com a senha da conta Demo. Não compartilhe esse arquivo.
+No Prompt de Comando, dentro desta pasta:
 
-## 4. Preparar o MetaTrader 5
+    py -m venv .venv
+    .venv\Scripts\activate.bat
+    py -m pip install -r requirements.txt
+    copy .env.example .env
+    notepad .env
+    python connector.py
 
-1. Abra o MetaTrader 5 e entre na conta ActivTrades Demo.
-2. Confirme servidor \`ActivTradesMarkets-Server\` e modo Netting.
-3. Adicione ao Market Watch os ativos que deseja analisar.
-4. Deixe o terminal aberto e conectado.
+Preencha MT5_BRIDGE_TOKEN e MT5_PASSWORD no .env. A senha é somente a da conta Demo.
 
-## 5. Iniciar a ponte manualmente
+## 4. Ativar Auto Trade
 
-Com o ambiente virtual ativo, execute:
+1. Inicie o conector no Windows e aguarde o painel mostrar ActivTrades MT5 conectado.
+2. Confira login, servidor, saldo, equity e ativos recebidos.
+3. No painel Purple Signal, clique em Ativar Auto Trade Demo.
+4. Para interromper novas entradas, clique em Desativar Auto Trade. A gestão de posições já abertas continua no conector para respeitar TP1/TP2/SL.
 
-\`\`\`cmd
-python connector.py
-\`\`\`
-
-O terminal mostrará o heartbeat e os símbolos enviados. O painel autenticado pode consultar:
-
-- \`GET /api/mt5/status\`
-- \`GET /api/mt5/candles/{symbol}\`
-
-Os candles enviados são M1 fechados (não incluem a vela em formação). A ponte envia até 120 candles por símbolo.
-
-## Limites desta etapa
-
-- O scanner principal ainda não consome automaticamente este feed MT5.
-- Nenhuma ordem é enviada; o retorno da API informa \`orders_enabled: false\`.
-- A execução MT5 exige um módulo separado para ordens CFD/Forex, controle de duplicidade, volume, stops, TP e reconciliação de posições.
-- O volume de referência de 0,05 lote e a estratégia Fibonacci ficam como configuração pretendida, mas não habilitam execução nesta etapa.
+Endpoints internos do conector: heartbeat, envio de candles M1, fila de comandos e confirmação do resultado da ordem. Não insira credenciais no Render nem no GitHub.
