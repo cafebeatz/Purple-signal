@@ -2073,6 +2073,16 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     rsi_oversold = 10 <= rsi_value <= 24
     entry_call_trigger = bool(macd_cross_up or (macd_above_signal and rsi_value > 31))
     entry_put_trigger = bool(macd_cross_down or (macd_below_signal and rsi_value < 69))
+    # Aliases mantidos apenas para compatibilidade com campos internos antigos;
+    # todos refletem MACD e não consultam KDJ para decidir entradas.
+    kdj_call_trigger = entry_call_trigger
+    kdj_put_trigger = entry_put_trigger
+    kdj_call_alignment = macd_above_signal
+    kdj_put_alignment = macd_below_signal
+    kdj_call_exhaustion = bool(rsi_oversold and macd_cross_up)
+    kdj_oversold = False
+    j_rising = bool((macd_now - macd_signal_now) > float(macd_histogram_series.iloc[ip]))
+    j_falling = bool((macd_now - macd_signal_now) < float(macd_histogram_series.iloc[ip]))
     rsi_overbought = rsi_value >= 80
     kdj_overbought = False
     # Guarda a exaustão recente por até 6 velas: o RSI pode sair da faixa
@@ -2452,8 +2462,8 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
             or (direction == "PUT" and rsi_falling)
         )
         kdj_aligned = (
-            (direction == "CALL" and (j_rising or kdj_call_trigger))
-            or (direction == "PUT" and (j_falling or kdj_put_trigger))
+            (direction == "CALL" and (macd_now > macd_signal_now or kdj_call_trigger))
+            or (direction == "PUT" and (macd_now < macd_signal_now or kdj_put_trigger))
         )
         brain_score += 4 if rsi_aligned else -2
         brain_score += 4 if kdj_aligned else -2
@@ -2688,8 +2698,8 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         "kdj_call_alignment": bool(kdj_call_alignment),
         "kdj_put_alignment": bool(kdj_put_alignment),
         "kdj_call_exhaustion": bool(kdj_call_exhaustion),
-        "kdj_j_turning_up": bool(j_turning_up),
-        "kdj_j_turning_down": bool(j_turning_down),
+        "macd_histogram_turning_up": bool(j_rising),
+        "macd_histogram_turning_down": bool(j_falling),
         "macd_histogram_direction": "UP" if (macd_now - macd_signal_now) > float(macd_histogram_series.iloc[ip]) else "DOWN" if (macd_now - macd_signal_now) < float(macd_histogram_series.iloc[ip]) else "FLAT",
         "kdj_j_overbought": bool(kdj_overbought),
         "kdj_j_oversold": bool(kdj_oversold),
@@ -2934,9 +2944,9 @@ def _analyze_candles_legacy(candles: list[dict]) -> dict:
         expected_j = expected_rsi
         rsi_aux = 100.0 if rsi_dir == expected_rsi else 50.0 if rsi_dir == "FLAT" else 0.0
 
-        kdj_trigger_key = "rsi_macd_call_trigger" if candidate == "CALL" else "rsi_macd_put_trigger"
+        macd_trigger_key = "rsi_macd_call_trigger" if candidate == "CALL" else "rsi_macd_put_trigger"
         macd_aux = (
-            100.0 if indicators.get(kdj_trigger_key, False)
+            100.0 if indicators.get(macd_trigger_key, False)
             else 75.0 if j_dir == expected_j
             else 50.0 if j_dir == "FLAT"
             else 0.0
@@ -2948,7 +2958,7 @@ def _analyze_candles_legacy(candles: list[dict]) -> dict:
 
         precision_score = (
             0.35 * rsi_aux
-            + 0.40 * kdj_aux
+            + 0.40 * macd_aux
             + 0.15 * ema_aux
             + 0.10 * candle_aux
         )
@@ -2958,7 +2968,7 @@ def _analyze_candles_legacy(candles: list[dict]) -> dict:
             else "CONVERGENCIA_FRACA"
         )
     else:
-        rsi_aux = kdj_aux = ema_aux = candle_aux = precision_score = 0.0
+        rsi_aux = macd_aux = ema_aux = candle_aux = precision_score = 0.0
         precision_status = "SEM_DIRECAO_CANDIDATA"
 
     indicators.update({
@@ -2967,11 +2977,11 @@ def _analyze_candles_legacy(candles: list[dict]) -> dict:
         "trigger_precision_score": round(float(precision_score), 1),
         "trigger_precision_status": precision_status,
         "trigger_precision_weights": {
-            "rsi": 0.40, "kdj": 0.40, "moving_averages": 0.0, "candle_strength": 0.20
+            "rsi": 0.40, "macd": 0.40, "moving_averages": 0.0, "candle_strength": 0.20
         },
         "trigger_precision_components": {
             "rsi": round(float(rsi_aux), 1),
-            "kdj": round(float(kdj_aux), 1),
+            "macd": round(float(macd_aux), 1),
             "moving_averages": 0.0,
             "candle_strength": round(float(candle_aux), 1),
         },
