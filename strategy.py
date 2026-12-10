@@ -3229,20 +3229,7 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         passed = False
         direction = "NEUTRO"
 
-    # Fluxo contrário muito intenso bloqueia; fluxo/estrutura/médias não escolhem direção.
-    market_flow = float(indicators.get("market_flow", 0.0) or 0.0)
-    candle_flow = float(indicators.get("candle_flow", 0.0) or 0.0)
-    sign = 1.0 if selected == "CALL" else -1.0 if selected == "PUT" else 0.0
-    strong_opposing_flow = bool(
-        selected != "NEUTRO"
-        and not (exhaustion_put or exhaustion_call or ema_rsi_reversal_call or ema_rsi_reversal_put)
-        and sign * market_flow <= -0.12 and sign * candle_flow <= -0.12
-    )
-    passed = selected in {"CALL", "PUT"} and not strong_opposing_flow
-    direction = selected if passed else "NEUTRO"
-
-    # Força da vela e volume são referências de confirmação/confiabilidade;
-    # não substituem RSI+MACD nem bloqueiam sozinhos um gatilho alinhado.
+    # Força da vela já é obrigatória no gatilho; volume é somente diagnóstico.
     directional_sign = 1.0 if selected == "CALL" else -1.0 if selected == "PUT" else 0.0
     candle_strength_balance = buyer_strength - seller_strength
     aligned_candle_strength = (
@@ -3304,7 +3291,7 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         "candle_strength_balance": round(aligned_candle_strength, 2),
         "volume_reference_confirmed": volume_reference_confirmed,
         "directional_volume_pressure": round(directional_volume_pressure, 3),
-        "candle_volume_role": "CONFIRMATION_REFERENCE_NOT_PRIMARY_TRIGGER",
+        "candle_volume_role": "CONTEXT_ONLY_NOT_ENTRY_TRIGGER",
         "trend_direction": indicators.get("trend_direction", "NEUTRO"),
         "flow_direction": indicators.get("flow_direction", "NEUTRO"),
         "previous_candle_direction": indicators.get("previous_candle_direction", "NEUTRO"),
@@ -3326,22 +3313,18 @@ def _price_action_primary_gate(indicators: dict) -> dict:
             (direction == "CALL" and candle_call_strength) or
             (direction == "PUT" and candle_put_strength)
         ),
-        "rsi_overbought_exhaustion": overbought_exhaustion,
-        "rsi_oversold_exhaustion": oversold_exhaustion,
-        "exhaustion_priority": "REVERSAL_SELL_PRIORITY" if overbought_exhaustion else "REVERSAL_BUY_PRIORITY" if oversold_exhaustion else "NORMAL",
+        "rsi_overbought_exhaustion": False,
+        "rsi_oversold_exhaustion": False,
+        "exhaustion_priority": "NORMAL",
         "exhaustion_reversal_confirmed": False,
-        "ema_rsi_exhaustion_reversal": False,
         "ema_rsi_exhaustion_reversal": False,
         "ema9_21_pointing_down": bool(emas_pointing_down),
         "ema9_21_pointing_up": bool(emas_pointing_up),
         "rsi_crossed_up_25_after_exhaustion": bool(ema_rsi_reversal_call),
         "rsi_crossed_down_75_after_exhaustion": bool(ema_rsi_reversal_put),
         "ema_rsi_exhaustion_direction": "CALL" if ema_rsi_reversal_call else "PUT" if ema_rsi_reversal_put else "NEUTRO",
-        "central_reversal_waiting_one_candle": bool(
-            (rsi_value < 50 and macd_turning_up_previous and not central_reversal_call)
-            or (rsi_value > 50 and macd_turning_down_previous and not central_reversal_put)
-        ),
-        "central_reversal_candle_confirmed": bool(central_reversal_call or central_reversal_put),
+        "central_reversal_waiting_one_candle": False,
+        "central_reversal_candle_confirmed": False,
         "rsi": round(rsi_value, 2),
         "macd_line": round(macd_line, 8), "macd_signal": round(macd_signal, 8),
         "macd_histogram": round(macd_line - macd_signal, 8),
@@ -3358,8 +3341,8 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         "directional_scores": {"CALL": call_score, "PUT": put_score},
         "directional_confirmations": {"CALL": confirmations if direction == "CALL" else 0, "PUT": confirmations if direction == "PUT" else 0},
         "directional_evidence": {
-            "CALL": ["EMA9_21_RSI_EXHAUSTION_REVERSAL" if ema_rsi_reversal_call else "RSI_MACD_EXHAUSTION" if exhaustion_call else "RSI_ABOVE_50_MACD_ABOVE_SIGNAL" if directional_call else "RSI_MACD_ONE_CANDLE_REVERSAL" if central_reversal_call else "RSI_UP_MACD_CROSS"],
-            "PUT": ["EMA9_21_RSI_EXHAUSTION_REVERSAL" if ema_rsi_reversal_put else "RSI_MACD_EXHAUSTION" if exhaustion_put else "RSI_BELOW_50_MACD_BELOW_SIGNAL" if directional_put else "RSI_MACD_ONE_CANDLE_REVERSAL" if central_reversal_put else "RSI_DOWN_MACD_BELOW_SIGNAL"],
+            "CALL": ["MACD_CROSS_UP_RSI_BULLISH_DIVERGENCE_STRONG_CANDLE"] if call_entry_confirmed else [],
+            "PUT": ["MACD_CROSS_DOWN_RSI_BEARISH_DIVERGENCE_STRONG_CANDLE"] if put_entry_confirmed else [],
         },
         "score_margin": 4.0 if passed else 0.0, "context_count": confirmations,
         "minimum_score": 2.75, "minimum_confirmations": 2,
