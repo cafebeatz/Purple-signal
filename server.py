@@ -37,7 +37,7 @@ from typing import Optional
 import bcrypt
 import jwt
 import pandas as pd
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
 from motor.motor_asyncio import AsyncIOMotorClient
 from pydantic import BaseModel, EmailStr, Field
@@ -5114,6 +5114,154 @@ async def purple_bank_candles(
         "candles": candles,
         "source": "IQ Option" if not session.simulated else "SIMULATED",
     }
+
+
+
+
+# ---------------------------------------------------------------------------
+# Ponte local MetaTrader 5 (ActivTrades) — somente dados nesta etapa
+# ---------------------------------------------------------------------------
+class MT5BridgeHeartbeatIn(BaseModel):
+    connected: bool
+    login: int
+    server: str = Field(min_length=1, max_length=120)
+    account_mode: str = Field(default="demo", pattern="^(demo|real)$")
+    currency: str = Field(default="", max_length=12)
+    balance: float = 0
+    equity: float = 0
+    margin: float = 0
+    symbols: list[str] = Field(default_factory=list, max_length=500)
+    positions: list[dict] = Field(default_factory=list, max_length=100)
+    terminal_version: str = Field(default="", max_length=80)
+    reported_at: str = Field(default_factory=iso_now)
+
+
+class MT5BridgeCandlesIn(BaseModel):
+    symbol: str = Field(min_length=1, max_length=80)
+    timeframe: str = Field(default="M1", pattern="^M1$")
+    candles: list[dict] = Field(min_length=1, max_length=150)
+    reported_at: str = Field(default_factory=iso_now)
+
+
+def _verify_mt5_bridge_token(provided: str | None) -> None:
+    expected = str(os.environ.get("MT5_BRIDGE_TOKEN") or "").strip()
+    if not expected:
+        raise HTTPException(status_code=503, detail="MT5_BRIDGE_TOKEN ainda não foi configurado no Render.")
+    if not provided or not hmac.compare_digest(provided, expected):
+        raise HTTPException(status_code=401, detail="Token da ponte MT5 inválido.")
+
+
+@api.post("/mt5/bridge/heartbeat")
+async def mt5_bridge_heartbeat(
+    payload: MT5BridgeHeartbeatIn,
+    x_mt5_bridge_token: str | None = Header(default=None),
+):
+    """Recebe estado da instalação MT5 local; não aceita credenciais nem envia ordens."""
+    _verify_mt5_bridge_token(x_mt5_bridge_token)
+    if payload.account_mode != "demo":
+        raise HTTPException(status_code=403, detail="Nesta etapa a ponte aceita exclusivamente conta Demo.")
+    if payload.server != "ActivTradesMarkets-Server":
+        raise HTTPException(status_code=403, detail="Servidor MT5 diferente do servidor ActivTrades configurado.")
+    if not payload.connected:
+        raise HTTPException(status_code=409, detail="Terminal MT5 informou conexão indisponível.")
+    now = utc_now()
+    document = payload.model_dump() if hasattr(payload, "model_dump") else payload.dict()
+    document.update({
+        "_id": "activtrades_demo",
+        "provider": "MetaTrader 5",
+        "broker": "ActivTrades",
+        "account_mode": "demo",
+        "updated_at": now,
+        "status": "connected",
+    })
+    await db.mt5_bridge_state.replace_one({"_id": "activtrades_demo"}, document, upsert=True)
+    return {"ok": True, "status": "connected", "symbols_received": len(payload.symbols), "orders_enabled": False}
+
+
+@api.post("/mt5/bridge/candles")
+async def mt5_bridge_candles(
+    payload: MT5BridgeCandlesIn,
+    x_mt5_bridge_token: str | None = Header(default=None),
+):
+    _verify_mt5_bridge_token(x_mt5_bridge_token)
+    state = await db.mt5_bridge_state.find_one({"_id": "activtrades_demo"}, {"status": 1, "updated_at": 1})
+    if not state or state.get("status") != "connected":
+        raise HTTPException(status_code=409, detail="Envie o heartbeat da conta MT5 antes dos candles.")
+    clean = []
+    previous_ts = 0
+    for candle in payload.candles:
+        try:
+            item = {
+                "time": int(candle["time"]),
+                "open": float(candle["open"]),
+                "high": float(candle["high"]),
+                "low": float(candle["low"]),
+                "close": float(candle["close"]),
+                "tick_volume": int(candle.get("tick_volume", 0)),
+                "spread": int(candle.get("spread", 0)),
+                "real_volume": int(candle.get("real_volume", 0)),
+            }
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+        if item["time"] <= previous_ts or min(item["open"], item["high"], item["low"], item["close"]) <= 0:
+            continue
+        if item["high"] < max(item["open"], item["close"], item["low"]) or item["low"] > min(item["open"], item["close"], item["high"]):
+            continue
+        previous_ts = item["time"]
+        clean.append(item)
+    if not clean:
+        raise HTTPException(status_code=422, detail="Nenhum candle OHLC válido foi recebido.")
+    doc = {
+        "_id": f"{payload.symbol}|M1",
+        "symbol": payload.symbol,
+        "timeframe": "M1",
+        "candles": clean[-150:],
+        "count": len(clean[-150:]),
+        "source": "ActivTrades MT5 Demo",
+        "reported_at": payload.reported_at,
+        "updated_at": utc_now(),
+    }
+    await db.mt5_market_candles.replace_one({"_id": doc["_id"]}, doc, upsert=True)
+    return {"ok": True, "symbol": payload.symbol, "count": doc["count"], "source": doc["source"]}
+
+
+@api.get("/mt5/status")
+async def mt5_bridge_status(user=Depends(get_current_user)):
+    doc = await db.mt5_bridge_state.find_one({"_id": "activtrades_demo"}, {"_id": 0})
+    if not doc:
+        return {"connected": False, "status": "not_configured", "orders_enabled": False}
+    updated = doc.get("updated_at")
+    if isinstance(updated, datetime):
+        if updated.tzinfo is None:
+            updated = updated.replace(tzinfo=timezone.utc)
+        age = max(0, int((utc_now() - updated).total_seconds()))
+    else:
+        age = 999999
+    connected = doc.get("status") == "connected" and age <= 90
+    return {
+        "connected": connected,
+        "status": "connected" if connected else "stale",
+        "broker": "ActivTrades",
+        "server": doc.get("server"),
+        "login": doc.get("login"),
+        "account_mode": doc.get("account_mode"),
+        "currency": doc.get("currency"),
+        "balance": doc.get("balance"),
+        "equity": doc.get("equity"),
+        "symbols": doc.get("symbols") or [],
+        "positions": doc.get("positions") or [],
+        "last_update_age_seconds": age,
+        "orders_enabled": False,
+    }
+
+
+@api.get("/mt5/candles/{symbol}")
+async def mt5_bridge_get_candles(symbol: str, user=Depends(get_current_user)):
+    doc = await db.mt5_market_candles.find_one({"_id": f"{symbol}|M1"}, {"_id": 0})
+    if not doc:
+        raise HTTPException(status_code=404, detail="Ainda não há candles M1 recebidos para esse ativo.")
+    return doc
+
 
 
 # ---------------------------------------------------------------------------
