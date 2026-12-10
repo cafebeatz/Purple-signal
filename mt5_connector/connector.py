@@ -5,6 +5,10 @@ import os
 import sys
 import time
 import logging
+import json
+import secrets
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -25,15 +29,13 @@ def configure_first_run() -> None:
     print("\n=== Configuração inicial do Purple Signal MT5 ===")
     print("O token deve ser o MESMO configurado em MT5_BRIDGE_TOKEN no Render.")
     token = input("MT5_BRIDGE_TOKEN: ").strip()
-    password = getpass.getpass("Senha da conta DEMO ActivTrades (não será exibida): ")
-    if not token or not password:
-        print("Token e senha são obrigatórios. Crie o arquivo .env ao lado do executável e tente novamente.")
+    if not token:
+        print("Token obrigatório. Crie o arquivo .env ao lado do executável e tente novamente.")
         raise SystemExit(1)
     values = {
         "PURPLE_API_URL": "https://purple-signal-qv56.onrender.com",
         "MT5_BRIDGE_TOKEN": token,
         "MT5_LOGIN": "6297698",
-        "MT5_PASSWORD": password,
         "MT5_SERVER": "ActivTradesMarkets-Server",
         "MT5_TERMINAL_PATH": "",
         "MT5_SYMBOL_BATCH": "10",
@@ -51,7 +53,11 @@ load_dotenv(ENV_FILE)
 API_URL = os.getenv("PURPLE_API_URL", "").rstrip("/")
 BRIDGE_TOKEN = os.getenv("MT5_BRIDGE_TOKEN", "").strip()
 LOGIN = int(os.getenv("MT5_LOGIN", "0") or 0)
-PASSWORD = os.getenv("MT5_PASSWORD", "")
+PASSWORD = ""
+PAIRING_CODE = secrets.token_urlsafe(24)
+LOGIN_EVENT = threading.Event()
+LOGIN_LOCK = threading.Lock()
+LOCAL_ORIGIN = "https://purple-signal-qv56.onrender.com"
 SERVER = os.getenv("MT5_SERVER", "ActivTradesMarkets-Server").strip()
 TERMINAL_PATH = os.getenv("MT5_TERMINAL_PATH", "").strip()
 BATCH_SIZE = max(1, min(30, int(os.getenv("MT5_SYMBOL_BATCH", "10"))))
@@ -91,29 +97,73 @@ def connect_terminal() -> None:
         fail("PURPLE_API_URL deve começar com https://")
     if not BRIDGE_TOKEN:
         fail("Configure MT5_BRIDGE_TOKEN no arquivo .env local e no Render.")
-    if LOGIN <= 0 or not PASSWORD:
-        fail("Configure MT5_LOGIN e MT5_PASSWORD no .env local.")
     initialized = mt5.initialize(path=TERMINAL_PATH) if TERMINAL_PATH else mt5.initialize()
     if not initialized:
         fail(f"Não foi possível iniciar o terminal MT5: {mt5.last_error()}")
-    if not mt5.login(LOGIN, password=PASSWORD, server=SERVER):
-        error = mt5.last_error()
-        mt5.shutdown()
-        fail(f"Login MT5 recusado: {error}")
-    account = mt5.account_info()
-    if account is None:
-        mt5.shutdown()
-        fail(f"MT5 não retornou os dados da conta: {mt5.last_error()}")
-    if int(account.login) != LOGIN or str(account.server) != SERVER:
-        mt5.shutdown()
-        fail("A conta aberta não corresponde ao login/servidor configurados.")
-    if int(account.trade_mode) != int(mt5.ACCOUNT_TRADE_MODE_DEMO):
-        mt5.shutdown()
-        fail("Bloqueio de segurança: esta ponte aceita somente conta DEMO.")
-    if int(account.margin_mode) != int(mt5.ACCOUNT_MARGIN_MODE_RETAIL_NETTING):
-        mt5.shutdown()
-        fail("Bloqueio de segurança: a conta não está em modo NETTING.")
-    log.info("MT5 conectado: conta Demo / Netting / servidor %s", SERVER)
+    log.info("Terminal MT5 iniciado. Aguardando login seguro pelo painel Purple Signal.")
+
+
+def start_local_login_server() -> None:
+    class Handler(BaseHTTPRequestHandler):
+        def _headers(self, status=200):
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Access-Control-Allow-Origin", LOCAL_ORIGIN)
+            self.send_header("Vary", "Origin")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+        def do_OPTIONS(self):
+            if self.headers.get("Origin") != LOCAL_ORIGIN:
+                self.send_error(403); return
+            self._headers(204)
+        def do_GET(self):
+            if self.headers.get("Origin") != LOCAL_ORIGIN or self.path != "/status":
+                self.send_error(403); return
+            account = mt5.account_info() if LOGIN_EVENT.is_set() else None
+            body = {"ok": True, "connected": bool(account), "login": int(account.login) if account else LOGIN,
+                    "server": str(account.server) if account else SERVER, "account_mode": "demo" if account else None}
+            self._headers(); self.wfile.write(json.dumps(body).encode("utf-8"))
+        def do_POST(self):
+            global PASSWORD
+            if self.headers.get("Origin") != LOCAL_ORIGIN or self.path != "/login":
+                self.send_error(403); return
+            try:
+                length = min(int(self.headers.get("Content-Length", "0")), 8192)
+                data = json.loads(self.rfile.read(length).decode("utf-8"))
+                if not secrets.compare_digest(str(data.get("pairing_code", "")), PAIRING_CODE):
+                    self._headers(401); self.wfile.write(b'{"detail":"Codigo local invalido."}'); return
+                login = int(data.get("login") or 0)
+                password = str(data.get("password") or "")
+                server = str(data.get("server") or "").strip()
+                if login != 6297698 or server != "ActivTradesMarkets-Server" or not password:
+                    raise ValueError("Use o login Demo ActivTrades autorizado e o servidor correto.")
+                with LOGIN_LOCK:
+                    if not mt5.login(login, password=password, server=server):
+                        raise ValueError(f"Login recusado pelo MT5: {mt5.last_error()}")
+                    account = mt5.account_info()
+                    if account is None or int(account.login) != login or str(account.server) != server:
+                        raise ValueError("O MT5 não confirmou o login e servidor informados.")
+                    if int(account.trade_mode) != int(mt5.ACCOUNT_TRADE_MODE_DEMO):
+                        mt5.shutdown(); LOGIN_EVENT.clear()
+                        raise ValueError("Conta Real bloqueada. Conecte somente a conta Demo.")
+                    if int(account.margin_mode) != int(mt5.ACCOUNT_MARGIN_MODE_RETAIL_NETTING):
+                        raise ValueError("A conta precisa estar em modo Netting.")
+                    PASSWORD = password
+                    LOGIN_EVENT.set()
+                result = {"ok": True, "connected": True, "login": login, "server": server, "account_mode": "demo"}
+                self._headers(); self.wfile.write(json.dumps(result).encode("utf-8"))
+            except Exception as exc:
+                self._headers(400); self.wfile.write(json.dumps({"detail": str(exc)}).encode("utf-8"))
+        def log_message(self, fmt, *args):
+            log.info("Local login: " + fmt, *args)
+    server = ThreadingHTTPServer(("127.0.0.1", 8765), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    print("\\n=== Login MT5 pelo painel Purple Signal ===")
+    print("Abra o Purple Signal e informe este codigo local no formulario MT5:")
+    print(PAIRING_CODE)
+    print("A senha sera usada somente localmente e nao sera gravada no .env nem enviada ao Render.")
 
 
 def get_visible_symbols() -> list[str]:
@@ -195,6 +245,11 @@ def publish_symbol(symbol: str) -> None:
 
 def main() -> None:
     connect_terminal()
+    start_local_login_server()
+    print("Aguardando login pelo painel (127.0.0.1:8765)...")
+    while not LOGIN_EVENT.wait(timeout=1):
+        if not mt5.terminal_info():
+            fail("Terminal MT5 indisponivel. Abra o MetaTrader 5 e tente novamente.")
     cursor = 0
     last_heartbeat = 0.0
     last_command_poll = 0.0
