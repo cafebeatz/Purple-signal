@@ -2044,7 +2044,10 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     macd_signal_series = ema(macd_line_series, 9)
     macd_histogram_series = macd_line_series - macd_signal_series
     cog_series = center_of_gravity(close, period=10)
-    k, d, j = kdj_custom(high, low, close, period=14, k_period=9, d_period=3)
+    # KDJ removido do motor ativo; séries neutras mantidas só para compatibilidade de diagnósticos legados.
+    k = pd.Series(50.0, index=close.index)
+    d = pd.Series(50.0, index=close.index)
+    j = pd.Series(50.0, index=close.index)
     fast_stoch, slow_stoch = dual_stochastic(df, fast_p=5, slow_p=21)
 
     atr_series = wilder_atr(high, low, close, 14)
