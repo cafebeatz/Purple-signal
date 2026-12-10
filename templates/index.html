@@ -771,6 +771,20 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
       </section>
       <section class="ps-card" id="mt5-connection-panel">
         <div class="ps-card-title"><i data-lucide="monitor-smartphone"></i><h2>MetaTrader 5 • ActivTrades</h2></div>
+        <div class="rounded-lg border border-slate-700 p-3 mb-3">
+          <div class="font-semibold text-sm mb-2">Entrar na conta MetaTrader 5</div>
+          <p class="ps-help mb-2">O conector local precisa estar aberto no Windows. A senha é enviada somente para 127.0.0.1 e não é salva no site.</p>
+          <label class="ps-label" for="mt5-pairing-code">Código local exibido pelo conector</label>
+          <input id="mt5-pairing-code" class="field mt-1" type="password" autocomplete="off" placeholder="Código mostrado no terminal do Windows">
+          <label class="ps-label mt-2" for="mt5-login-input">Login da conta</label>
+          <input id="mt5-login-input" class="field mt-1" inputmode="numeric" value="6297698" readonly>
+          <label class="ps-label mt-2" for="mt5-server-input">Servidor</label>
+          <input id="mt5-server-input" class="field mt-1" value="ActivTradesMarkets-Server" readonly>
+          <label class="ps-label mt-2" for="mt5-password-input">Senha da conta Demo</label>
+          <input id="mt5-password-input" class="field mt-1" type="password" autocomplete="current-password" placeholder="Senha da conta Demo">
+          <button id="mt5-login-button" class="btn btn-primary w-full mt-3" type="button">Conectar MetaTrader 5</button>
+          <p id="mt5-login-message" class="ps-help mt-2" aria-live="polite">Aguardando conector local.</p>
+        </div>
         <div class="flex items-center justify-between gap-2 flex-wrap mb-3">
           <span class="ps-chip"><span id="mt5-dot" class="dot"></span><span id="mt5-status">Aguardando conector local</span></span>
           <span class="pill">CONTA DEMO • NETTING</span>
@@ -1173,6 +1187,23 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
     finally{$('broker-password').value='';btn.disabled=false;btn.textContent='Conectar'}
   });
   let mt5KnownSymbols=[];
+  $('mt5-login-button').addEventListener('click',async()=>{
+    const button=$('mt5-login-button'), message=$('mt5-login-message');
+    const pairing=$('mt5-pairing-code').value.trim(), password=$('mt5-password-input').value;
+    if(!pairing||!password){message.textContent='Informe o código local e a senha Demo.';return}
+    button.disabled=true;message.textContent='Conectando diretamente ao terminal MT5 local…';
+    try{
+      const response=await fetch('http://127.0.0.1:8765/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pairing_code:pairing,login:6297698,server:'ActivTradesMarkets-Server',password})});
+      let data={};try{data=await response.json()}catch(_){}
+      if(!response.ok)throw new Error(data.detail||'Não foi possível conectar ao MT5 local.');
+      $('mt5-password-input').value='';$('mt5-pairing-code').value='';
+      message.textContent='Login confirmado no terminal local. Aguardando heartbeat do servidor…';
+      toast('Login MT5 Demo confirmado localmente.');
+      await refreshMT5Status();
+    }catch(err){
+      message.textContent=err.message+' Verifique se o conector está aberto e se o navegador permitiu a conexão local.';
+    }finally{button.disabled=false}
+  });
   async function refreshMT5Status(){
     try{
       const d=await api('/mt5/status');
