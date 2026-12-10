@@ -3587,7 +3587,7 @@ def analyze_candles(candles: list[dict]) -> dict:
         bearish_aligned = e9_now < e20_now
 
         # Zonas extremas impedem a entrada imediata a favor da tendência.
-        in_sell_exhaustion_zone = rsi_now >= 72
+        in_sell_exhaustion_zone = rsi_now >= 65
         in_buy_exhaustion_zone = rsi_now <= 18
         outside_exhaustion = not (in_sell_exhaustion_zone or in_buy_exhaustion_zone)
 
@@ -3663,12 +3663,12 @@ def analyze_candles(candles: list[dict]) -> dict:
                     two_bullish = len(following) == 2 and bool((following["close"] > following["open"]).all())
 
                     if (
-                        72 <= touch_rsi <= 75
+                        65 <= touch_rsi <= 75
                         and touch_e9 > touch_e20
                         and touch_e9 > touch_e9_prev
                         and touch_e20 >= touch_e20_prev
                         and two_bearish and sell_force["valid"] and flow_sell_ok
-                        and rsi_now < 70
+                        and rsi_now < 65
                     ):
                         signal_direction = "PUT"
                         signal_mode = "RSI_EXHAUSTION_TWO_CLOSED_STRENGTH_CANDLES"
@@ -3701,8 +3701,8 @@ def analyze_candles(candles: list[dict]) -> dict:
             "rsi_period": 14,
             "rsi_trend_buy_threshold": 51,
             "rsi_trend_sell_threshold": 50,
-            "rsi_exhaustion_sell_zone": [72, 75],
-            "rsi_exhaustion_sell_trigger": 70,
+            "rsi_exhaustion_sell_zone": [65, 75],
+            "rsi_exhaustion_sell_trigger": 65,
             "rsi_exhaustion_buy_zone": [15, 18],
             "rsi_exhaustion_buy_trigger": 30,
             "exhaustion_confirmation_candles": 2,
