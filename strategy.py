@@ -1049,6 +1049,10 @@ def analyze_candles(candles: list[dict]) -> dict:
         "ema_slope_atr": round(ema_slope_atr, 3),
         "ema9": round(ma9_value, 6),
         "ema21": round(ma21_value, 6),
+        "ema9_previous": round(ma9_previous, 6),
+        "ema21_previous": round(ma21_previous, 6),
+        "ema9_direction": "UP" if ma9_value > ma9_previous else "DOWN" if ma9_value < ma9_previous else "FLAT",
+        "ema21_direction": "UP" if ma21_value > ma21_previous else "DOWN" if ma21_value < ma21_previous else "FLAT",
         "ema50": round(ma50_value, 6),
         "ema_confirmation": ema_direction,
         "ema50_direction": ema50_direction,
@@ -1085,6 +1089,8 @@ def analyze_candles(candles: list[dict]) -> dict:
         "exhaustion_overbought_age": int(exhaustion_overbought_age),
         "exhaustion_oversold_age": int(exhaustion_oversold_age),
         "exhaustion_tracking_window": exhaustion_window,
+        "rsi_touched_oversold_25_recent": bool(float(rsi14.tail(exhaustion_window).min()) <= 25.0),
+        "rsi_touched_overbought_75_recent": bool(float(rsi14.tail(exhaustion_window).max()) >= 75.0),
         "rsi": round(rsi_value, 2),
         "rsi_status": (
             "SOBRECOMPRA" if rsi_value >= 80 else
@@ -3132,15 +3138,32 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         and j_turning_down_previous and j < j_prev and candle_put_confirmed
     )
 
-    # Exaustão permanece ativa por até 12 velas após o RSI tocar 80+/20-.
-    # A entrada só dispara quando RSI vira e J cruza K na direção contrária.
+    # Exaustão RSI + médias: reversão contra a inclinação das EMAs 9/21.
+    # Compra: ambas caindo, RSI tocou <=25 recentemente e agora cruza acima de 25.
+    # Venda: ambas subindo, RSI tocou >=75 recentemente e agora cruza abaixo de 75.
+    ema9_now = float(indicators.get("ema9", 0.0) or 0.0)
+    ema21_now = float(indicators.get("ema21", 0.0) or 0.0)
+    ema9_prev = float(indicators.get("ema9_previous", ema9_now) or ema9_now)
+    ema21_prev = float(indicators.get("ema21_previous", ema21_now) or ema21_now)
+    emas_pointing_down = ema9_now < ema9_prev and ema21_now < ema21_prev
+    emas_pointing_up = ema9_now > ema9_prev and ema21_now > ema21_prev
+    rsi_touched_25 = bool(indicators.get("rsi_touched_oversold_25_recent", False))
+    rsi_touched_75 = bool(indicators.get("rsi_touched_overbought_75_recent", False))
+    rsi_crossed_up_25 = rsi_previous <= 25.0 and rsi_value > 25.0 and rsi_direction == "UP"
+    rsi_crossed_down_75 = rsi_previous >= 75.0 and rsi_value < 75.0 and rsi_direction == "DOWN"
+    ema_rsi_reversal_call = bool(emas_pointing_down and rsi_touched_25 and rsi_crossed_up_25)
+    ema_rsi_reversal_put = bool(emas_pointing_up and rsi_touched_75 and rsi_crossed_down_75)
+
+    # Exaustão KDJ/RSI anterior continua disponível como gatilho independente.
     overbought_exhaustion = bool(
         indicators.get("exhaustion_overbought_recent", False)
         or indicators.get("exhaustion_overbought", False)
+        or rsi_touched_75
     )
     oversold_exhaustion = bool(
         indicators.get("exhaustion_oversold_recent", False)
         or indicators.get("exhaustion_oversold", False)
+        or rsi_touched_25
     )
     overbought_age = int(indicators.get("exhaustion_overbought_age", -1) or 0)
     oversold_age = int(indicators.get("exhaustion_oversold_age", -1) or 0)
@@ -3163,6 +3186,8 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     reversal_put_wait = bool(rsi_value > 50.0 and j_turning_down_previous and not central_reversal_put)
 
     selected = (
+        "CALL" if ema_rsi_reversal_call else
+        "PUT" if ema_rsi_reversal_put else
         "PUT" if exhaustion_put else
         "CALL" if exhaustion_call else
         "CALL" if central_reversal_call else
@@ -3173,6 +3198,8 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         "NEUTRO"
     )
     mode = (
+        "EMA9_21_RSI_EXHAUSTION_BUY_25" if ema_rsi_reversal_call else
+        "EMA9_21_RSI_EXHAUSTION_SELL_75" if ema_rsi_reversal_put else
         "RSI_KDJ_EXHAUSTION_80_85" if exhaustion_put else
         "RSI_KDJ_EXHAUSTION_10_20" if exhaustion_call else
         "RSI_BELOW_50_REVERSAL_ONE_CANDLE" if central_reversal_call else
@@ -3188,7 +3215,7 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     sign = 1.0 if selected == "CALL" else -1.0 if selected == "PUT" else 0.0
     strong_opposing_flow = bool(
         selected != "NEUTRO"
-        and not (exhaustion_put or exhaustion_call)
+        and not (exhaustion_put or exhaustion_call or ema_rsi_reversal_call or ema_rsi_reversal_put)
         and sign * market_flow <= -0.12 and sign * candle_flow <= -0.12
     )
     passed = selected in {"CALL", "PUT"} and not strong_opposing_flow
@@ -3269,7 +3296,13 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         "rsi_overbought_exhaustion": overbought_exhaustion,
         "rsi_oversold_exhaustion": oversold_exhaustion,
         "exhaustion_priority": "REVERSAL_SELL_PRIORITY" if overbought_exhaustion else "REVERSAL_BUY_PRIORITY" if oversold_exhaustion else "NORMAL",
-        "exhaustion_reversal_confirmed": bool(exhaustion_put or exhaustion_call),
+        "exhaustion_reversal_confirmed": bool(exhaustion_put or exhaustion_call or ema_rsi_reversal_call or ema_rsi_reversal_put),
+        "ema_rsi_exhaustion_reversal": bool(ema_rsi_reversal_call or ema_rsi_reversal_put),
+        "ema9_21_pointing_down": bool(emas_pointing_down),
+        "ema9_21_pointing_up": bool(emas_pointing_up),
+        "rsi_crossed_up_25_after_exhaustion": bool(ema_rsi_reversal_call),
+        "rsi_crossed_down_75_after_exhaustion": bool(ema_rsi_reversal_put),
+        "ema_rsi_exhaustion_direction": "CALL" if ema_rsi_reversal_call else "PUT" if ema_rsi_reversal_put else "NEUTRO",
         "central_reversal_waiting_one_candle": bool(
             (rsi_value < 50 and j_turning_up_previous and not central_reversal_call)
             or (rsi_value > 50 and j_turning_down_previous and not central_reversal_put)
@@ -3278,7 +3311,7 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         "rsi": round(rsi_value, 2), "kdj_k": round(k, 2), "kdj_d": round(d, 2), "kdj_j": round(j, 2),
         "kdj_j_crossed_up": bool(j_cross_up), "kdj_j_crossed_down": bool(j_cross_down),
         "kdj_j_above_k_d": bool(j_above_both), "kdj_j_below_k_d": bool(j_below_both),
-        "ema_role": "CONTEXT_ONLY_NOT_A_TRIGGER",
+        "ema_role": "REVERSAL_TRIGGER_WITH_RSI_EXHAUSTION_25_75",
         "directional_scores": {"CALL": call_score, "PUT": put_score},
         "directional_confirmations": {"CALL": confirmations if direction == "CALL" else 0, "PUT": confirmations if direction == "PUT" else 0},
         "directional_evidence": {
