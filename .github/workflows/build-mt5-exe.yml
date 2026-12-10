@@ -34,7 +34,7 @@ jobs:
 
       - name: Build standalone executable
         shell: pwsh
-        run: pyinstaller --noconfirm --clean --onefile --console --name PurpleSignal_MT5 --collect-all MetaTrader5 --collect-all requests --collect-all dotenv mt5_connector/connector.py
+        run: pyinstaller --noconfirm --clean --onefile --console --name PurpleSignal_MT5 --collect-all MetaTrader5 --collect-all numpy --collect-all requests --collect-all dotenv mt5_connector/connector.py
 
       - name: Publish executable
         uses: actions/upload-artifact@v4
