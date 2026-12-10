@@ -3592,36 +3592,50 @@ def analyze_candles(candles: list[dict]) -> dict:
         bullish_aligned = e9_now > e20_now
         bearish_aligned = e9_now < e20_now
 
-        # Exaustão Bollinger: o próprio candle fechado pode disparar a reversão.
-        # Aceita fechamento além da banda ou toque pela máxima/mínima.
+        # Exaustão Bollinger: avalia o candle fechado atual e o candle anterior.
+        # Assim, o toque pode ocorrer primeiro e a vela seguinte confirmar a virada.
         current_low = float(signal_df["low"].iloc[-1])
         current_high = float(signal_df["high"].iloc[-1])
         current_close = float(close_values.iloc[-1])
         current_lower_band = float(bb_lower.iloc[-1])
         current_upper_band = float(bb_upper.iloc[-1])
-        bb_buy_touch = bool(
+        previous_low = float(signal_df["low"].iloc[-2])
+        previous_high = float(signal_df["high"].iloc[-2])
+        previous_lower_band = float(bb_lower.iloc[-2])
+        previous_upper_band = float(bb_upper.iloc[-2])
+        bb_buy_touch_current = bool(
             len(signal_df) >= 15
             and (current_low <= current_lower_band or current_close < current_lower_band)
         )
-        bb_sell_touch = bool(
+        bb_sell_touch_current = bool(
             len(signal_df) >= 15
             and (current_high >= current_upper_band or current_close > current_upper_band)
         )
-        # Compra contra médias descendentes: RSI em sobrevenda + força compradora.
-        # Venda contra médias ascendentes: RSI em sobrecompra + força vendedora.
+        bb_buy_touch_previous = bool(
+            len(signal_df) >= 16 and previous_low <= previous_lower_band
+        )
+        bb_sell_touch_previous = bool(
+            len(signal_df) >= 16 and previous_high >= previous_upper_band
+        )
+        bb_buy_touch = bool(bb_buy_touch_current or bb_buy_touch_previous)
+        bb_sell_touch = bool(bb_sell_touch_current or bb_sell_touch_previous)
+
+        # Exaustão simétrica: venda a partir de RSI 65; compra abaixo de 35.
+        # A virada do RSI e a força do candle precisam contrariar a tendência das EMAs.
+        rsi_sell_exhaustion = bool(max(rsi_now, rsi_prev) >= 65.0 and rsi_now < rsi_prev)
+        rsi_buy_exhaustion = bool(min(rsi_now, rsi_prev) <= 35.0 and rsi_now > rsi_prev)
         bb_buy_confirmed = bool(
-            bb_buy_touch and rsi_now <= 28.5
+            bb_buy_touch and rsi_buy_exhaustion
             and bearish_aligned and buy_force["valid"]
         )
         bb_sell_confirmed = bool(
-            bb_sell_touch and rsi_now >= 71.5
+            bb_sell_touch and rsi_sell_exhaustion
             and bullish_aligned and sell_force["valid"]
         )
 
-        # Zonas extremas impedem a entrada imediata a favor da tendência.
-        in_sell_exhaustion_zone = rsi_now >= 71.5
-        # A busca compradora começa em 28,5 e segue até o extremo 11.
-        in_buy_exhaustion_zone = rsi_now <= 28.5
+        # Zonas extremas bloqueiam entradas de continuação na direção já esticada.
+        in_sell_exhaustion_zone = rsi_now >= 65.0
+        in_buy_exhaustion_zone = rsi_now <= 35.0
         outside_exhaustion = not (in_sell_exhaustion_zone or in_buy_exhaustion_zone)
 
         # Prioridade absoluta para reversões de exaustão: o toque do RSI na vela
@@ -3636,8 +3650,8 @@ def analyze_candles(candles: list[dict]) -> dict:
             exhaustion_confirmation_candle = signal_df.iloc[-1]
             exhaustion_one_bullish = bool(exhaustion_confirmation_candle["close"] > exhaustion_confirmation_candle["open"])
             exhaustion_one_bearish = bool(exhaustion_confirmation_candle["close"] < exhaustion_confirmation_candle["open"])
-            exhaustion_buy_touch = exhaustion_touch_rsi <= 28.5
-            exhaustion_sell_touch = exhaustion_touch_rsi >= 71.5
+            exhaustion_buy_touch = exhaustion_touch_rsi <= 35.0
+            exhaustion_sell_touch = exhaustion_touch_rsi >= 65.0
             exhaustion_buy_confirmed = bool(
                 exhaustion_buy_touch
                 and rsi_now > exhaustion_touch_rsi
@@ -3666,22 +3680,22 @@ def analyze_candles(candles: list[dict]) -> dict:
         if bb_buy_confirmed:
             signal_direction = "CALL"
             signal_mode = "BOLLINGER_RSI_EMA_OPPOSITE_FORCE_BUY"
-            signal_reason = "TOQUE_OU_FECHAMENTO_ABAIXO_BANDA_INFERIOR_COM_RSI_EM_SOBREVENDA_MEDIAS_DESCENDENTES_E_FORCA_COMPRADORA_NO_MESMO_CANDLE"
+            signal_reason = "TOQUE_BANDA_INFERIOR_ATUAL_OU_ANTERIOR_RSI_ATE_35_VIRANDO_PARA_CIMA_EMA_DESCENDENTE_E_FORCA_COMPRADORA"
             signal_confidence = 93
         elif bb_sell_confirmed:
             signal_direction = "PUT"
             signal_mode = "BOLLINGER_RSI_EMA_OPPOSITE_FORCE_SELL"
-            signal_reason = "TOQUE_OU_FECHAMENTO_ACIMA_BANDA_SUPERIOR_COM_RSI_EM_SOBRECOMPRA_MEDIAS_ASCENDENTES_E_FORCA_VENDEDORA_NO_MESMO_CANDLE"
+            signal_reason = "TOQUE_BANDA_SUPERIOR_ATUAL_OU_ANTERIOR_RSI_ACIMA_65_VIRANDO_PARA_BAIXO_EMA_ASCENDENTE_E_FORCA_VENDEDORA"
             signal_confidence = 93
         elif bb_buy_touch:
             signal_direction = "NEUTRO"
             signal_mode = "BOLLINGER_14_2_WAIT_BUY_REVERSAL"
-            signal_reason = "TOQUE_OU_FECHAMENTO_ABAIXO_BANDA_INFERIOR_SEM_CONFLUENCIA_COMPLETA_RSI_MEDIAS_E_FORCA_COMPRADORA_BLOQUEIA_VENDA"
+            signal_reason = "TOQUE_BANDA_INFERIOR_SEM_CONFIRMACAO_COMPLETA_BLOQUEIA_PUT_ATE_REVERSAO_COMPRADORA"
             signal_confidence = 0
         elif bb_sell_touch:
             signal_direction = "NEUTRO"
             signal_mode = "BOLLINGER_14_2_WAIT_SELL_REVERSAL"
-            signal_reason = "TOQUE_OU_FECHAMENTO_ACIMA_BANDA_SUPERIOR_SEM_CONFLUENCIA_COMPLETA_RSI_MEDIAS_E_FORCA_VENDEDORA_BLOQUEIA_COMPRA"
+            signal_reason = "TOQUE_BANDA_SUPERIOR_SEM_CONFIRMACAO_COMPLETA_BLOQUEIA_CALL_ATE_REVERSAO_VENDEDORA"
             signal_confidence = 0
         elif exhaustion_buy_confirmed:
             signal_direction = "CALL"
@@ -3749,7 +3763,7 @@ def analyze_candles(candles: list[dict]) -> dict:
                     one_bullish = bool(confirmation_candle["close"] > confirmation_candle["open"])
 
                     if (
-                        touch_rsi >= 71.5
+                        touch_rsi >= 65.0
                         and rsi_now < touch_rsi
                         and rsi_now < rsi_prev
                         and one_bearish and sell_force["valid"] and flow_sell_ok
@@ -3759,7 +3773,7 @@ def analyze_candles(candles: list[dict]) -> dict:
                         signal_reason = "RSI_EXAUSTAO_71_5_89_RECUANDO_COM_UMA_VELA_FORTE_E_FLUXO_VENDEDOR_MEDIAS_IGNORADAS"
                         signal_confidence = 90
                     elif (
-                        touch_rsi <= 28.5
+                        touch_rsi <= 35.0
                         and rsi_now > touch_rsi
                         and rsi_now > rsi_prev
                         and one_bullish and buy_force["valid"] and flow_buy_ok
@@ -3788,16 +3802,22 @@ def analyze_candles(candles: list[dict]) -> dict:
             "bollinger_lower": round(float(bb_lower.iloc[-1]), 8),
             "bollinger_buy_touch": bool(bb_buy_touch),
             "bollinger_sell_touch": bool(bb_sell_touch),
+            "bollinger_buy_touch_current": bool(bb_buy_touch_current),
+            "bollinger_sell_touch_current": bool(bb_sell_touch_current),
+            "bollinger_buy_touch_previous": bool(bb_buy_touch_previous),
+            "bollinger_sell_touch_previous": bool(bb_sell_touch_previous),
             "bollinger_buy_confirmed": bool(bb_buy_confirmed),
             "bollinger_sell_confirmed": bool(bb_sell_confirmed),
+            "rsi_sell_exhaustion_65": bool(rsi_sell_exhaustion),
+            "rsi_buy_exhaustion_35": bool(rsi_buy_exhaustion),
             "rsi_trend_buy_threshold": 51,
             "rsi_trend_sell_threshold": 50,
-            "rsi_exhaustion_sell_zone": [71.5, 89],
-            "rsi_exhaustion_sell_trigger": 71.5,
-            "rsi_exhaustion_sell_reversal_search": [71.5, 89],
-            "rsi_exhaustion_buy_zone": [11, 28.5],
-            "rsi_exhaustion_buy_trigger": 28.5,
-            "rsi_exhaustion_buy_reversal_search": [11, 28.5],
+            "rsi_exhaustion_sell_zone": [65, 89],
+            "rsi_exhaustion_sell_trigger": 65,
+            "rsi_exhaustion_sell_reversal_search": [65, 89],
+            "rsi_exhaustion_buy_zone": [11, 35],
+            "rsi_exhaustion_buy_trigger": 35,
+            "rsi_exhaustion_buy_reversal_search": [11, 35],
             "exhaustion_confirmation_candles": 1,
             "exhaustion_confirmation_candles_exact": True,
             "entry_trigger_mode": signal_mode,
