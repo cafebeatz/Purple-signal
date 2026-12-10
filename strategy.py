@@ -3660,7 +3660,7 @@ def analyze_candles(candles: list[dict]) -> dict:
                     one_bullish = bool(confirmation_candle["close"] > confirmation_candle["open"])
 
                     if (
-                        71.5 <= touch_rsi <= 89
+                        touch_rsi >= 71.5
                         and rsi_now < touch_rsi
                         and rsi_now < rsi_prev
                         and one_bearish and sell_force["valid"] and flow_sell_ok
@@ -3670,7 +3670,7 @@ def analyze_candles(candles: list[dict]) -> dict:
                         signal_reason = "RSI_EXAUSTAO_71_5_89_RECUANDO_COM_UMA_VELA_FORTE_E_FLUXO_VENDEDOR_MEDIAS_IGNORADAS"
                         signal_confidence = 90
                     elif (
-                        11 <= touch_rsi <= 28.5
+                        touch_rsi <= 28.5
                         and rsi_now > touch_rsi
                         and rsi_now > rsi_prev
                         and one_bullish and buy_force["valid"] and flow_buy_ok
@@ -3694,7 +3694,7 @@ def analyze_candles(candles: list[dict]) -> dict:
             "rsi_period": 14,
             "rsi_trend_buy_threshold": 51,
             "rsi_trend_sell_threshold": 50,
-            "rsi_exhaustion_sell_zone": [70, 85],
+            "rsi_exhaustion_sell_zone": [71.5, 89],
             "rsi_exhaustion_sell_trigger": 71.5,
             "rsi_exhaustion_sell_reversal_search": [71.5, 89],
             "rsi_exhaustion_buy_zone": [11, 28.5],
