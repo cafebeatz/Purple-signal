@@ -3585,7 +3585,7 @@ def analyze_candles(candles: list[dict]) -> dict:
                     bullish_candles = bool((following["close"] > following["open"]).all())
 
                     # Venda: IFR tocou 72–75 com médias ascendentes;
-                    # aguarda 1–2 candles de baixa e IFR abaixo de 70.
+                    # aguarda exatamente 2 candles fechados de baixa e IFR abaixo de 70.
                     if (
                         72 <= touch_rsi <= 75
                         and touch_e9 > touch_e20
@@ -3597,7 +3597,7 @@ def analyze_candles(candles: list[dict]) -> dict:
                         exhaustion_candidates.append(("PUT", touch_idx, bars_after, touch_rsi))
 
                     # Compra: IFR tocou 15–18 com médias descendentes;
-                    # aguarda 1–2 candles de alta e IFR acima de 30.
+                    # aguarda exatamente 2 candles fechados de alta e IFR acima de 30.
                     if (
                         15 <= touch_rsi <= 18
                         and touch_e9 < touch_e20
@@ -3645,6 +3645,7 @@ def analyze_candles(candles: list[dict]) -> dict:
             "rsi_exhaustion_buy_zone": [15, 18],
             "rsi_exhaustion_buy_trigger": 30,
             "exhaustion_confirmation_candles": 2,
+            "exhaustion_confirmation_candles_exact": True,
             "entry_trigger_mode": signal_mode,
             "entry_trigger_reason": signal_reason,
             "ema_rsi_signal_direction": signal_direction,
