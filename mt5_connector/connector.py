@@ -120,7 +120,7 @@ def start_local_login_server() -> None:
                 self.send_error(403); return
             self._headers(204)
         def do_GET(self):
-            if self.headers.get("Origin") != LOCAL_ORIGIN or self.path != "/status":
+            if self.headers.get("Origin") not in LOCAL_ORIGINS or self.path != "/status":
                 self.send_error(403); return
             account = mt5.account_info() if LOGIN_EVENT.is_set() else None
             body = {"ok": True, "connected": bool(account), "login": int(account.login) if account else LOGIN,
@@ -128,7 +128,7 @@ def start_local_login_server() -> None:
             self._headers(); self.wfile.write(json.dumps(body).encode("utf-8"))
         def do_POST(self):
             global PASSWORD
-            if self.headers.get("Origin") != LOCAL_ORIGIN or self.path != "/login":
+            if self.headers.get("Origin") not in LOCAL_ORIGINS or self.path != "/login":
                 self.send_error(403); return
             try:
                 length = min(int(self.headers.get("Content-Length", "0")), 8192)
