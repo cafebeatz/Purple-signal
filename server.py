@@ -5196,6 +5196,53 @@ async def mt5_bridge_heartbeat(payload: MT5BridgeHeartbeatIn, x_mt5_bridge_token
     return {"ok":True,"status":"connected","symbols_received":len(payload.symbols),"orders_enabled":True}
 
 
+def _mt5_three_signal_analysis(candles: list[dict]) -> dict:
+    """Estratégia isolada do MT5: entrada quando 2 de 3 confirmações concordam."""
+    frame = pd.DataFrame(candles)
+    if len(frame) < 35:
+        return {"direction":"NEUTRO","candidate_direction":"NEUTRO","ready":False,"reason":"Aguardando candles suficientes para MACD e RSI.","votes":0,"required_votes":2,"macd_status":"AGUARDANDO","rsi_status":"AGUARDANDO","candle_status":"AGUARDANDO","atr_value":0.0}
+    for col in ("open","high","low","close"):
+        frame[col] = pd.to_numeric(frame[col], errors="coerce")
+    frame = frame.dropna(subset=["open","high","low","close"]).reset_index(drop=True)
+    if len(frame) < 35:
+        return {"direction":"NEUTRO","candidate_direction":"NEUTRO","ready":False,"reason":"Candles OHLC insuficientes.","votes":0,"required_votes":2,"macd_status":"AGUARDANDO","rsi_status":"AGUARDANDO","candle_status":"AGUARDANDO","atr_value":0.0}
+    close, high, low = frame.close, frame.high, frame.low
+    macd_line = close.ewm(span=5, adjust=False).mean() - close.ewm(span=13, adjust=False).mean()
+    macd_signal = macd_line.ewm(span=9, adjust=False).mean()
+    macd_direction = "CALL" if macd_line.iloc[-1] > macd_signal.iloc[-1] else "PUT" if macd_line.iloc[-1] < macd_signal.iloc[-1] else "NEUTRO"
+    macd_status = "COMPRA" if macd_direction == "CALL" else "VENDA" if macd_direction == "PUT" else "NEUTRO"
+
+    delta = close.diff()
+    gains = delta.clip(lower=0).ewm(alpha=1/14, adjust=False, min_periods=14).mean()
+    losses = (-delta.clip(upper=0)).ewm(alpha=1/14, adjust=False, min_periods=14).mean()
+    rs = gains / losses.replace(0, float("nan"))
+    rsi_series = (100 - 100/(1+rs)).fillna(50)
+    current_rsi = float(rsi_series.iloc[-1])
+    previous_rsi = float(rsi_series.iloc[-2])
+    rsi_direction = "CALL" if current_rsi > 50 or (previous_rsi <= 30 and current_rsi > previous_rsi) else "PUT" if current_rsi < 50 or (previous_rsi >= 70 and current_rsi < previous_rsi) else "NEUTRO"
+    rsi_status = ("COMPRA" if rsi_direction == "CALL" else "VENDA" if rsi_direction == "PUT" else "NEUTRO") + f" ({current_rsi:.1f})"
+
+    last = frame.iloc[-1]
+    candle_range = max(float(last.high-last.low), 1e-12)
+    body_ratio = abs(float(last.close-last.open))/candle_range
+    close_position = (float(last.close)-float(last.low))/candle_range
+    if float(last.close) > float(last.open) and body_ratio >= 0.50 and close_position >= 0.65:
+        candle_direction, candle_status = "CALL", "FORÇA COMPRADORA"
+    elif float(last.close) < float(last.open) and body_ratio >= 0.50 and close_position <= 0.35:
+        candle_direction, candle_status = "PUT", "FORÇA VENDEDORA"
+    else:
+        candle_direction, candle_status = "NEUTRO", "SEM FORÇA DIRECIONAL"
+
+    votes_call = sum(x == "CALL" for x in (macd_direction,rsi_direction,candle_direction))
+    votes_put = sum(x == "PUT" for x in (macd_direction,rsi_direction,candle_direction))
+    direction = "CALL" if votes_call >= 2 and votes_call > votes_put else "PUT" if votes_put >= 2 and votes_put > votes_call else "NEUTRO"
+    atr = (pd.concat([high-low,(high-close.shift()).abs(),(low-close.shift()).abs()],axis=1).max(axis=1).ewm(alpha=1/14,adjust=False,min_periods=14).mean())
+    atr_value = float(atr.iloc[-1]) if pd.notna(atr.iloc[-1]) else 0.0
+    statuses = {"MACD":macd_status,"RSI":rsi_status,"CANDLE":candle_status}
+    reason = ("Entrada autorizada: pelo menos 2 dos 3 sinais concordam." if direction in {"CALL","PUT"} else "Aguardando: são necessárias 2 confirmações na mesma direção.")
+    return {"ready":direction in {"CALL","PUT"},"direction":direction,"candidate_direction":direction,"confidence":None,"votes":max(votes_call,votes_put),"required_votes":2,"macd_status":macd_status,"rsi_status":rsi_status,"candle_status":candle_status,"macd_line":float(macd_line.iloc[-1]),"macd_signal":float(macd_signal.iloc[-1]),"rsi":current_rsi,"candle_strength_direction":candle_direction,"candle_strength_label":candle_status,"atr_value":atr_value,"reason":reason,"entry_filter_passed":direction in {"CALL","PUT"},"final_entry_confirmation_passed":direction in {"CALL","PUT"},"entry_filter_reasons":[f"MACD: {macd_status}",f"RSI: {rsi_status}",f"Candle: {candle_status}"],"flow_direction":"NEUTRO","flow_pressure":0.0,"flow_strength":0.0,"signal_mode":"MT5_2_OF_3"}
+
+
 @api.post("/mt5/bridge/candles")
 async def mt5_bridge_candles(payload: MT5BridgeCandlesIn, x_mt5_bridge_token: str | None = Header(default=None)):
     _verify_mt5_bridge_token(x_mt5_bridge_token)
@@ -5216,17 +5263,11 @@ async def mt5_bridge_candles(payload: MT5BridgeCandlesIn, x_mt5_bridge_token: st
     if settings.get("auto_enabled") and payload.symbol in (state.get("symbols") or []):
         try:
             analysis=[{**x,"volume":x.get("tick_volume",x.get("real_volume",0))} for x in doc["candles"]]
-            sr=analyze_candles(analysis)
+            sr=_mt5_three_signal_analysis(analysis)
             direction=str(sr.get("direction") or "").upper()
-            confidence=float(sr.get("confidence") or 0)
-            indicators=sr.get("indicators") or {}
+            indicators=sr
             latest=int(doc["candles"][-1]["time"])
-            signal_confirmed=(
-                direction in {"CALL","PUT"}
-                and bool(indicators.get("entry_filter_passed"))
-                and bool(indicators.get("final_entry_confirmation_passed"))
-                and confidence>=70
-            )
+            signal_confirmed=direction in {"CALL","PUT"} and bool(sr.get("ready"))
             exists=await db.mt5_order_commands.find_one({"symbol":payload.symbol,"candle_time":latest},{"_id":1})
             if signal_confirmed and not exists and int(utc_now().timestamp())-latest<=90:
                 entry=float(doc["candles"][-1]["close"])
@@ -5244,7 +5285,7 @@ async def mt5_bridge_candles(payload: MT5BridgeCandlesIn, x_mt5_bridge_token: st
                     stop_loss=entry+stop_distance
                     take_profit_1=entry-tp1_distance
                     take_profit_2=entry-tp2_distance
-                command={"_id":str(uuid.uuid4()),"command_id":str(uuid.uuid4()),"symbol":payload.symbol,"direction":direction,"volume":0.05,"entry_reference":entry,"stop_loss":stop_loss,"take_profit_1":take_profit_1,"take_profit_2":take_profit_2,"candle_time":latest,"confidence":confidence,"signal_mode":indicators.get("signal_mode"),"flow_direction":indicators.get("flow_direction"),"flow_pressure":indicators.get("flow_pressure"),"created_at":utc_now(),"status":"queued","account_login":6297698,"server":"ActivTradesMarkets-Server"}
+                command={"_id":str(uuid.uuid4()),"command_id":str(uuid.uuid4()),"symbol":payload.symbol,"direction":direction,"volume":0.05,"entry_reference":entry,"stop_loss":stop_loss,"take_profit_1":take_profit_1,"take_profit_2":take_profit_2,"candle_time":latest,"confidence":None,"signal_mode":indicators.get("signal_mode"),"flow_direction":indicators.get("flow_direction"),"flow_pressure":indicators.get("flow_pressure"),"created_at":utc_now(),"status":"queued","account_login":6297698,"server":"ActivTradesMarkets-Server"}
                 await db.mt5_order_commands.insert_one(command)
         except Exception as exc:
             logger.warning("MT5 auto-signal falhou para %s: %s",payload.symbol,exc)
@@ -5327,12 +5368,10 @@ async def mt5_bridge_get_candles(symbol: str,user=Depends(get_current_user)):
     doc=await db.mt5_market_candles.find_one({"_id":f"{symbol}|M1"},{"_id":0})
     if not doc: raise HTTPException(status_code=404,detail="Ainda não há candles M1 recebidos para esse ativo.")
     analysis=[{**x,"volume":x.get("tick_volume",x.get("real_volume",0))} for x in (doc.get("candles") or [])]
-    try: strategy_result=analyze_candles(analysis)
+    try: strategy_result=_mt5_three_signal_analysis(analysis)
     except Exception as exc:
-        logger.warning("Falha ao analisar candles MT5 para plano Fibonacci %s: %s",symbol,exc); strategy_result={"ready":False,"reason":"Falha na análise técnica."}
-    direction=str(strategy_result.get("direction") or "NEUTRO").upper()
-    indicators=strategy_result.get("indicators") or {}
-    doc["strategy"]={"ready":bool(strategy_result.get("ready")),"direction":direction,"candidate_direction":strategy_result.get("candidate_direction"),"confidence":strategy_result.get("confidence"),"reason":strategy_result.get("reason") or strategy_result.get("signal_reason") or ("Sinal confirmado pelo motor principal." if direction in {"CALL","PUT"} else "Aguardando confirmação do motor principal."),"entry_filter_passed":bool(indicators.get("entry_filter_passed")),"final_entry_confirmation_passed":bool(indicators.get("final_entry_confirmation_passed")),"final_entry_confirmation":indicators.get("final_entry_confirmation"),"signal_mode":indicators.get("signal_mode"),"flow_direction":indicators.get("flow_direction"),"flow_pressure":indicators.get("flow_pressure"),"flow_strength":indicators.get("flow_strength"),"rsi":indicators.get("rsi"),"macd_line":indicators.get("macd_line"),"macd_signal":indicators.get("macd_signal"),"candle_strength_direction":indicators.get("candle_strength_direction"),"candle_strength_label":indicators.get("candle_strength_label"),"entry_filter_reasons":indicators.get("entry_filter_reasons") or []}
+        logger.warning("Falha ao analisar estratégia exclusiva do MT5 para %s: %s",symbol,exc); strategy_result={"ready":False,"direction":"NEUTRO","reason":"Falha na análise técnica.","votes":0,"required_votes":2}
+    doc["strategy"]=strategy_result
     settings=await db.mt5_bridge_settings.find_one({"_id":"activtrades_demo"}) or {}; doc["auto_enabled"]=bool(settings.get("auto_enabled"))
     return doc
 
