@@ -1242,14 +1242,28 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
       const strategy=d.strategy||{};
       const strategyBox=$('mt5-strategy-status');
       const direction=String(strategy.direction||'NEUTRO').toUpperCase();
+      const candidate=String(strategy.candidate_direction||direction).toUpperCase();
       const confidence=Number(strategy.confidence||0);
-      const directionLabel=direction==='CALL'?'COMPRA · CALL':direction==='PUT'?'VENDA · PUT':'NEUTRO · SEM ENTRADA';
-      const directionClass=direction==='CALL'?'text-emerald-400':direction==='PUT'?'text-rose-400':'text-slate-300';
-      strategyBox.innerHTML='<div class="font-semibold mb-2">PURPLE SIGNAL • MOTOR PRINCIPAL</div>'+
+      const confirmed=(direction==='CALL'||direction==='PUT')&&strategy.entry_filter_passed===true&&strategy.final_entry_confirmation_passed===true;
+      const shownDirection=confirmed?direction:candidate;
+      const directionLabel=confirmed?(direction==='CALL'?'SINAL CONFIRMADO · CALL':'SINAL CONFIRMADO · PUT'):(shownDirection==='CALL'?'CANDIDATO CALL · AGUARDANDO':shownDirection==='PUT'?'CANDIDATO PUT · AGUARDANDO':'AGUARDANDO SINAL');
+      const directionClass=confirmed?(direction==='CALL'?'text-emerald-400':'text-rose-400'):'text-slate-300';
+      const flow=String(strategy.flow_direction||'NEUTRO');
+      const pressure=Number(strategy.flow_pressure||0);
+      const candle=String(strategy.candle_strength_label||'SEM LEITURA');
+      const rsiValue=Number(strategy.rsi);
+      const macdLine=Number(strategy.macd_line),macdSignal=Number(strategy.macd_signal);
+      const reason=(strategy.entry_filter_reasons||[]).join(' · ');
+      strategyBox.innerHTML='<div class="font-semibold mb-2">PURPLE SIGNAL • GERADOR DE SINAIS</div>'+
         '<div class="flex items-center justify-between gap-2"><strong class="'+directionClass+'">'+directionLabel+'</strong>'+
         '<span class="muted">Confiança: '+(Number.isFinite(confidence)?confidence.toFixed(0)+'%':'—')+'</span></div>'+
-        '<p class="muted mt-2">'+escapeHtml(strategy.reason||'Análise dos candles M1 recebidos do MetaTrader 5.')+'</p>'+
-        '<p class="muted mt-2">Mesma função analyze_candles usada pelo Purple Signal nas demais conexões.</p>';
+        '<div class="grid grid-cols-2 gap-2 mt-3">'+
+        '<div><span class="muted">Fluxo / pressão</span><strong class="block">'+escapeHtml(flow)+' · '+(Number.isFinite(pressure)?pressure.toFixed(2):'—')+'</strong></div>'+
+        '<div><span class="muted">Força da vela</span><strong class="block">'+escapeHtml(candle)+'</strong></div>'+
+        '<div><span class="muted">RSI</span><strong class="block">'+(Number.isFinite(rsiValue)?rsiValue.toFixed(1):'—')+'</strong></div>'+
+        '<div><span class="muted">MACD 5/13/9</span><strong class="block">'+(Number.isFinite(macdLine)&&Number.isFinite(macdSignal)?(macdLine>macdSignal?'Cruzamento acima':macdLine<macdSignal?'Abaixo da linha de sinal':'Em igualdade'):'—')+'</strong></div></div>'+
+        '<p class="muted mt-2">'+escapeHtml(strategy.reason|| (confirmed?'Confirmação final aprovada pelo motor principal.':'Aguardando fechamento e confirmação do sinal.'))+'</p>'+
+        (confirmed?'<p class="text-emerald-400 mt-2">Sinal aprovado para a fila de execução MT5 quando Auto Trade Demo estiver ativo.</p>':'<p class="muted mt-2">'+escapeHtml(reason||'Nenhuma entrada autorizada neste candle.')+'</p>');
     }catch(err){$('mt5-candle-preview').textContent=err.message;$('mt5-strategy-status').textContent=err.message}
   }
   $('mt5-refresh').addEventListener('click',refreshMT5Status);
