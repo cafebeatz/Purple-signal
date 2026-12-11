@@ -5216,11 +5216,35 @@ async def mt5_bridge_candles(payload: MT5BridgeCandlesIn, x_mt5_bridge_token: st
     if settings.get("auto_enabled") and payload.symbol in (state.get("symbols") or []):
         try:
             analysis=[{**x,"volume":x.get("tick_volume",x.get("real_volume",0))} for x in doc["candles"]]
-            sr=analyze_candles(analysis); direction=str(sr.get("direction") or "").upper(); confidence=float(sr.get("confidence") or 0)
-            plan=_mt5_fibonacci_trade_plan(doc["candles"],direction,doc["tick_size"]); latest=int(doc["candles"][-1]["time"])
+            sr=analyze_candles(analysis)
+            direction=str(sr.get("direction") or "").upper()
+            confidence=float(sr.get("confidence") or 0)
+            indicators=sr.get("indicators") or {}
+            latest=int(doc["candles"][-1]["time"])
+            signal_confirmed=(
+                direction in {"CALL","PUT"}
+                and bool(indicators.get("entry_filter_passed"))
+                and bool(indicators.get("final_entry_confirmation_passed"))
+                and confidence>=70
+            )
             exists=await db.mt5_order_commands.find_one({"symbol":payload.symbol,"candle_time":latest},{"_id":1})
-            if plan.get("ready") and direction in {"CALL","PUT"} and confidence>=70 and not exists and int(utc_now().timestamp())-latest<=90:
-                command={"_id":str(uuid.uuid4()),"command_id":str(uuid.uuid4()),"symbol":payload.symbol,"direction":direction,"volume":0.05,"entry_reference":float(plan["entry_reference"]),"stop_loss":float(plan["stop_loss"]),"take_profit_1":float(plan["take_profit_1"]),"take_profit_2":float(plan["take_profit_2"]),"candle_time":latest,"confidence":confidence,"created_at":utc_now(),"status":"queued","account_login":6297698,"server":"ActivTradesMarkets-Server"}
+            if signal_confirmed and not exists and int(utc_now().timestamp())-latest<=90:
+                entry=float(doc["candles"][-1]["close"])
+                atr_value=float(indicators.get("atr_value") or 0)
+                if not math.isfinite(entry) or not math.isfinite(atr_value) or entry<=0 or atr_value<=0:
+                    raise ValueError("Preço/ATR inválido para calcular proteção da ordem.")
+                stop_distance=atr_value*1.5
+                tp1_distance=atr_value
+                tp2_distance=atr_value*2.0
+                if direction=="CALL":
+                    stop_loss=entry-stop_distance
+                    take_profit_1=entry+tp1_distance
+                    take_profit_2=entry+tp2_distance
+                else:
+                    stop_loss=entry+stop_distance
+                    take_profit_1=entry-tp1_distance
+                    take_profit_2=entry-tp2_distance
+                command={"_id":str(uuid.uuid4()),"command_id":str(uuid.uuid4()),"symbol":payload.symbol,"direction":direction,"volume":0.05,"entry_reference":entry,"stop_loss":stop_loss,"take_profit_1":take_profit_1,"take_profit_2":take_profit_2,"candle_time":latest,"confidence":confidence,"signal_mode":indicators.get("signal_mode"),"flow_direction":indicators.get("flow_direction"),"flow_pressure":indicators.get("flow_pressure"),"created_at":utc_now(),"status":"queued","account_login":6297698,"server":"ActivTradesMarkets-Server"}
                 await db.mt5_order_commands.insert_one(command)
         except Exception as exc:
             logger.warning("MT5 auto-signal falhou para %s: %s",payload.symbol,exc)
@@ -5307,8 +5331,8 @@ async def mt5_bridge_get_candles(symbol: str,user=Depends(get_current_user)):
     except Exception as exc:
         logger.warning("Falha ao analisar candles MT5 para plano Fibonacci %s: %s",symbol,exc); strategy_result={"ready":False,"reason":"Falha na análise técnica."}
     direction=str(strategy_result.get("direction") or "NEUTRO").upper()
-    doc["strategy"]={"ready":bool(strategy_result.get("ready",True)),"direction":direction,"confidence":strategy_result.get("confidence"),"reason":strategy_result.get("reason") or strategy_result.get("signal_reason")}
-    doc["trade_plan"]=_mt5_fibonacci_trade_plan(doc.get("candles") or [],direction,float(doc.get("tick_size") or 0.0))
+    indicators=strategy_result.get("indicators") or {}
+    doc["strategy"]={"ready":bool(strategy_result.get("ready")),"direction":direction,"confidence":strategy_result.get("confidence"),"reason":strategy_result.get("reason") or strategy_result.get("signal_reason") or ("Sinal confirmado pelo motor principal." if direction in {"CALL","PUT"} else "Aguardando confirmação do motor principal."),"entry_filter_passed":bool(indicators.get("entry_filter_passed")),"final_entry_confirmation_passed":bool(indicators.get("final_entry_confirmation_passed")),"final_entry_confirmation":indicators.get("final_entry_confirmation"),"signal_mode":indicators.get("signal_mode"),"flow_direction":indicators.get("flow_direction"),"flow_pressure":indicators.get("flow_pressure"),"flow_strength":indicators.get("flow_strength"),"rsi":indicators.get("rsi"),"macd_line":indicators.get("macd_line"),"macd_signal":indicators.get("macd_signal"),"candle_strength_direction":indicators.get("candle_strength_direction"),"candle_strength_label":indicators.get("candle_strength_label"),"entry_filter_reasons":indicators.get("entry_filter_reasons") or []}
     settings=await db.mt5_bridge_settings.find_one({"_id":"activtrades_demo"}) or {}; doc["auto_enabled"]=bool(settings.get("auto_enabled"))
     return doc
 
