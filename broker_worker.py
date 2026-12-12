@@ -80,6 +80,50 @@ def _closed_trade_values(message: dict, outcome: str, expected_stake: float = 0.
     }
 
 
+
+def _closed_option_from_history(client, order_id: int, timeout: float = 4.0) -> dict | None:
+    """Busca fechamento no histórico Binary/Turbo com espera limitada."""
+    api = client.api
+    try:
+        api.get_options_v2_data = None
+        api.get_options_v2(50, "binary,turbo")
+    except Exception as exc:
+        logger.warning("Consulta ao histórico de opções falhou order_id=%s: %s", order_id, exc)
+        return None
+
+    deadline = time.monotonic() + max(0.5, float(timeout))
+    payload = None
+    while time.monotonic() < deadline:
+        payload = getattr(api, "get_options_v2_data", None)
+        if payload is not None:
+            break
+        time.sleep(0.1)
+    if not isinstance(payload, dict):
+        return None
+
+    target = str(order_id)
+    queue = [payload]
+    seen = set()
+    while queue:
+        current = queue.pop(0)
+        if not isinstance(current, dict) or id(current) in seen:
+            continue
+        seen.add(id(current))
+        closed_items = current.get("closed_options")
+        if isinstance(closed_items, list):
+            for item in closed_items:
+                if not isinstance(item, dict):
+                    continue
+                raw_id = item.get("id", item.get("order_id"))
+                candidates = raw_id if isinstance(raw_id, (list, tuple, set)) else [raw_id]
+                if any(str(candidate) == target for candidate in candidates if candidate is not None):
+                    return item
+        for key in ("msg", "result", "data", "message", "body"):
+            child = current.get(key)
+            if isinstance(child, dict):
+                queue.append(child)
+    return None
+
 def _log_stage(message: str, started: float | None = None) -> None:
     if started is None:
         logger.info("%s", message)
@@ -565,13 +609,27 @@ def worker_main(conn, broker: str, email: str, password: str, account_type: str)
                         "trace": traceback.format_exc()[-1200:],
                     })
             elif op == "check":
-                closed = client.api.socket_option_closed.get(cmd["order_id"])
-                if not closed:
-                    conn.send({"ok": True, "done": False})
-                else:
+                order_id = int(cmd["order_id"])
+                closed = (
+                    client.api.socket_option_closed.get(order_id)
+                    or client.api.socket_option_closed.get(str(order_id))
+                )
+                history_fallback = False
+                if closed:
                     m = closed.get("msg", closed) if isinstance(closed, dict) else {}
                     if not isinstance(m, dict):
                         m = {}
+                else:
+                    # O evento de socket pode ter sido perdido após o fechamento.
+                    # Consulta o histórico da corretora antes de declarar ausência.
+                    m = _closed_option_from_history(client, order_id)
+                    history_fallback = m is not None
+                    if m is None:
+                        conn.send({
+                            "ok": True, "done": False, "history_checked": True,
+                            "history_fallback": True,
+                        })
+                        continue
 
                     # Polarium e IQ Option podem devolver estados diferentes.
                     # Só encerramos a operação quando o estado recebido é conhecido.
@@ -626,6 +684,7 @@ def worker_main(conn, broker: str, email: str, password: str, account_type: str)
                         "ok": True, "done": True,
                         "result": normalized_outcome,
                         "win": raw_outcome,
+                        "settlement_source": "BROKER_HISTORY" if history_fallback else "BROKER_SOCKET",
                         **values,
                     })
             else:
