@@ -3320,7 +3320,7 @@ def _rsi_macd_flow_gate(indicators: dict) -> dict:
 
 
 def _price_action_primary_gate(indicators: dict) -> dict:
-    """Continuação de tendência: reteste flexível da Bollinger(14,2) + RSI alinhado."""
+    """Gatilho flexível: tendência, fluxo e ação do preço; reteste Bollinger é preferência, não trava."""
     def number(key: str, default: float = 0.0) -> float:
         try:
             value = float(indicators.get(key, default) or default)
@@ -3329,6 +3329,10 @@ def _price_action_primary_gate(indicators: dict) -> dict:
             return default
 
     trend = str(indicators.get("trend_direction", "NEUTRO")).upper()
+    structure_direction = str(indicators.get("market_structure_direction", "NEUTRO")).upper()
+    candle_direction = str(indicators.get("candle_strength_direction", "NEUTRO")).upper()
+    previous_direction = str(indicators.get("previous_candle_direction", "NEUTRO")).upper()
+    flow_pressure = float(np.clip(number("flow_pressure"), -1.0, 1.0))
     rsi_value = number("rsi", 50.0)
     rsi_previous = number("rsi_previous", rsi_value)
     rsi_previous2 = number("rsi_previous2", rsi_previous)
@@ -3336,30 +3340,54 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     upper = number("bollinger_upper")
     lower = number("bollinger_lower")
     middle_retest = bool(indicators.get("bollinger_middle_retest", False))
+    upper_touch = bool(indicators.get("bollinger_upper_touch", False))
+    lower_touch = bool(indicators.get("bollinger_lower_touch", False))
     rsi_not_extreme = 9.0 < rsi_value < 81.0
 
-    # A virada exata deixa de ser obrigatória: basta RSI com inclinação OU nível
-    # compatível com a direção predominante. A virada continua sendo uma confirmação extra.
     rsi_turn_up = rsi_value > rsi_previous and rsi_previous <= rsi_previous2
     rsi_turn_down = rsi_value < rsi_previous and rsi_previous >= rsi_previous2
     rsi_call_aligned = bool(rsi_value > rsi_previous or rsi_value >= 50.0)
     rsi_put_aligned = bool(rsi_value < rsi_previous or rsi_value <= 50.0)
 
+    # Se a leitura de tendência estiver indefinida, usa a combinação de fluxo,
+    # força da vela e estrutura para encontrar a direção predominante.
+    directional_pressure = (
+        0.50 * flow_pressure
+        + 0.30 * (1.0 if candle_direction == "CALL" else -1.0 if candle_direction == "PUT" else 0.0)
+        + 0.20 * (1.0 if structure_direction == "CALL" else -1.0 if structure_direction == "PUT" else 0.0)
+    )
+    candidate = trend if trend in ("CALL", "PUT") else (
+        "CALL" if directional_pressure >= 0.12 else
+        "PUT" if directional_pressure <= -0.12 else "NEUTRO"
+    )
+
+    # O reteste da linha central continua sendo a condição preferencial.
+    # Também aceita continuação confirmada por fluxo e vela, sem exigir toque exato.
+    candle_flow_call = candle_direction == "CALL" and flow_pressure >= 0.08
+    candle_flow_put = candle_direction == "PUT" and flow_pressure <= -0.08
+    previous_flow_call = previous_direction == "CALL" and flow_pressure >= 0.12
+    previous_flow_put = previous_direction == "PUT" and flow_pressure <= -0.12
+    price_action_call = candle_flow_call or previous_flow_call
+    price_action_put = candle_flow_put or previous_flow_put
+    setup_call = middle_retest or price_action_call
+    setup_put = middle_retest or price_action_put
+
     direction = "NEUTRO"
-    if trend == "CALL" and middle_retest and rsi_not_extreme and rsi_call_aligned:
+    if candidate == "CALL" and setup_call and rsi_not_extreme and rsi_call_aligned:
         direction = "CALL"
-    elif trend == "PUT" and middle_retest and rsi_not_extreme and rsi_put_aligned:
+    elif candidate == "PUT" and setup_put and rsi_not_extreme and rsi_put_aligned:
         direction = "PUT"
 
     passed = direction in ("CALL", "PUT")
     target = upper if direction == "CALL" else lower if direction == "PUT" else 0.0
     reason = (
-        "BOLLINGER_MIDDLE_PULLBACK_RSI_ALIGNED_CALL" if direction == "CALL" else
-        "BOLLINGER_MIDDLE_PULLBACK_RSI_ALIGNED_PUT" if direction == "PUT" else
-        "WAIT_" + ("TREND" if trend not in ("CALL", "PUT") else
-                   "MIDDLE_RETEST" if not middle_retest else
-                   "RSI_ALIGNMENT" if not (rsi_call_aligned if trend == "CALL" else rsi_put_aligned) else
-                   "RSI_EXTREME")
+        "BOLLINGER_MIDDLE_PULLBACK_RSI_ALIGNED_CALL" if direction == "CALL" and middle_retest else
+        "PRICE_ACTION_FLOW_CONTINUATION_CALL" if direction == "CALL" else
+        "BOLLINGER_MIDDLE_PULLBACK_RSI_ALIGNED_PUT" if direction == "PUT" and middle_retest else
+        "PRICE_ACTION_FLOW_CONTINUATION_PUT" if direction == "PUT" else
+        "WAIT_" + ("DIRECTION" if candidate not in ("CALL", "PUT") else
+                   "PRICE_ACTION_OR_MIDDLE_RETEST" if not (setup_call if candidate == "CALL" else setup_put) else
+                   "RSI_ALIGNMENT_OR_EXHAUSTION")
     )
     rsi_aligned = bool(
         direction == "CALL" and rsi_call_aligned or
@@ -3373,8 +3401,6 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         str(indicators.get("ema9_direction", "")).upper() == "DOWN"
         and str(indicators.get("ema21_direction", "")).upper() == "DOWN"
     )
-    flow_pressure = number("flow_pressure")
-    candle_direction = str(indicators.get("candle_strength_direction", "NEUTRO")).upper()
     price_aligned = bool(
         direction == "CALL" and (candle_direction == "CALL" or flow_pressure > 0)
         or direction == "PUT" and (candle_direction == "PUT" or flow_pressure < 0)
@@ -3388,29 +3414,33 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     confidence = 0
     if passed:
         confidence = int(np.clip(
-            52
+            50
             + (8 if rsi_aligned else 0)
             + (5 if (rsi_turn_up if direction == "CALL" else rsi_turn_down) else 0)
             + (10 if price_aligned else 0)
             + (5 if volume_confirmed else 0)
-            + (3 if (ema_up if direction == "CALL" else ema_down) else 0),
+            + (3 if (ema_up if direction == "CALL" else ema_down) else 0)
+            + (4 if middle_retest else 0),
             0, 90
         ))
 
     return {
         "passed": passed,
         "direction": direction,
-        "candidate_direction": direction,
-        "trigger_mode": "BOLLINGER_MIDDLE_TREND_PULLBACK_RSI_ALIGNED",
+        "candidate_direction": candidate,
+        "trigger_mode": "BOLLINGER_RETEST_OR_PRICE_ACTION_FLOW_RSI",
         "reason": reason,
-        "primary_basis": "TREND_PLUS_FLEXIBLE_BOLLINGER_MIDDLE_RETEST_PLUS_RSI_ALIGNMENT",
+        "primary_basis": "TREND_OR_COMPOSITE_FLOW_PRICE_ACTION_WITH_RSI",
         "trend_direction": trend,
+        "directional_pressure": round(directional_pressure, 4),
         "bollinger_period": 14,
         "bollinger_std_dev": 2.0,
         "bollinger_middle": middle,
         "bollinger_upper": upper,
         "bollinger_lower": lower,
         "bollinger_middle_retest": middle_retest,
+        "bollinger_upper_touch": upper_touch,
+        "bollinger_lower_touch": lower_touch,
         "bollinger_target": target,
         "target_type": "OPPOSITE_BOLLINGER_BAND" if passed else "WAIT",
         "rsi": round(rsi_value, 2),
@@ -3423,6 +3453,7 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         "rsi_not_extreme": bool(rsi_not_extreme),
         "rsi_confirmation": rsi_aligned,
         "price_action_confirmation": price_aligned,
+        "price_action_fallback": bool(price_action_call if candidate == "CALL" else price_action_put),
         "volume_confirmation": volume_confirmed,
         "volume_available": volume_available,
         "ema_context_up": bool(ema_up),
@@ -3443,20 +3474,19 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         "volume_passed": volume_confirmed,
         "candle_reference_confirmed": price_aligned,
         "volume_reference_confirmed": volume_confirmed,
-        "previous_candle_direction": indicators.get("previous_candle_direction", "NEUTRO"),
+        "previous_candle_direction": previous_direction,
         "previous_candle_strength": number("previous_candle_strength"),
         "pullback_detected": middle_retest,
-        "pullback_direction": trend if middle_retest else "NEUTRO",
+        "pullback_direction": candidate if middle_retest else "NEUTRO",
         "near_support": bool(indicators.get("near_support", False)),
         "near_resistance": bool(indicators.get("near_resistance", False)),
-        "market_structure_direction": indicators.get("market_structure_direction", "NEUTRO"),
+        "market_structure_direction": structure_direction,
         "rsi_macd_confirmation": rsi_aligned,
         "macd_cross_up_required": False,
         "macd_cross_down_required": False,
-        "entry_confirmation_rule": "TREND_MIDDLE_BAND_RETEST_AND_RSI_ALIGNED_NOT_EXACT_TURN",
-        "fallback_used": False,
+        "entry_confirmation_rule": "TREND_OR_FLOW_PRICE_ACTION_WITH_RSI;_MIDDLE_RETEST_PREFERRED_NOT_REQUIRED",
+        "fallback_used": bool(passed and not middle_retest),
     }
-
 
 def _simultaneous_fusion(indicators: dict) -> dict:
     """Funde leituras paralelas em um único escore contínuo, sem votação."""
