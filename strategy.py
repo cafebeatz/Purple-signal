@@ -3671,6 +3671,7 @@ def analyze_candles(candles: list[dict]) -> dict:
         "primary_strategy": "PRICE_ACTION_FLOW_WITH_RSI_KDJ_CONFIRMATION",
         "fusion_model": "CONTINUOUS_NORMALIZED_MULTI_GROUP",
         "fusion_mode": "SIMULTANEOUS_NO_VOTING_NO_FIXED_GATE",
+        "signal_mode": "MULTI_INDICATOR_CONFLUENCE",
         "fusion_score": fusion["score"],
         "fusion_threshold": fusion["threshold"],
         "fusion_group_scores": fusion["groups"],
