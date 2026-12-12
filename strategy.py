@@ -2948,7 +2948,7 @@ def _independent_strategy_modules(df: pd.DataFrame) -> dict:
 
     close, high, low, opn = df.close, df.high, df.low, df.open
     rsi_series = rsi(close, 14)
-    k_series, d_series, j_series = kdj_custom(high, low, close, period=14, k_period=9, d_period=3)
+    k_series, d_series, j_series = kdj_custom(high, low, close, period=14)
     ema9_series, ema21_series = ema(close, 9), ema(close, 21)
     atr_series = wilder_atr(high, low, close, 14)
     atr_value = float(atr_series.iloc[-1]) if pd.notna(atr_series.iloc[-1]) else 0.0
