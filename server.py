@@ -1986,7 +1986,12 @@ async def _settle_pending(user_id: str, session: BrokerSession) -> None:
         # Depois de 90s de tolerância, libera apenas o bloqueio e registra resultado
         # não conciliado; nunca transforma ausência de resposta em WIN/LOSS.
         if approval_status == "ENVIO_INDETERMINADO" and not trade.get("order_id"):
-            if safe_release_at is None or now < safe_release_at:
+            # Sem ID não existe consulta individual segura. Mantém a ordem em
+            # quarentena por 15 min após expiração para absorver atrasos da API.
+            final_reconciliation_at = (
+                safe_release_at + timedelta(minutes=15) if safe_release_at else None
+            )
+            if final_reconciliation_at is None or now < final_reconciliation_at:
                 continue
             update = {
                 "result": "NAO_CONCILIADA",
@@ -1995,11 +2000,12 @@ async def _settle_pending(user_id: str, session: BrokerSession) -> None:
                     **trade,
                     "order_id": trade.get("order_id"),
                     "status": "NAO_CONCILIADA",
-                    "error_code": "ORDEM_SEM_ID_APOS_EXPIRACAO",
+                    "error_code": "ORDEM_SEM_ID_APOS_TENTATIVAS",
+                    "reconciliation_status": "REVISAO_MANUAL_NECESSARIA",
                     "profit": None,
                 },
                 "settled_at": now.isoformat(),
-                "settlement_note": "Contrato expirado; corretora não forneceu confirmação do envio/resultado. P&L não contabilizado.",
+                "settlement_note": "Após 15 min da expiração, não foi possível localizar um ID confirmado para consultar o histórico. P&L não contabilizado; verificar histórico da corretora manualmente.",
             }
             saved = await db.signals.update_one(
                 {"id": sig["id"], **account_scope, "result": "PENDENTE"},
@@ -2011,21 +2017,46 @@ async def _settle_pending(user_id: str, session: BrokerSession) -> None:
             continue
 
         if trade.get("order_id") and not sig.get("simulated"):
+            # Evita martelar o endpoint de histórico: uma tentativa a cada 3s.
+            last_check = trade.get("last_settlement_check_at")
+            if last_check:
+                try:
+                    if now - parse_iso(last_check) < timedelta(seconds=3):
+                        continue
+                except (TypeError, ValueError):
+                    pass
             result_data = await check_trade(
                 session, trade["order_id"],
                 trade.get("option_type") or sig.get("option_type") or "binary",
                 expected_amount=float(trade.get("amount") or sig.get("trade_amount") or 0),
             )
             if not result_data.get("done"):
-                if safe_release_at is None or now < safe_release_at:
+                attempts = int(trade.get("settlement_attempts") or 0) + 1
+                await db.signals.update_one(
+                    {"id": sig["id"], **account_scope, "result": "PENDENTE"},
+                    {"$set": {
+                        "trade.last_settlement_check_at": now.isoformat(),
+                        "trade.last_settlement_error": str(result_data.get("error") or "Resultado ainda não disponível.")[:300],
+                        "trade.last_settlement_source_checked": "SOCKET_AND_HISTORY",
+                    }, "$inc": {"trade.settlement_attempts": 1}},
+                )
+                # A consulta segue tentando durante 15 min após a tolerância
+                # original; só então libera o bloqueio como não conciliada.
+                final_reconciliation_at = (
+                    safe_release_at + timedelta(minutes=15) if safe_release_at else None
+                )
+                if final_reconciliation_at is None or now < final_reconciliation_at:
                     continue
                 update = {
                     "result": "NAO_CONCILIADA",
                     "approval_status": "EXPIRADA_SEM_CONFIRMACAO",
                     "trade.status": "NAO_CONCILIADA",
-                    "trade.error_code": "CORRETORA_SEM_CONFIRMACAO_APOS_EXPIRACAO",
+                    "trade.error_code": "CORRETORA_SEM_CONFIRMACAO_APOS_TENTATIVAS",
+                    "trade.reconciliation_status": "REVISAO_MANUAL_NECESSARIA",
+                    "trade.settlement_attempts": attempts,
+                    "trade.last_settlement_error": str(result_data.get("error") or "Histórico não confirmou resultado.")[:300],
                     "settled_at": now.isoformat(),
-                    "settlement_note": "Contrato expirado; consulta da corretora não confirmou o resultado. P&L não contabilizado.",
+                    "settlement_note": "Após tentativas no socket e no histórico por 15 min após a tolerância, a corretora não confirmou o resultado. P&L não contabilizado; verificar histórico manualmente.",
                 }
                 saved = await db.signals.update_one(
                     {"id": sig["id"], **account_scope, "result": "PENDENTE"},
@@ -2073,7 +2104,7 @@ async def _settle_pending(user_id: str, session: BrokerSession) -> None:
                 "trade.payout_percent": round(payout_percent, 2),
                 "trade.profit": round(profit, 2),
                 "profit": round(profit, 2),
-                "settlement_source": "BROKER_CONFIRMED",
+                "settlement_source": result_data.get("settlement_source") or "BROKER_CONFIRMED",
                 "settled_at": now.isoformat(),
             }
             balance_changed = True
