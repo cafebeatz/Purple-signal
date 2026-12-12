@@ -1240,6 +1240,38 @@ async def _auto_trade_locked(
     # desatualizado. A corretora valida o saldo no envio. No modo simulado,
     # place_trade mantém a validação local do saldo.
 
+    # Persiste o estado ENVIANDO antes de aguardar a resposta da corretora.
+    # Mantém approval_status=EXECUTANDO para preservar o lock dos fluxos atuais.
+    submission_started_at = iso_now()
+    sending_trade = {
+        "order_id": None,
+        "option_type": option_type,
+        "amount": amount,
+        "status": "ENVIANDO",
+        "submitted_at": submission_started_at,
+        "profit": None,
+    }
+    doc["trade"] = sending_trade
+    doc["execution_state"] = "ENVIANDO"
+    doc["order_submission_started_at"] = submission_started_at
+    await db.signals.update_one(
+        {
+            "id": doc.get("id"),
+            "user_id": user_id,
+            "approval_status": {"$in": ["EXECUTANDO", "EXECUTANDO_REAVALIACAO"]},
+        },
+        {"$set": {
+            "trade": sending_trade,
+            "execution_state": "ENVIANDO",
+            "order_submission_started_at": submission_started_at,
+        }},
+    )
+    logger.info(
+        "Enviando ordem à corretora user=%s signal=%s broker=%s asset=%s direction=%s mode=%s amount=%.2f",
+        user_id, doc.get("id"), session.broker, doc.get("asset"),
+        doc.get("direction"), option_type, amount,
+    )
+
     try:
         order_id = await place_trade(
             session,
@@ -1254,8 +1286,15 @@ async def _auto_trade_locked(
             "option_type": option_type,
             "amount": amount,
             "status": "ABERTA",
+            "submitted_at": submission_started_at,
+            "accepted_at": iso_now(),
             "profit": None,
         }
+        doc["execution_state"] = "ACEITA"
+        logger.info(
+            "Ordem aceita pela corretora user=%s signal=%s broker=%s asset=%s order_id=%s",
+            user_id, doc.get("id"), session.broker, doc.get("asset"), order_id,
+        )
         # Congela a leitura técnica e as velas disponíveis no instante do aceite.
         entry_candles = list((state.get("candles") or {}).get(doc.get("asset"), []) or [])
         doc["operation_analysis"] = {
@@ -1285,17 +1324,21 @@ async def _auto_trade_locked(
             "order_id": None,
             "amount": amount,
             "status": "ENVIO_INDETERMINADO",
+            "submitted_at": submission_started_at,
             "error": str(exc)[:300],
             "profit": None,
         }
+        doc["execution_state"] = "ENVIO_INDETERMINADO"
         state["message"] = str(exc)
         logger.error("Envio indeterminado user=%s signal=%s asset=%s", user_id, doc.get("id"), doc.get("asset"))
         return False
     except ConnectionError as exc:
         doc["trade"] = {
             "order_id": None, "amount": amount, "status": "ERRO_CONEXAO",
+            "submitted_at": submission_started_at,
             "error_code": "CONEXAO_CORRETORA", "error": str(exc)[:300], "profit": None,
         }
+        doc["execution_state"] = "REJEITADA"
         state["message"] = f"Falha de conexão ao enviar ordem: {str(exc)[:160]}"
         logger.exception("Falha de conexão no envio user=%s signal=%s asset=%s", user_id, doc.get("id"), doc.get("asset"))
         return False
@@ -1308,6 +1351,7 @@ async def _auto_trade_locked(
             "error": f"{type(exc).__name__}: {exc}"[:300],
             "profit": None,
         }
+        doc["execution_state"] = "REJEITADA"
         state["message"] = f"Falha na entrada automática: {type(exc).__name__}: {str(exc)[:160]}"
         logger.exception("Falha ao enviar ordem user=%s signal=%s asset=%s direction=%s amount=%.2f",
                          user_id, doc.get("id"), doc.get("asset"), doc.get("direction"), amount)
