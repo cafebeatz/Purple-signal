@@ -26,12 +26,10 @@ def rsi(series: pd.Series, period: int = 14) -> pd.Series:
     avg_loss = loss.ewm(alpha=1 / period, adjust=False, min_periods=period).mean()
     rs = avg_gain / avg_loss.replace(0, np.nan)
     value = 100 - 100 / (1 + rs)
-    # Sem perdas, RSI=100; sem ganhos, RSI=0; série totalmente plana=50.
     value = value.mask((avg_loss == 0) & (avg_gain > 0), 100.0)
     value = value.mask((avg_gain == 0) & (avg_loss > 0), 0.0)
     value = value.mask((avg_gain == 0) & (avg_loss == 0), 50.0)
     return value.fillna(50.0)
-
 
 
 def kdj_custom(
@@ -595,7 +593,7 @@ def analyze_candles(candles: list[dict]) -> dict:
     flow = flow_data["pressure"]
     flow_strength = flow_data["strength"]
 
-    direction_votes = [trend_direction] + flow_data["directional_votes"]
+    direction_votes = [trend_direction] + flow_data.get("directional_votes", [])
     direction_bullish_votes = direction_votes.count("CALL")
     direction_bearish_votes = direction_votes.count("PUT")
     direction_majority = len(direction_votes) // 2 + 1
@@ -1186,15 +1184,14 @@ def rsi(series: pd.Series, period: int = 14) -> pd.Series:
     delta = series.diff()
     gain = delta.clip(lower=0)
     loss = -delta.clip(upper=0)
-    avg_gain = gain.ewm(
-        alpha=1 / period, adjust=False, min_periods=period
-    ).mean()
-    avg_loss = loss.ewm(
-        alpha=1 / period, adjust=False, min_periods=period
-    ).mean()
+    avg_gain = gain.ewm(alpha=1 / period, adjust=False, min_periods=period).mean()
+    avg_loss = loss.ewm(alpha=1 / period, adjust=False, min_periods=period).mean()
     rs = avg_gain / avg_loss.replace(0, np.nan)
-    return (100 - 100 / (1 + rs)).fillna(50)
-
+    value = 100 - 100 / (1 + rs)
+    value = value.mask((avg_loss == 0) & (avg_gain > 0), 100.0)
+    value = value.mask((avg_gain == 0) & (avg_loss > 0), 0.0)
+    value = value.mask((avg_gain == 0) & (avg_loss == 0), 50.0)
+    return value.fillna(50.0)
 
 
 def kdj_custom(
@@ -2181,7 +2178,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     flow = flow_data["pressure"]
     flow_strength = flow_data["strength"]
 
-    direction_votes = [trend_direction] + flow_data["directional_votes"]
+    direction_votes = [trend_direction] + flow_data.get("directional_votes", [])
     direction_bullish_votes = direction_votes.count("CALL")
     direction_bearish_votes = direction_votes.count("PUT")
     direction_majority = len(direction_votes) // 2 + 1
@@ -3536,7 +3533,7 @@ def analyze_candles(candles: list[dict]) -> dict:
     if not isinstance(candles, (list, tuple)) or len(candles) < 100:
         return {
             "ready": False,
-            "reason": "Histórico insuficiente: são necessárias pelo menos 50 velas fechadas.",
+            "reason": "Histórico insuficiente: dados insuficientes; são necessárias pelo menos 100 velas fechadas.",
             "direction": "NEUTRO",
             "candidate_direction": "NEUTRO",
             "confidence": 0,
