@@ -2008,7 +2008,7 @@ def _analyze_breakout_ma_rsi(candles: list[dict]) -> dict:
     }
 
 def _analyze_legacy_filters(candles: list[dict]) -> dict:
-    if not isinstance(candles, (list, tuple)) or len(candles) < 50:
+    if not isinstance(candles, (list, tuple)) or len(candles) < 100:
         return {"ready": False, "reason": "Candles insuficientes para EMA 50"}
 
     df = pd.DataFrame(candles).copy()
@@ -2031,7 +2031,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     )
     df = df.loc[valid].reset_index(drop=True)
 
-    if len(df) < 50:
+    if len(df) < 100:
         return {
             "ready": False,
             "reason": "Candles válidos insuficientes para EMA 50",
@@ -2046,7 +2046,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     macd_signal_series = ema(macd_line_series, 9)
     macd_histogram_series = macd_line_series - macd_signal_series
     cog_series = center_of_gravity(close, period=10)
-    k, d, j = kdj_custom(high, low, close, period=14, k_period=9, d_period=3)
+    k, d, j = kdj_custom(high, low, close, period=14)
     fast_stoch, slow_stoch = dual_stochastic(df, fast_p=5, slow_p=21)
 
     atr_series = wilder_atr(high, low, close, 14)
@@ -2699,7 +2699,7 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         "flow_direction": flow_direction,
         "flow_pressure": round(flow, 3),
         "flow_strength": flow_strength,
-        "flow_source": "ESTIMADO_OHLCV",
+        "flow_source": "VOLUME_DA_CORRETORA" if flow_data["volume_available"] else "ESTIMADO_PELAS_VELAS_OHLCV",
         "flow_volume_available": bool(flow_data["volume_available"]),
         "flow_active_vote_count": int(flow_data["active_vote_count"]),
         "market_flow": round(flow_data["market_flow"], 3),
@@ -3533,7 +3533,7 @@ def _simultaneous_fusion(indicators: dict) -> dict:
 
 def analyze_candles(candles: list[dict]) -> dict:
     """Motor de fusão simultânea: todas as famílias de estratégia alimentam uma decisão única."""
-    if not isinstance(candles, (list, tuple)) or len(candles) < 50:
+    if not isinstance(candles, (list, tuple)) or len(candles) < 100:
         return {
             "ready": False,
             "reason": "Histórico insuficiente: são necessárias pelo menos 50 velas fechadas.",
