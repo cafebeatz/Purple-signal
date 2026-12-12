@@ -3561,6 +3561,13 @@ def analyze_candles(candles: list[dict]) -> dict:
         "fusion_active_modules": fusion["active_modules"],
         "fusion_reason": fusion["reason"],
         "rsi_macd_primary_trigger": fusion["trigger_gate"],
+        "confirmation_details": {
+            "trigger_mode": fusion["trigger_gate"].get("trigger_mode", "RSI_MACD_PRIMARY"),
+            "reason": fusion["trigger_gate"].get("reason"),
+            "fusion_score": fusion["score"],
+            "fusion_threshold": fusion["threshold"],
+            "active_modules": fusion["active_modules"],
+        },
         "rsi_exhaustion_priority": fusion["trigger_gate"].get("exhaustion_priority", "NORMAL"),
         "rsi_exhaustion_reversal_confirmed": bool(fusion["trigger_gate"].get("exhaustion_reversal_confirmed")),
         "rsi_exhaustion_priority_bonus": 12 if fusion["trigger_gate"].get("exhaustion_reversal_confirmed") else 0,
