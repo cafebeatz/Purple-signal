@@ -1663,7 +1663,7 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
     const orderId=trade.order_id;
     if(orderId!==undefined&&orderId!==null&&String(orderId).trim()!==''){
       if(status==='FECHADA')return 'FECHADA · #'+String(orderId);
-      return 'ORDEM ABERTA · #'+String(orderId);
+      return 'ORDEM ACEITA PELA CORRETORA · #'+String(orderId);
     }
     if(status==='ENVIO_INDETERMINADO'||approval==='ENVIO_INDETERMINADO')return 'ENVIO EM CONFIRMAÇÃO · não repetir automaticamente';
     if(status==='BLOQUEADA')return 'NÃO ABERTA · '+String(trade.error_code||'BLOQUEADA');
