@@ -3081,8 +3081,8 @@ def _analyze_candles_legacy(candles: list[dict]) -> dict:
     df = df.loc[valid].reset_index(drop=True)
 
     # Bollinger(20, 2): toque pela máxima/mínima da vela atual.
-    bb_mid = df.close.rolling(window=20, min_periods=20).mean()
-    bb_std = df.close.rolling(window=20, min_periods=20).std(ddof=0)
+    bb_mid = df.close.rolling(window=14, min_periods=14).mean()
+    bb_std = df.close.rolling(window=14, min_periods=14).std(ddof=0)
     bb_upper = bb_mid + (2.0 * bb_std)
     bb_lower = bb_mid - (2.0 * bb_std)
     bb_upper_value = float(bb_upper.iloc[-1]) if pd.notna(bb_upper.iloc[-1]) else 0.0
@@ -3114,7 +3114,7 @@ def _analyze_candles_legacy(candles: list[dict]) -> dict:
         "kdj_k_smoothing": 9,
         "kdj_d_period": 3,
         "kdj_j_multiplier": 3,
-        "bollinger_period": 20,
+        "bollinger_period": 14,
         "bollinger_std_dev": 2.0,
         "bollinger_middle": round(float(bb_mid.iloc[-1]), 8) if pd.notna(bb_mid.iloc[-1]) else 0.0,
         "bollinger_upper": round(bb_upper_value, 8),
