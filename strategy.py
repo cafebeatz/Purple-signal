@@ -586,7 +586,23 @@ def analyze_candles(candles: list[dict]) -> dict:
     fast_stoch_val, slow_stoch_val = float(fast_stoch.iloc[i]), float(slow_stoch.iloc[i])
     
 
-    flow_data = _flow_components(df)
+    flow_data = {
+        "direction": "NEUTRO",
+        "pressure": 0.0,
+        "market_flow": 0.0,
+        "strength": 0,
+        "directional_votes": [],
+        "active_vote_count": 0,
+        "volume_available": False,
+        "candle_flow": 0.0,
+        "candle_body_flow": 0.0,
+        "candle_wick_flow": 0.0,
+        "candle_volume_flow": 0.0,
+        "market_volume_flow": 0.0,
+        "bullish_votes": 0,
+        "bearish_votes": 0,
+        **(_flow_components(df) or {}),
+    }
     trend_data = _trend_component(close, atr_value)
     flow_direction = flow_data["direction"]
     trend_direction = trend_data["direction"]
@@ -2203,7 +2219,23 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     )
 
 
-    flow_data = _flow_components(df)
+    flow_data = {
+        "direction": "NEUTRO",
+        "pressure": 0.0,
+        "market_flow": 0.0,
+        "strength": 0,
+        "directional_votes": [],
+        "active_vote_count": 0,
+        "volume_available": False,
+        "candle_flow": 0.0,
+        "candle_body_flow": 0.0,
+        "candle_wick_flow": 0.0,
+        "candle_volume_flow": 0.0,
+        "market_volume_flow": 0.0,
+        "bullish_votes": 0,
+        "bearish_votes": 0,
+        **(_flow_components(df) or {}),
+    }
     trend_data = _trend_component(close, atr_value)
     flow_direction = flow_data["direction"]
     trend_direction = trend_data["direction"]
