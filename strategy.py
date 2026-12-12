@@ -2952,7 +2952,28 @@ def _independent_strategy_modules(df: pd.DataFrame) -> dict:
     ema9_series, ema21_series = ema(close, 9), ema(close, 21)
     atr_series = wilder_atr(high, low, close, 14)
     atr_value = float(atr_series.iloc[-1]) if pd.notna(atr_series.iloc[-1]) else 0.0
-    structure = _advanced_structure_v5(df, atr_value)
+    structure = {
+        "price_action_pattern": "NONE",
+        "price_action_direction": "NEUTRO",
+        "bos_choch": "NONE",
+        "smc_structure_direction": "NEUTRO",
+        "liquidity_sweep": "NONE",
+        "liquidity_sweep_direction": "NEUTRO",
+        "sweep_level": 0.0,
+        "order_block": "NONE",
+        "order_block_low": 0.0,
+        "order_block_high": 0.0,
+        "order_block_direction": "NEUTRO",
+        "fvg": "NONE",
+        "fvg_low": 0.0,
+        "fvg_high": 0.0,
+        "fvg_direction": "NEUTRO",
+        "smc_score_call": 0,
+        "smc_score_put": 0,
+        "smc_score": 0,
+        "smc_confluence": "NEUTRO",
+        **(_advanced_structure_v5(df, atr_value) or {}),
+    }
 
     rsi_now, rsi_prev = float(rsi_series.iloc[-1]), float(rsi_series.iloc[-2])
     j_now, j_prev = float(j_series.iloc[-1]), float(j_series.iloc[-2])
