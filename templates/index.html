@@ -1668,7 +1668,9 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
     if(status==='ENVIO_INDETERMINADO'||approval==='ENVIO_INDETERMINADO')return 'ENVIO EM CONFIRMAÇÃO · não repetir automaticamente';
     if(status==='BLOQUEADA')return 'NÃO ABERTA · '+String(trade.error_code||'BLOQUEADA');
     if(['ERRO_CONEXAO','ERRO_ENVIO','ERRO'].includes(status))return 'FALHA AO ABRIR · '+String(trade.error||status);
-    if(['AGUARDANDO_REAVALIACAO','AGUARDANDO_CONFIRMACAO'].includes(approval))return 'ANALISANDO · ainda sem ordem';
+    if(status==='ENVIANDO'||item?.execution_state==='ENVIANDO')return 'ENVIANDO · aguardando aceite da corretora';
+    if(approval==='AGUARDANDO_REAVALIACAO')return 'AGUARDANDO FECHAMENTO DA VELA · ainda sem ordem';
+    if(approval==='AGUARDANDO_CONFIRMACAO')return 'AGUARDANDO SUA CONFIRMAÇÃO · ainda sem ordem';
     if(['EXECUTANDO','EXECUTANDO_REAVALIACAO'].includes(approval))return 'ENVIANDO · aguardando retorno da corretora';
     if(status==='FECHADA')return 'FECHADA · identificador não retornado';
     return 'SEM ORDEM';
@@ -1686,7 +1688,10 @@ tbody tr:hover{background:rgba(124,58,237,.07)!important}
     if(status==='BLOQUEADA')return 'NÃO ABERTA · '+String(trade.error_code||'BLOQUEADA');
     if(['ERRO_CONEXAO','ERRO_ENVIO','ERRO'].includes(status)||result==='FALHA')return 'FALHA AO ABRIR';
     if(status==='FECHADA')return result==='PENDENTE'?'FECHADA · RESULTADO PENDENTE':'RESULTADO '+result;
-    if(['AGUARDANDO_REAVALIACAO','AGUARDANDO_CONFIRMACAO','EXECUTANDO','EXECUTANDO_REAVALIACAO'].includes(approval)||result==='PENDENTE')return 'ANALISANDO';
+    if(status==='ENVIANDO'||item?.execution_state==='ENVIANDO'||['EXECUTANDO','EXECUTANDO_REAVALIACAO'].includes(approval))return 'ENVIANDO';
+    if(approval==='AGUARDANDO_REAVALIACAO')return 'AGUARDANDO ENTRADA';
+    if(approval==='AGUARDANDO_CONFIRMACAO')return 'AGUARDANDO CONFIRMAÇÃO';
+    if(result==='PENDENTE')return 'PENDENTE';
     return result;
   }
   function resultClass(value){
