@@ -588,12 +588,30 @@ async def check_trade(
 ) -> dict:
     if session.simulated or str(order_id).startswith("SIM-"):
         return {"ok": True, "done": False}
-    res = await _call(session, {
-        "op": "check", "order_id": int(order_id),
-        "option_type": str(option_type or "binary").lower(),
-        "expected_amount": float(expected_amount or 0),
-    }, timeout=10.0)
-    return res if res.get("ok") else {"done": False}
+    try:
+        res = await _call(session, {
+            "op": "check", "order_id": int(order_id),
+            "option_type": str(option_type or "binary").lower(),
+            "expected_amount": float(expected_amount or 0),
+        }, timeout=15.0)
+    except Exception as exc:  # preserva a causa para a rotina de reconciliação
+        logger.exception(
+            "Falha ao consultar liquidação broker=%s order_id=%s",
+            session.broker, order_id,
+        )
+        return {
+            "ok": False, "done": False,
+            "error": f"{type(exc).__name__}: {exc}"[:300],
+            "error_type": type(exc).__name__,
+        }
+    if not isinstance(res, dict):
+        return {"ok": False, "done": False, "error": "Resposta inválida da corretora."}
+    if not res.get("ok"):
+        return {
+            **res, "done": False,
+            "error": str(res.get("error") or "Falha sem detalhe na consulta da corretora.")[:300],
+        }
+    return res
 async def refresh_balance(session: BrokerSession) -> None:
     if session.simulated:
         return
