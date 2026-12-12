@@ -3623,6 +3623,12 @@ def analyze_candles(candles: list[dict]) -> dict:
         "fusion_active_modules": fusion["active_modules"],
         "fusion_reason": fusion["reason"],
         "rsi_macd_primary_trigger": fusion["trigger_gate"],
+        "bollinger_target_price": fusion["trigger_gate"].get("bollinger_target", 0.0),
+        "bollinger_target_type": fusion["trigger_gate"].get("target_type", "WAIT"),
+        "bollinger_entry_mode": fusion["trigger_gate"].get("trigger_mode", "BOLLINGER_MIDDLE_TREND_PULLBACK_RSI"),
+        "bollinger_strategy_mode": "TREND_CONTINUATION_ONLY",
+        "bollinger_target_rule": "OPPOSITE_BAND_REFERENCE_NOT_BROKER_ORDER",
+        "rsi_extreme_entries_disabled": True,
         "confirmation_details": {
             "trigger_mode": fusion["trigger_gate"].get("trigger_mode", "RSI_MACD_PRIMARY"),
             "reason": fusion["trigger_gate"].get("reason"),
