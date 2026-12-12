@@ -1079,6 +1079,7 @@ async def _execute_revaluation_order(
             "operation_analysis": doc.get("operation_analysis"),
             "trade_amount": trade.get("amount"),
             "approval_status": _order_approval_status(sent, trade),
+            "execution_state": "ACEITA" if sent and trade.get("order_id") else "ENVIO_INDETERMINADO" if indeterminate else "REJEITADA",
             "result": "PENDENTE" if sent or indeterminate else "FALHA",
             "entry_review": review,
             "expires_at": doc.get("expires_at"),
@@ -1930,6 +1931,7 @@ async def _process_semiauto_gale(user_id: str, state: dict, session: BrokerSessi
             "trade": trade,
             "operation_analysis": gale_doc.get("operation_analysis"),
             "approval_status": approval,
+            "execution_state": "ACEITA" if approval == "CONFIRMADO" else "ENVIO_INDETERMINADO" if approval == "ENVIO_INDETERMINADO" else "REJEITADA",
             "result": "PENDENTE" if approval == "CONFIRMADO" else "FALHA",
             "expires_at": gale_doc.get("expires_at"),
             "approved_at": iso_now(),
@@ -4566,6 +4568,7 @@ async def confirm_signal(signal_id: str, user=Depends(get_current_user)):
         {"id": signal_id, "user_id": user_id, "approval_status": "EXECUTANDO"},
         {"$set": {"trade": trade, "operation_analysis": doc.get("operation_analysis"), "direction": doc.get("direction"), "price": doc.get("price"),
                   "entry_review": doc.get("entry_review"), "approval_status": approval_status,
+                  "execution_state": "ACEITA" if executed and trade.get("order_id") else "ENVIO_INDETERMINADO" if str(trade.get("status") or "").upper() == "ENVIO_INDETERMINADO" else "REJEITADA",
                   "result": "PENDENTE" if approval_status == "CONFIRMADO" else "FALHA",
                   "expires_at": doc.get("expires_at"), "approved_at": iso_now()}},
     )
