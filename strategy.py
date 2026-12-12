@@ -953,7 +953,28 @@ def analyze_candles(candles: list[dict]) -> dict:
         final_confirmation_reason = "SEM_SINAL_PRINCIPAL_PARA_CONFIRMAR"
 
     final_entry_filter_passed = not bool(entry_filter_reasons) and final_confirmation_passed
-    advanced_structure = _advanced_structure_v5(df, atr_value)
+    advanced_structure = {
+        "price_action_pattern": "NONE",
+        "price_action_direction": "NEUTRO",
+        "bos_choch": "NONE",
+        "smc_structure_direction": "NEUTRO",
+        "liquidity_sweep": "NONE",
+        "liquidity_sweep_direction": "NEUTRO",
+        "sweep_level": 0.0,
+        "order_block": "NONE",
+        "order_block_low": 0.0,
+        "order_block_high": 0.0,
+        "order_block_direction": "NEUTRO",
+        "fvg": "NONE",
+        "fvg_low": 0.0,
+        "fvg_high": 0.0,
+        "fvg_direction": "NEUTRO",
+        "smc_score_call": 0,
+        "smc_score_put": 0,
+        "smc_score": 0,
+        "smc_confluence": "NEUTRO",
+        **(_advanced_structure_v5(df, atr_value) or {}),
+    }
     if direction in ("CALL", "PUT"):
         smc_side = advanced_structure["smc_confluence"]
         if smc_side == direction:
@@ -2635,7 +2656,28 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
 
         brain_score = max(0, min(97, brain_score))
 
-    advanced_structure = _advanced_structure_v5(df, atr_value)
+    advanced_structure = {
+        "price_action_pattern": "NONE",
+        "price_action_direction": "NEUTRO",
+        "bos_choch": "NONE",
+        "smc_structure_direction": "NEUTRO",
+        "liquidity_sweep": "NONE",
+        "liquidity_sweep_direction": "NEUTRO",
+        "sweep_level": 0.0,
+        "order_block": "NONE",
+        "order_block_low": 0.0,
+        "order_block_high": 0.0,
+        "order_block_direction": "NEUTRO",
+        "fvg": "NONE",
+        "fvg_low": 0.0,
+        "fvg_high": 0.0,
+        "fvg_direction": "NEUTRO",
+        "smc_score_call": 0,
+        "smc_score_put": 0,
+        "smc_score": 0,
+        "smc_confluence": "NEUTRO",
+        **(_advanced_structure_v5(df, atr_value) or {}),
+    }
 
     candidate_direction = direction
     final_confirmation_status = "NO_CANDIDATE"
