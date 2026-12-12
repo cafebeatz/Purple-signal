@@ -631,62 +631,61 @@ def worker_main(conn, broker: str, email: str, password: str, account_type: str)
                         })
                         continue
 
-                    # Polarium e IQ Option podem devolver estados diferentes.
-                    # Só encerramos a operação quando o estado recebido é conhecido.
-                    raw_outcome = next((
-                        m.get(key) for key in (
-                            "win", "result", "outcome", "status", "profit_status"
-                        ) if m.get(key) not in (None, "")
-                    ), None)
-                    # Algumas versões da API enviam win como booleano,
-                    # outras enviam texto ("win"/"loose") ou número.
-                    if isinstance(raw_outcome, bool):
-                        normalized_outcome = "WIN" if raw_outcome else "LOSS"
-                    else:
-                        outcome_text = str(raw_outcome).strip().lower()
-                        outcome_aliases = {
-                            "win": "WIN", "won": "WIN", "winner": "WIN",
-                            "success": "WIN", "profitable": "WIN", "true": "WIN", "1": "WIN",
-                            "loose": "LOSS", "loss": "LOSS", "lost": "LOSS",
-                            "lose": "LOSS", "defeat": "LOSS", "false": "LOSS", "-1": "LOSS",
-                            "equal": "EMPATE", "draw": "EMPATE", "tie": "EMPATE",
-                            "refund": "EMPATE", "refunded": "EMPATE",
-                            "empate": "EMPATE", "0": "EMPATE",
-                        }
-                        normalized_outcome = outcome_aliases.get(outcome_text)
-                    if normalized_outcome is None:
-                        logger.warning(
-                            "Liquidação ainda não reconhecida order_id=%s broker=%s outcome=%r campos=%s",
-                            cmd.get("order_id"), broker, raw_outcome, list(m.keys())[:25],
-                        )
-                        conn.send({
-                            "ok": True, "done": False, "result_unknown": True,
-                            "raw_win": raw_outcome,
-                        })
-                        continue
-
-                    try:
-                        values = _closed_trade_values(
-                            m, normalized_outcome, float(cmd.get("expected_amount") or 0)
-                        )
-                    except (TypeError, ValueError) as exc:
-                        logger.warning(
-                            "Liquidação sem valores monetários confiáveis order_id=%s broker=%s: %s campos=%s",
-                            cmd.get("order_id"), broker, exc, list(m.keys())[:30],
-                        )
-                        conn.send({
-                            "ok": True, "done": False, "result_unknown": True,
-                            "raw_win": raw_outcome, "money_fields_missing": True,
-                        })
-                        continue
-
+                # Normaliza igualmente o evento de socket e o histórico.
+                # Antes, esta etapa estava dentro do else: quando o socket já
+                # continha o fechamento, a rotina não enviava resposta ao servidor.
+                raw_outcome = next((
+                    m.get(key) for key in (
+                        "win", "result", "outcome", "status", "profit_status"
+                    ) if m.get(key) not in (None, "")
+                ), None)
+                if isinstance(raw_outcome, bool):
+                    normalized_outcome = "WIN" if raw_outcome else "LOSS"
+                else:
+                    outcome_text = str(raw_outcome).strip().lower()
+                    outcome_aliases = {
+                        "win": "WIN", "won": "WIN", "winner": "WIN",
+                        "success": "WIN", "profitable": "WIN", "true": "WIN", "1": "WIN",
+                        "loose": "LOSS", "loss": "LOSS", "lost": "LOSS",
+                        "lose": "LOSS", "defeat": "LOSS", "false": "LOSS", "-1": "LOSS",
+                        "equal": "EMPATE", "draw": "EMPATE", "tie": "EMPATE",
+                        "refund": "EMPATE", "refunded": "EMPATE",
+                        "empate": "EMPATE", "0": "EMPATE",
+                    }
+                    normalized_outcome = outcome_aliases.get(outcome_text)
+                if normalized_outcome is None:
+                    logger.warning(
+                        "Liquidação ainda não reconhecida order_id=%s broker=%s outcome=%r campos=%s",
+                        cmd.get("order_id"), broker, raw_outcome, list(m.keys())[:25],
+                    )
                     conn.send({
-                        "ok": True, "done": True,
-                        "result": normalized_outcome,
-                        "win": raw_outcome,
-                        "settlement_source": "BROKER_HISTORY" if history_fallback else "BROKER_SOCKET",
-                        **values,
+                        "ok": True, "done": False, "result_unknown": True,
+                        "raw_win": raw_outcome,
                     })
+                    continue
+
+                try:
+                    values = _closed_trade_values(
+                        m, normalized_outcome, float(cmd.get("expected_amount") or 0)
+                    )
+                except (TypeError, ValueError) as exc:
+                    logger.warning(
+                        "Liquidação sem valores monetários confiáveis order_id=%s broker=%s: %s campos=%s",
+                        cmd.get("order_id"), broker, exc, list(m.keys())[:30],
+                    )
+                    conn.send({
+                        "ok": True, "done": False, "result_unknown": True,
+                        "raw_win": raw_outcome, "money_fields_missing": True,
+                    })
+                    continue
+
+                conn.send({
+                    "ok": True, "done": True,
+                    "result": normalized_outcome,
+                    "win": raw_outcome,
+                    "settlement_source": "BROKER_HISTORY" if history_fallback else "BROKER_SOCKET",
+                    **values,
+                })
             else:
                 conn.send({"ok": False, "error": f"op desconhecida {op}"})
         except Exception as e:  # noqa: BLE001
