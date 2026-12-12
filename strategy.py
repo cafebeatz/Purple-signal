@@ -1170,7 +1170,7 @@ def analyze_candles(candles: list[dict]) -> dict:
             "NEUTRO"
         ),
         "rsi_period": 14,
-        "rsi_overbought": 80,
+        "rsi_overbought": 81,
         "rsi_oversold": 24,
         "entry_confirmations": int(confirm_count),
         "brain_score": int(brain_score),
@@ -2175,8 +2175,8 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
         and candle_body_ratio >= 0.55 and candle_close_location <= 0.30
     )
 
-    # MACD substitui o KDJ como confirmação direcional do RSI.
-    rsi_oversold = 10 <= rsi_value <= 24
+    # MACD permanece como dado auxiliar; exaustão RSI usa limites 81/9.
+    rsi_oversold = rsi_value <= 9.0
     entry_call_trigger = bool(macd_cross_up or (macd_above_signal and rsi_value > 31))
     entry_put_trigger = bool(macd_cross_down or (macd_below_signal and rsi_value < 69))
     # Aliases mantidos apenas para compatibilidade com campos internos antigos;
@@ -2189,20 +2189,20 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     kdj_oversold = False
     j_rising = bool((macd_now - macd_signal_now) > float(macd_histogram_series.iloc[ip]))
     j_falling = bool((macd_now - macd_signal_now) < float(macd_histogram_series.iloc[ip]))
-    rsi_overbought = rsi_value >= 80
+    rsi_overbought = rsi_value >= 81.0
     kdj_overbought = False
-    # Guarda a exaustão recente por até 6 velas: o RSI pode sair da faixa
+    # Guarda a exaustão recente por até 6 velas: RSI >= 81 (venda) ou <= 9 (compra). O RSI pode sair da faixa
     # extrema antes de o MACD confirmar a virada.
     exhaustion_window = 6
     recent_rsi_extremes = rsi14.tail(exhaustion_window)
     recent_j_extremes = j.tail(exhaustion_window)
     overbought_positions = [
         pos for pos, value in enumerate(recent_rsi_extremes.tolist())
-        if pd.notna(value) and float(value) >= 80.0
+        if pd.notna(value) and float(value) >= 81.0
     ]
     oversold_positions = [
         pos for pos, value in enumerate(recent_rsi_extremes.tolist())
-        if pd.notna(value) and 10.0 <= float(value) <= 24.0
+        if pd.notna(value) and float(value) <= 9.0
     ]
     exhaustion_overbought_age = (
         len(recent_rsi_extremes) - 1 - overbought_positions[-1]
@@ -2882,10 +2882,10 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
             else "NEUTRO"
         ),
         "rsi_period": 14,
-        "rsi_overbought": 80,
-        "rsi_oversold": 20,
-        "rsi_overbought_range": [80, 100],
-        "rsi_oversold_range": [10, 24],
+        "rsi_overbought": 81,
+        "rsi_oversold": 9,
+        "rsi_overbought_range": [81, 100],
+        "rsi_oversold_range": [0, 9],
         "entry_confirmations": int(confirm_count),
         "brain_score": int(brain_score),
         "signal_mode": signal_mode if direction != "NEUTRO" else "NONE",
@@ -3080,7 +3080,7 @@ def _analyze_candles_legacy(candles: list[dict]) -> dict:
     )
     df = df.loc[valid].reset_index(drop=True)
 
-    # Bollinger(20, 2): toque pela máxima/mínima da vela atual.
+    # Bollinger(14, 2): toque da máxima/mínima na banda externa da vela atual.
     bb_mid = df.close.rolling(window=14, min_periods=14).mean()
     bb_std = df.close.rolling(window=14, min_periods=14).std(ddof=0)
     bb_upper = bb_mid + (2.0 * bb_std)
@@ -3103,7 +3103,7 @@ def _analyze_candles_legacy(candles: list[dict]) -> dict:
         "strategy_modules_active_count": len(active),
         "strategy_modules_call_count": sum(modules[name]["direction"] == "CALL" for name in active),
         "strategy_modules_put_count": sum(modules[name]["direction"] == "PUT" for name in active),
-        "rsi_exhaustion_upper": 80,
+        "rsi_exhaustion_upper": 81,
         "rsi_exhaustion_lower": 9,
         "macd_direction_source": "MACD_5_13_SIGNAL_9",
         "entry_requires_macd_signal_relation": False,
@@ -3121,6 +3121,9 @@ def _analyze_candles_legacy(candles: list[dict]) -> dict:
         "bollinger_lower": round(bb_lower_value, 8),
         "bollinger_upper_touch": bb_upper_touch,
         "bollinger_lower_touch": bb_lower_touch,
+        "bollinger_upper_exhaustion": bb_upper_touch,
+        "bollinger_lower_exhaustion": bb_lower_touch,
+        "bollinger_exhaustion_rule": "UPPER_BAND_TOUCH_PLUS_RSI_BELOW_50_SELL;LOWER_BAND_TOUCH_PLUS_RSI_ABOVE_50_BUY",
         "bollinger_signal": "PUT" if bb_upper_touch and float(indicators.get("rsi", 50.0) or 50.0) < 50.0 else "CALL" if bb_lower_touch and float(indicators.get("rsi", 50.0) or 50.0) > 50.0 else "NONE",
         "kdj_overbought": 131,
         "kdj_oversold": 4,
