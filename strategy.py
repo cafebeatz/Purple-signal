@@ -808,7 +808,18 @@ def analyze_candles(candles: list[dict]) -> dict:
     structure_bonus, _private_structure_tag = _hidden_structure_confluence(
         df, direction, atr_value
     )
-    market_structure = _market_structure_analysis(df, atr_value)
+    market_structure = {
+        "direction": "NEUTRO",
+        "structure": "INDEFINIDA",
+        "higher_high": False,
+        "higher_low": False,
+        "lower_high": False,
+        "lower_low": False,
+        "breakout": "NONE",
+        "last_swing_high": 0.0,
+        "last_swing_low": 0.0,
+        **(_market_structure_analysis(df, atr_value) or {}),
+    }
     brain_score = 0
     if direction != "NEUTRO":
         brain_score = (
@@ -2353,7 +2364,18 @@ def _analyze_legacy_filters(candles: list[dict]) -> dict:
     if pullback_data["detected"] and direction == pullback_data["direction"]:
         confirm_count += 1
 
-    market_structure = _market_structure_analysis(df, atr_value)
+    market_structure = {
+        "direction": "NEUTRO",
+        "structure": "INDEFINIDA",
+        "higher_high": False,
+        "higher_low": False,
+        "lower_high": False,
+        "lower_low": False,
+        "breakout": "NONE",
+        "last_swing_high": 0.0,
+        "last_swing_low": 0.0,
+        **(_market_structure_analysis(df, atr_value) or {}),
+    }
     diagnostics = _flow_diagnostics(df, atr_value)
 
     # Contexto de mercado flexível: fluxo, tendência, estrutura e candle
