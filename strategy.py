@@ -25,7 +25,12 @@ def rsi(series: pd.Series, period: int = 14) -> pd.Series:
     avg_gain = gain.ewm(alpha=1 / period, adjust=False, min_periods=period).mean()
     avg_loss = loss.ewm(alpha=1 / period, adjust=False, min_periods=period).mean()
     rs = avg_gain / avg_loss.replace(0, np.nan)
-    return (100 - 100 / (1 + rs)).fillna(50)
+    value = 100 - 100 / (1 + rs)
+    # Sem perdas, RSI=100; sem ganhos, RSI=0; série totalmente plana=50.
+    value = value.mask((avg_loss == 0) & (avg_gain > 0), 100.0)
+    value = value.mask((avg_gain == 0) & (avg_loss > 0), 0.0)
+    value = value.mask((avg_gain == 0) & (avg_loss == 0), 50.0)
+    return value.fillna(50.0)
 
 
 
@@ -533,8 +538,8 @@ Direction = Literal["CALL", "PUT", "NEUTRO"]
 
 
 def analyze_candles(candles: list[dict]) -> dict:
-    if not isinstance(candles, (list, tuple)) or len(candles) < 50:
-        return {"ready": False, "reason": "Candles insuficientes para EMA 50"}
+    if not isinstance(candles, (list, tuple)) or len(candles) < 100:
+        return {"ready": False, "reason": "Histórico insuficiente: são necessárias pelo menos 100 velas fechadas."}
 
     df = pd.DataFrame(candles).copy()
     for col in ("open", "high", "low", "close"):
@@ -555,8 +560,8 @@ def analyze_candles(candles: list[dict]) -> dict:
     )
     df = df.loc[valid].reset_index(drop=True)
 
-    if len(df) < 50:
-        return {"ready": False, "reason": "Candles válidos insuficientes para EMA 50"}
+    if len(df) < 100:
+        return {"ready": False, "reason": "Candles válidos insuficientes: são necessárias pelo menos 100 velas."}
 
     close, high, low = df.close, df.high, df.low
     ma9, ma21, ma50 = ema(close, 9), ema(close, 21), ema(close, 50)
@@ -567,7 +572,7 @@ def analyze_candles(candles: list[dict]) -> dict:
     macd_signal_series = ema(macd_line_series, 9)
     macd_histogram_series = macd_line_series - macd_signal_series
     cog_series = center_of_gravity(close, period=10)
-    k, d, j = kdj_custom(high, low, close, period=14, k_period=9, d_period=3)
+    k, d, j = kdj_custom(high, low, close, period=14)
     fast_stoch, slow_stoch = dual_stochastic(df, fast_p=5, slow_p=21)
     
 
@@ -1004,7 +1009,7 @@ def analyze_candles(candles: list[dict]) -> dict:
         "flow_direction": flow_direction,
         "flow_pressure": round(flow, 3),
         "flow_strength": flow_strength,
-        "flow_source": "ESTIMADO_OHLCV",
+        "flow_source": "VOLUME_DA_CORRETORA" if flow_data["volume_available"] else "ESTIMADO_PELAS_VELAS_OHLCV",
         "flow_volume_available": bool(flow_data["volume_available"]),
         "flow_active_vote_count": int(flow_data["active_vote_count"]),
         "market_flow": round(flow_data["market_flow"], 3),
@@ -3547,7 +3552,8 @@ def analyze_candles(candles: list[dict]) -> dict:
     fusion = _simultaneous_fusion(indicators)
     direction = fusion["direction"]
     indicators.update({
-        "strategy_version": "V18_PRICE_ACTION_FLOW_RSI_KDJ",
+        "analysis_timeframe": "M1",
+        "strategy_version": "M1_RSI_KDJ_V18_PRICE_ACTION_FLOW",
         "primary_strategy": "PRICE_ACTION_FLOW_WITH_RSI_KDJ_CONFIRMATION",
         "fusion_model": "CONTINUOUS_NORMALIZED_MULTI_GROUP",
         "fusion_mode": "SIMULTANEOUS_NO_VOTING_NO_FIXED_GATE",
