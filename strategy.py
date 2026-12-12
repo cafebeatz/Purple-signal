@@ -3091,12 +3091,20 @@ def _analyze_candles_legacy(candles: list[dict]) -> dict:
     bb_lower_value = float(bb_lower.iloc[-1]) if pd.notna(bb_lower.iloc[-1]) else 0.0
     last_low, last_high = float(df.low.iloc[-1]), float(df.high.iloc[-1])
     bb_middle_touch = bool(bb_mid_value > 0 and last_low <= bb_mid_value <= last_high)
-    # Uma pequena tolerância cobre testes muito próximos da linha central.
+    # Janela flexível de reteste: aceita aproximação da linha central sem exigir toque milimétrico.
     atr_for_bb = float(result.get("indicators", {}).get("atr", 0.0) or 0.0)
+    bb_width = max(0.0, bb_upper_value - bb_lower_value)
+    bb_retest_tolerance = max(
+        atr_for_bb * 0.25 if atr_for_bb > 0 else 0.0,
+        bb_width * 0.10,
+        abs(bb_mid_value) * 0.00005
+    )
     bb_middle_retest = bool(
         bb_mid_value > 0 and (
             bb_middle_touch or
-            (atr_for_bb > 0 and abs(float(df.close.iloc[-1]) - bb_mid_value) <= atr_for_bb * 0.15)
+            abs(float(df.close.iloc[-1]) - bb_mid_value) <= bb_retest_tolerance or
+            (last_low <= bb_mid_value + bb_retest_tolerance and
+             last_high >= bb_mid_value - bb_retest_tolerance)
         )
     )
     bb_upper_touch = bool(bb_upper_value > 0 and last_high >= bb_upper_value)
@@ -3312,7 +3320,7 @@ def _rsi_macd_flow_gate(indicators: dict) -> dict:
 
 
 def _price_action_primary_gate(indicators: dict) -> dict:
-    """Continuação de tendência: reteste da linha central Bollinger(14,2) + virada do RSI."""
+    """Continuação de tendência: reteste flexível da Bollinger(14,2) + RSI alinhado."""
     def number(key: str, default: float = 0.0) -> float:
         try:
             value = float(indicators.get(key, default) or default)
@@ -3330,25 +3338,32 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     middle_retest = bool(indicators.get("bollinger_middle_retest", False))
     rsi_not_extreme = 9.0 < rsi_value < 81.0
 
-    # RSI deve perder a força corretiva e virar na direção da tendência.
+    # A virada exata deixa de ser obrigatória: basta RSI com inclinação OU nível
+    # compatível com a direção predominante. A virada continua sendo uma confirmação extra.
     rsi_turn_up = rsi_value > rsi_previous and rsi_previous <= rsi_previous2
     rsi_turn_down = rsi_value < rsi_previous and rsi_previous >= rsi_previous2
+    rsi_call_aligned = bool(rsi_value > rsi_previous or rsi_value >= 50.0)
+    rsi_put_aligned = bool(rsi_value < rsi_previous or rsi_value <= 50.0)
+
     direction = "NEUTRO"
-    if trend == "CALL" and middle_retest and rsi_not_extreme and rsi_turn_up:
+    if trend == "CALL" and middle_retest and rsi_not_extreme and rsi_call_aligned:
         direction = "CALL"
-    elif trend == "PUT" and middle_retest and rsi_not_extreme and rsi_turn_down:
+    elif trend == "PUT" and middle_retest and rsi_not_extreme and rsi_put_aligned:
         direction = "PUT"
 
     passed = direction in ("CALL", "PUT")
     target = upper if direction == "CALL" else lower if direction == "PUT" else 0.0
     reason = (
-        "BOLLINGER_MIDDLE_PULLBACK_RSI_TURN_CALL" if direction == "CALL" else
-        "BOLLINGER_MIDDLE_PULLBACK_RSI_TURN_PUT" if direction == "PUT" else
-        "WAIT_TREND_MIDDLE_RETEST_RSI_TURN"
+        "BOLLINGER_MIDDLE_PULLBACK_RSI_ALIGNED_CALL" if direction == "CALL" else
+        "BOLLINGER_MIDDLE_PULLBACK_RSI_ALIGNED_PUT" if direction == "PUT" else
+        "WAIT_" + ("TREND" if trend not in ("CALL", "PUT") else
+                   "MIDDLE_RETEST" if not middle_retest else
+                   "RSI_ALIGNMENT" if not (rsi_call_aligned if trend == "CALL" else rsi_put_aligned) else
+                   "RSI_EXTREME")
     )
     rsi_aligned = bool(
-        direction == "CALL" and rsi_turn_up or
-        direction == "PUT" and rsi_turn_down
+        direction == "CALL" and rsi_call_aligned or
+        direction == "PUT" and rsi_put_aligned
     )
     ema_up = (
         str(indicators.get("ema9_direction", "")).upper() == "UP"
@@ -3358,8 +3373,6 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         str(indicators.get("ema9_direction", "")).upper() == "DOWN"
         and str(indicators.get("ema21_direction", "")).upper() == "DOWN"
     )
-    buyer = number("buyer_strength_score")
-    seller = number("seller_strength_score")
     flow_pressure = number("flow_pressure")
     candle_direction = str(indicators.get("candle_strength_direction", "NEUTRO")).upper()
     price_aligned = bool(
@@ -3375,11 +3388,12 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     confidence = 0
     if passed:
         confidence = int(np.clip(
-            55
-            + (10 if rsi_aligned else 0)
-            + (8 if price_aligned else 0)
+            52
+            + (8 if rsi_aligned else 0)
+            + (5 if (rsi_turn_up if direction == "CALL" else rsi_turn_down) else 0)
+            + (10 if price_aligned else 0)
             + (5 if volume_confirmed else 0)
-            + (5 if (ema_up if direction == "CALL" else ema_down) else 0),
+            + (3 if (ema_up if direction == "CALL" else ema_down) else 0),
             0, 90
         ))
 
@@ -3387,9 +3401,9 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         "passed": passed,
         "direction": direction,
         "candidate_direction": direction,
-        "trigger_mode": "BOLLINGER_MIDDLE_TREND_PULLBACK_RSI",
+        "trigger_mode": "BOLLINGER_MIDDLE_TREND_PULLBACK_RSI_ALIGNED",
         "reason": reason,
-        "primary_basis": "TREND_PLUS_BOLLINGER_MIDDLE_RETEST_PLUS_RSI_TURN",
+        "primary_basis": "TREND_PLUS_FLEXIBLE_BOLLINGER_MIDDLE_RETEST_PLUS_RSI_ALIGNMENT",
         "trend_direction": trend,
         "bollinger_period": 14,
         "bollinger_std_dev": 2.0,
@@ -3404,6 +3418,8 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         "rsi_previous2": round(rsi_previous2, 2),
         "rsi_turn_up": bool(rsi_turn_up),
         "rsi_turn_down": bool(rsi_turn_down),
+        "rsi_call_aligned": rsi_call_aligned,
+        "rsi_put_aligned": rsi_put_aligned,
         "rsi_not_extreme": bool(rsi_not_extreme),
         "rsi_confirmation": rsi_aligned,
         "price_action_confirmation": price_aligned,
@@ -3437,7 +3453,7 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         "rsi_macd_confirmation": rsi_aligned,
         "macd_cross_up_required": False,
         "macd_cross_down_required": False,
-        "entry_confirmation_rule": "TREND_MIDDLE_BAND_RETEST_AND_RSI_DIRECTION_TURN",
+        "entry_confirmation_rule": "TREND_MIDDLE_BAND_RETEST_AND_RSI_ALIGNED_NOT_EXACT_TURN",
         "fallback_used": False,
     }
 
