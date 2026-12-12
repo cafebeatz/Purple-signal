@@ -3080,6 +3080,16 @@ def _analyze_candles_legacy(candles: list[dict]) -> dict:
     )
     df = df.loc[valid].reset_index(drop=True)
 
+    # Bollinger(20, 2): toque pela máxima/mínima da vela atual.
+    bb_mid = df.close.rolling(window=20, min_periods=20).mean()
+    bb_std = df.close.rolling(window=20, min_periods=20).std(ddof=0)
+    bb_upper = bb_mid + (2.0 * bb_std)
+    bb_lower = bb_mid - (2.0 * bb_std)
+    bb_upper_value = float(bb_upper.iloc[-1]) if pd.notna(bb_upper.iloc[-1]) else 0.0
+    bb_lower_value = float(bb_lower.iloc[-1]) if pd.notna(bb_lower.iloc[-1]) else 0.0
+    bb_upper_touch = bool(bb_upper_value > 0 and float(df.high.iloc[-1]) >= bb_upper_value)
+    bb_lower_touch = bool(bb_lower_value > 0 and float(df.low.iloc[-1]) <= bb_lower_value)
+
     modules = _independent_strategy_modules(df)
     active = [name for name, data in modules.items() if data.get("active")]
     indicators = dict(result.get("indicators") or {})
@@ -3104,6 +3114,14 @@ def _analyze_candles_legacy(candles: list[dict]) -> dict:
         "kdj_k_smoothing": 9,
         "kdj_d_period": 3,
         "kdj_j_multiplier": 3,
+        "bollinger_period": 20,
+        "bollinger_std_dev": 2.0,
+        "bollinger_middle": round(float(bb_mid.iloc[-1]), 8) if pd.notna(bb_mid.iloc[-1]) else 0.0,
+        "bollinger_upper": round(bb_upper_value, 8),
+        "bollinger_lower": round(bb_lower_value, 8),
+        "bollinger_upper_touch": bb_upper_touch,
+        "bollinger_lower_touch": bb_lower_touch,
+        "bollinger_signal": "PUT" if bb_upper_touch and float(indicators.get("rsi", 50.0) or 50.0) < 50.0 else "CALL" if bb_lower_touch and float(indicators.get("rsi", 50.0) or 50.0) > 50.0 else "NONE",
         "kdj_overbought": 131,
         "kdj_oversold": 4,
     })
@@ -3281,6 +3299,13 @@ def _price_action_primary_gate(indicators: dict) -> dict:
             return default
 
     rsi_value = number("rsi", 50.0)
+    bollinger_upper_touch = bool(indicators.get("bollinger_upper_touch", False))
+    bollinger_lower_touch = bool(indicators.get("bollinger_lower_touch", False))
+    bollinger_signal = (
+        "PUT" if bollinger_upper_touch and rsi_value < 50.0 else
+        "CALL" if bollinger_lower_touch and rsi_value > 50.0 else
+        "NEUTRO"
+    )
     rsi_previous = number("rsi_previous", rsi_value)
     rsi_direction = str(indicators.get("rsi_direction", "FLAT")).upper()
     kdj_direction = side(indicators.get("kdj_direction"))
@@ -3361,7 +3386,11 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     # Extremos RSI têm prioridade: 81+ procura reversão vendedora; 9- procura compra.
     exhaustion_priority = "NORMAL"
     exhaustion_reversal = False
-    if rsi_value >= 81 and opposing_sell_evidence:
+    if bollinger_signal in ("CALL", "PUT"):
+        # O toque na banda + RSI do lado definido pelo usuário tem prioridade no gatilho.
+        direction = bollinger_signal
+        exhaustion_priority = "BOLLINGER_RSI_COMBINATION"
+    elif rsi_value >= 81 and opposing_sell_evidence:
         direction = "PUT"
         exhaustion_priority = "SELL_REVERSAL_HIGH"
         exhaustion_reversal = True
@@ -3412,12 +3441,15 @@ def _price_action_primary_gate(indicators: dict) -> dict:
             + (5 if rsi_aligned else 0)
             + (3 if kdj_aligned else 0)
             + (12 if exhaustion_reversal else 0)
+            + (10 if bollinger_signal == direction and direction in ("CALL", "PUT") else 0)
             - (5 if aligned_flow < -0.35 else 0)
             - (4 if aligned_candle < -0.45 else 0),
             30, 92
         ))
 
     reason = (
+        "BOLLINGER_UPPER_RSI_BELOW_50_SELL" if bollinger_signal == "PUT" and direction == "PUT" else
+        "BOLLINGER_LOWER_RSI_ABOVE_50_BUY" if bollinger_signal == "CALL" and direction == "CALL" else
         "RSI_EXHAUSTION_REVERSAL_CONFIRMED" if exhaustion_reversal else
         "PRICE_ACTION_FLOW_COMPOSITE_CONFIRMED" if passed else
         "BALANCED_MARKET_NO_DIRECTIONAL_EDGE"
@@ -3425,7 +3457,7 @@ def _price_action_primary_gate(indicators: dict) -> dict:
     confirmations = sum((price_aligned, previous_aligned, structure_aligned, rsi_aligned, kdj_aligned, volume_confirmed))
     return {
         "passed": passed, "direction": direction,
-        "candidate_direction": direction, "trigger_mode": "RSI_EXHAUSTION_REVERSAL" if exhaustion_reversal else "PRICE_ACTION_FLOW_COMPOSITE",
+        "candidate_direction": direction, "trigger_mode": "BOLLINGER_RSI_COMBINATION" if bollinger_signal == direction and direction in ("CALL", "PUT") else "RSI_EXHAUSTION_REVERSAL" if exhaustion_reversal else "PRICE_ACTION_FLOW_COMPOSITE",
         "primary_rsi_macd_aligned": bool(rsi_aligned or kdj_aligned),
         "macd_rsi_divergence_entry_confirmed": bool(passed and (rsi_aligned or kdj_aligned)),
         "rsi_bullish_divergence": bullish_divergence, "rsi_bearish_divergence": bearish_divergence,
@@ -3435,7 +3467,11 @@ def _price_action_primary_gate(indicators: dict) -> dict:
         "entry_confirmation_rule": "CONTINUOUS_PRICE_ACTION_FLOW_WITH_RSI_KDJ_CONTEXT",
         "fallback_used": False, "fallback_score": round(abs(composite) * 10, 2),
         "fallback_confirmations": int(confirmations), "fallback_context_count": int(confirmations),
-        "reason": reason, "primary_basis": "PRICE_ACTION_FLOW_VOLUME_STRUCTURE",
+        "reason": reason, "primary_basis": "BOLLINGER_RSI_COMBINATION" if bollinger_signal == direction and direction in ("CALL", "PUT") else "PRICE_ACTION_FLOW_VOLUME_STRUCTURE",
+        "bollinger_signal": bollinger_signal,
+        "bollinger_upper_touch": bollinger_upper_touch,
+        "bollinger_lower_touch": bollinger_lower_touch,
+        "bollinger_rsi_rule": "UPPER_TOUCH_AND_RSI_BELOW_50_PUT;LOWER_TOUCH_AND_RSI_ABOVE_50_CALL",
         "flow_passed": bool(passed and aligned_flow > -0.35),
         "volume_passed": volume_confirmed, "volume_available": volume_available,
         "volume_source": "REAL_VOLUME" if volume_available else "OHLC_ESTIMATED",
